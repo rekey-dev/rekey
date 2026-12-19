@@ -73,12 +73,12 @@ describe('release download access', () => {
     const w = await workspace('dl-setting');
     const url = `/api/v1/tenant/applications/${w.applicationId}/release-settings`;
     const headers = { authorization: `Bearer ${w.operator}` };
-    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'LICENSE' });
+    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'LICENSE', releaseAccountAccess: false });
 
     const set = await setDownloadAccess(w, 'PUBLIC');
     expect(set.statusCode, set.body).toBe(200);
-    expect(set.json().data).toEqual({ releaseDownloadAccess: 'PUBLIC' });
-    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'PUBLIC' });
+    expect(set.json().data).toEqual({ releaseDownloadAccess: 'PUBLIC', releaseAccountAccess: false });
+    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'PUBLIC', releaseAccountAccess: false });
 
     expect((await setDownloadAccess(w, 'EVERYONE')).statusCode).toBe(400);
     expect((await app.inject({ method: 'PATCH', url, payload: { releaseDownloadAccess: 'PUBLIC' } })).statusCode).toBe(401);
@@ -90,7 +90,7 @@ describe('release download access', () => {
       payload: { releaseDownloadAccess: 'LICENSE' },
     });
     expect(foreign.statusCode).toBe(404);
-    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'PUBLIC' });
+    expect((await app.inject({ method: 'GET', url, headers })).json().data).toEqual({ releaseDownloadAccess: 'PUBLIC', releaseAccountAccess: false });
   });
 
   it('does not put the setting in what the Application key reads about itself', async () => {
@@ -99,6 +99,7 @@ describe('release download access', () => {
     const me = await app.inject({ method: 'GET', url: '/api/v1/me', headers: { authorization: `Bearer ${w.secretKey}` } });
     expect(me.statusCode).toBe(200);
     expect(me.body).not.toContain('releaseDownloadAccess');
+    expect(me.body).not.toContain('releaseAccountAccess');
   });
 
   it('in LICENSE mode gives a link only to a licence activated on the calling machine', async () => {

@@ -12,12 +12,13 @@ import { errs } from '../../lib/openapi.js';
 import { licenseRateLimit } from '../../lib/rate-limit.js';
 import { requirePublishableOrSecretKey, requireScope } from '../../middleware/api-key-auth.js';
 import { requireBillingEnabled } from '../../middleware/billing-enabled.js';
-import { createDownloadToken, DOWNLOAD_TOKEN_TTL_SECONDS } from './release-download-token.js';
-import { latestReleaseFiles, minimumVersionFor, readerForFeed } from './release-feed.js';
+import { ACCESS_HEADERS_JSON_SCHEMA, downloadTokenFor, releaseAccessFor, releasesAllowedTo } from './release-access.js';
+import { DOWNLOAD_TOKEN_TTL_SECONDS } from './release-download-token.js';
+import { latestReleaseFiles, minimumVersionFor } from './release-feed.js';
 import { artifactFileName, Channel, Version } from './release-schemas.js';
 import { tauriPlatforms, tauriTarget, tauriUpdate } from './release-tauri-update.js';
 import { compareVersions } from './release-version-order.js';
-import { FEED_ERRORS, FEED_HEADERS_JSON_SCHEMA, feedCaller } from './releases.feed.routes.js';
+import { FEED_ERRORS } from './releases.feed.routes.js';
 
 const FEED_DOWNLOAD_PATH = '/api/v1/releases/feed/download';
 
@@ -75,12 +76,14 @@ export async function releasesTauriUpdateRoutes(app: FastifyInstance): Promise<v
         description:
           'The endpoint for `plugins.updater.endpoints` in `tauri.conf.json`: ' +
           '`/api/v1/releases/tauri/{channel}/{{target}}/{{arch}}/{{current_version}}`. Offers the version the ' +
-          'update feed offers this machine: the highest semantic version the licence may install, or during a ' +
-          'staged rollout the newest version at 100 unless the machine falls inside the rollout. Answers 204 when ' +
+          'update feed offers this install: the highest semantic version the caller may install, or during a ' +
+          'staged rollout the newest version at 100 unless the install falls inside the rollout. Answers 204 when ' +
           'that version is not above `currentVersion`, when nothing is on offer, or when the version has no ' +
           'signed updater bundle for this OS and architecture: Tauri refuses an unsigned update, so a file with ' +
-          'no `signature` is never offered. The machine must already have activated the licence; checking never ' +
-          'takes a seat.',
+          'no `signature` is never offered. The caller is a licence on a machine that activated it, a signed-in ' +
+          'account when account access is on, or anyone with the Application key when downloads are public; see ' +
+          'POST /releases/downloads. Checking never takes a seat. Send `X-Rekey-Install-Id` with account or ' +
+          'public access so staged rollouts place the install.',
         security: [{ publishableKey: [] }, { apiKey: [] }],
         params: {
           type: 'object',
@@ -92,13 +95,13 @@ export async function releasesTauriUpdateRoutes(app: FastifyInstance): Promise<v
             currentVersion: { type: 'string', description: "Tauri's `{{current_version}}`." },
           },
         },
-        headers: FEED_HEADERS_JSON_SCHEMA,
+        headers: ACCESS_HEADERS_JSON_SCHEMA,
         response: {
           200: TAURI_UPDATE_JSON_SCHEMA,
           204: { description: 'No update for this install.' },
           ...errs({
             ...FEED_ERRORS,
-            400: 'VALIDATION_ERROR: a licence header is missing, or the channel or `currentVersion` is malformed.',
+            400: 'VALIDATION_ERROR: one licence header was sent without the other, or the channel or `currentVersion` is malformed.',
             404: 'RELEASE_TAURI_TARGET_UNKNOWN: the OS or architecture is not one Rekey publishes releases for.',
           }),
         },
@@ -115,20 +118,20 @@ export async function releasesTauriUpdateRoutes(app: FastifyInstance): Promise<v
           fix: 'Use `{{target}}` and `{{arch}}` in the endpoint URL as Tauri writes them: windows, darwin or linux, and x86_64, aarch64, i686 or armv7.',
         });
       }
-      const caller = feedCaller(req);
-      const reader = await readerForFeed(caller);
-      const files = await latestReleaseFiles(reader.license, { channel: params.channel, platform: target.platform }, caller.machineFingerprint);
+      const access = await releaseAccessFor(req, reply, req.application!);
+      const allowed = releasesAllowedTo(access);
+      const files = await latestReleaseFiles(allowed, { channel: params.channel, platform: target.platform }, access.installId);
       reply.header('cache-control', 'no-store');
       const offered = files[0]?.version;
       if (offered === undefined || compareVersions(offered, params.currentVersion) <= 0) return reply.code(204).send();
 
       const origin = `${req.protocol}://${req.host}`;
       const platforms = tauriPlatforms(files, target, (release) => {
-        const token = createDownloadToken({ releaseId: release.id, activationId: reader.activationId });
+        const token = downloadTokenFor(access, release.id);
         return `${origin}${FEED_DOWNLOAD_PATH}/${token}/${artifactFileName(release)}`;
       });
       if (Object.keys(platforms).length === 0) return reply.code(204).send();
-      const floor = await minimumVersionFor(reader.license, { channel: params.channel, platform: target.platform }, offered);
+      const floor = await minimumVersionFor(allowed, { channel: params.channel, platform: target.platform }, offered);
       return tauriUpdate(files, platforms, floor);
     },
   );

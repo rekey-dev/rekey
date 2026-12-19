@@ -180,6 +180,7 @@ import { tenantCheckoutRoutes } from "./modules/billing/checkout/tenant-checkout
 import { refundsRoutes } from "./modules/billing/refunds.routes.js";
 import { paymentsRoutes } from "./modules/billing/payments.routes.js";
 import { planPricesRoutes } from "./modules/plans/plan-prices.routes.js";
+import { planLicenceIssueRoutes } from "./modules/plans/plan-missing-licences.routes.js";
 import { usagePublicRoutes, usageSelfRoutes } from "./modules/usage/index.js";
 import { creditsPublicRoutes, creditsSelfRoutes } from "./modules/credits/index.js";
 import { referralsPublicRoutes } from "./modules/referrals/referrals.public.routes.js";
@@ -1363,6 +1364,9 @@ export async function buildApp(
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(planPricesRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(planLicenceIssueRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(tenantBillingLogRoutes, {

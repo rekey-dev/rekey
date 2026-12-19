@@ -1,6 +1,6 @@
 {
   "name": "@rekey.dev/astro",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Rekey session handling for Astro — middleware, cookies, and the two rules that are easy to get wrong.",
   "license": "MIT",
   "type": "module",

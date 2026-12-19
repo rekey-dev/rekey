@@ -4,6 +4,36 @@ Notable changes to Rekey, covering the self-hosted stack as well as the
 `@rekey.dev/*` SDK packages. The packages share one version and release together
 with the API, panel and portal.
 
+## 3.0.1
+
+Updates and downloads no longer require a licence key. Each Application chooses
+who receives them, and the options combine:
+
+- Licence key holders, as before.
+- Signed-in customers, with `releaseAccountAccess`. The app sends
+  `X-Rekey-User-Token`; a release with an entitlement key is offered when the
+  customer's plan grants that key.
+- Anyone with the app, with `releaseDownloadAccess: PUBLIC`, which now covers
+  the update feed and the Tauri endpoint as well as download requests.
+
+Set them in the panel under Downloads and updates, Who gets updates, or with
+`PATCH /api/v1/tenant/applications/{id}/release-settings`, whose `GET` now also
+returns `releaseAccountAccess`. Send `X-Rekey-Install-Id` with account or
+public access so staged rollouts place the install. The feed and the Tauri
+endpoint answer a request with no credential with
+`403 RELEASE_DOWNLOAD_LICENSE_REQUIRED` where they answered
+`400 VALIDATION_ERROR`. `@rekey.dev/node`'s `releases.requestDownload` takes
+`{ userToken }` in place of a licence.
+
+A licence plan now always issues its licence. A `LICENSE` plan whose
+entitlements were all features issued none on purchase; it now issues one from
+the plan's `licenseKind`. **Issue missing licences** on the plans page
+(`POST /api/v1/tenant/applications/{id}/plans/{plan}/issue-missing-licenses`)
+issues the licences that earlier purchases are missing.
+
+One migration, `20261219193003_release_account_access`, adds a column. Run
+`prisma migrate deploy`, then deploy the API and panel.
+
 ## 3.0.0
 
 3.0 is for software that is installed on a computer: a desktop app checks its

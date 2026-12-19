@@ -49,13 +49,14 @@ export async function releasesSelfRoutes(app: FastifyInstance): Promise<void> {
       config: { rateLimit: licenseRateLimit(60) },
       schema: {
         tags: ['Public · Releases'],
-        summary: "List the installers the current end-user's licences allow",
+        summary: 'List the installers the current end-user may download',
         description:
-          'For each operating system, the newest release on the `latest` channel that one of the ' +
-          "caller's licences may install, every architecture and format of it. A licence counts when it was issued " +
+          'For each operating system, the newest release on the `latest` channel the caller may install, every ' +
+          "architecture and format of it: through one of the caller's licences, and through the account itself when " +
+          "the Application's `releaseAccountAccess` is on. A licence counts when it was issued " +
           'to the caller, or pooled to the organization the session bills (as `GET /users/me/licenses`), ' +
           'and only while it is not revoked or expired and its personal holder is not banned. Empty when ' +
-          'the caller holds no such licence or the Application has no release. No machine is involved, ' +
+          'the caller may install nothing or the Application has no release. No machine is involved, ' +
           'and no seat is taken.',
         security: [{ publishableKey: [], userToken: [] }, { apiKey: [], userToken: [] }],
         response: {
@@ -84,7 +85,7 @@ export async function releasesSelfRoutes(app: FastifyInstance): Promise<void> {
     async (req) => {
       const subject = await resolveSelfBillingSubject(req, undefined);
       const organizationId = 'organizationId' in subject ? subject.organizationId : undefined;
-      const items = await accountDownloads(req.application!.id, req.endUser!.id, organizationId);
+      const items = await accountDownloads(req.application!.id, req.endUser!.id, organizationId, req.application!.releaseAccountAccess);
       return { success: true, data: { items } };
     },
   );

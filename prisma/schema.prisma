@@ -667,6 +667,9 @@ model Application {
   // Who may request a release download with the publishable key alone. A
   // column for the reason `emailsEnabled` is one.
   releaseDownloadAccess ReleaseDownloadAccess @default(LICENSE) @map("release_download_access")
+  // Whether a signed-in end-user may check for and download updates with their
+  // account token, gated releases matched against the account's entitlements.
+  releaseAccountAccess Boolean @default(false) @map("release_account_access")
 
   // --- Lifecycle: promotion + the disable switch. See docs/specs/app-lifecycle.md ---
 

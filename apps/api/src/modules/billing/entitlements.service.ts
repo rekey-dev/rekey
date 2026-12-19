@@ -422,7 +422,7 @@ export const entitlementsService = {
     for (const plan of plans) {
       if (out.has(plan.id)) continue;
       const explicit = byPlan.get(plan.id);
-      out.set(plan.id, explicit ? explicit.map(shape) : synthesizeLegacy(plan));
+      out.set(plan.id, explicit ? withPlanLicence(plan, explicit.map(shape)) : synthesizeLegacy(plan));
     }
     return out;
   },
@@ -565,7 +565,7 @@ export const entitlementsService = {
     client: EntitlementDbClient = prisma,
   ): Promise<ResolvedEntitlement[]> {
     const rows = await this.listForPlan(plan.id, client);
-    if (rows.length > 0) return rows.map(shape);
+    if (rows.length > 0) return withPlanLicence(plan, rows.map(shape));
     return synthesizeLegacy(plan);
   },
 
@@ -621,6 +621,8 @@ export const entitlementsService = {
     periodRef?: string;
     /** The payment this provisioning follows, when one is recorded. Written on the credit entries it grants. */
     paymentId?: string;
+    /** Issue missing licences only, granting nothing else: for a purchase made before its plan issued one. */
+    licencesOnly?: boolean;
   }): Promise<void> {
     const sub = args.subscription;
     const [plan, application, endUser] = await Promise.all([
@@ -705,6 +707,7 @@ export const entitlementsService = {
             ? 'Subscription credits'
             : 'Subscription credits renewal';
     for (const e of entitlements) {
+      if (args.licencesOnly && e.kind !== 'LICENSE') continue;
       if (e.kind === 'CREDIT' && e.quantity && e.quantity > 0) {
         if (legacyCredit !== null && legacyCredit.delta === e.quantity) {
           legacyCredit = null;
@@ -755,6 +758,8 @@ export const entitlementsService = {
           },
         });
         const existing = issuedLicence(held, sub, args.paymentId);
+        // Issuing what is missing must never roll a held licence's term forward.
+        if (existing && args.licencesOnly) continue;
         if (existing) {
           // A TIMED license must be EXTENDED on renewal, the buyer is charged
           // every period, so its term has to roll forward. Push `expiresAt` out
@@ -1225,6 +1230,16 @@ export const entitlementsService = {
 };
 
 /** Single synthesized entitlement from a legacy single-`kind` plan. */
+/**
+ * A licence plan's own licence, added to explicit rows that carry no LICENSE
+ * entitlement. Without it, a licence plan given only feature rows issued no
+ * licence at all on purchase, and nothing warned the operator.
+ */
+function withPlanLicence(plan: Plan, rows: ResolvedEntitlement[]): ResolvedEntitlement[] {
+  if (plan.kind !== 'LICENSE' || !plan.licenseKind || rows.some((e) => e.kind === 'LICENSE')) return rows;
+  return [...rows, ...synthesizeLegacy(plan)];
+}
+
 function synthesizeLegacy(plan: Plan): ResolvedEntitlement[] {
   switch (plan.kind) {
     case 'CREDIT':

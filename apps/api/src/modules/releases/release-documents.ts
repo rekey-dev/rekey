@@ -23,7 +23,7 @@ import { compareVersions } from './release-version-order.js';
  * download in PUBLIC mode both read through this, so a draft, a withdrawn
  * release and an entitlement-gated build stay out of both.
  */
-export function publicReleases(applicationId: string): Prisma.ReleaseWhereInput {
+export function publicReleases(applicationId: string): Prisma.ReleaseWhereInput & { applicationId: string } {
   return { applicationId, status: 'PUBLISHED', entitlementKey: null };
 }
 

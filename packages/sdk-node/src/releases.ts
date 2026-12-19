@@ -96,6 +96,11 @@ export interface ReleaseDownloadLicense {
   machineFingerprint: string;
 }
 
+/** A signed-in end-user's access token, for an Application with account access on. */
+export interface ReleaseDownloadAccount {
+  userToken: string;
+}
+
 export interface ReleaseDownload {
   /** Where to GET the file. Send no Rekey header to it. */
   url: string;
@@ -363,19 +368,24 @@ export class ReleasesClient {
    * const intact = bytes.length === file.size && createHash('sha512').update(bytes).digest('base64') === file.sha512;
    * ```
    *
-   * @throws {RekeyError} `RELEASE_DOWNLOAD_LICENSE_REQUIRED` (no licence in
-   * `LICENSE` mode), `RELEASE_LICENSE_REFUSED`, `RELEASE_NOT_FOUND`, or
+   * Pass `{ userToken }` instead of a licence to download as a signed-in
+   * end-user, when the Application has account access on.
+   *
+   * @throws {RekeyError} `RELEASE_DOWNLOAD_LICENSE_REQUIRED` (no licence or
+   * user token, and downloads are not public), `RELEASE_ACCOUNT_ACCESS_OFF`,
+   * `RELEASE_LICENSE_REFUSED`, `RELEASE_NOT_FOUND`, or
    * `RELEASE_DOWNLOAD_FORMAT_REQUIRED` with `details.formats`.
    */
   requestDownload(
     request: ReleaseDownloadRequest,
-    license?: ReleaseDownloadLicense,
+    access?: ReleaseDownloadLicense | ReleaseDownloadAccount,
     options?: RekeyCallOptions,
   ): Promise<ReleaseDownload> {
-    const headers = license && {
-      'X-Rekey-License-Key': license.licenseKey,
-      'X-Rekey-Machine-Fingerprint': license.machineFingerprint,
-    };
+    const headers =
+      access &&
+      ('userToken' in access
+        ? { 'X-Rekey-User-Token': access.userToken }
+        : { 'X-Rekey-License-Key': access.licenseKey, 'X-Rekey-Machine-Fingerprint': access.machineFingerprint });
     return this.client.send<ReleaseDownload>('POST', '/api/v1/releases/downloads', request, headers, options);
   }
 }

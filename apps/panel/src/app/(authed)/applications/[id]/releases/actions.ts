@@ -217,6 +217,12 @@ export async function setDownloadAccess(applicationId: string, releaseDownloadAc
   redirect(withFlags(back, { accessSaved: releaseDownloadAccess === 'PUBLIC' ? 'public' : 'licence' }));
 }
 
+export async function setAccountAccess(applicationId: string, releaseAccountAccess: boolean): Promise<void> {
+  const back = setupPage(applicationId);
+  await send(back, () => api({ method: 'PATCH', path: `${appPath(applicationId)}/release-settings`, body: { releaseAccountAccess } }), {});
+  redirect(withFlags(back, { accessSaved: releaseAccountAccess ? 'account-on' : 'account-off' }));
+}
+
 export async function saveReleaseStorage(applicationId: string, formData: FormData): Promise<void> {
   const back = setupPage(applicationId);
   const read = readStorage(formData);

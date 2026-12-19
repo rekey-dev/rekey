@@ -11,9 +11,9 @@ There are four ways an app reads the registry:
 | Surface | Who can read it | What it gives |
 |---|---|---|
 | Public manifest and changelog | Anyone, no key | Version numbers, dates, release notes, file names, sizes and checksums. No download link. |
-| Download request | A licensed machine, or anyone with the publishable key when you allow it | A short-lived link to one file. |
-| electron-updater feed | A licensed machine | The update document electron-updater expects, with download links. |
-| Tauri updater endpoint | A licensed machine | The answer Tauri's updater plugin expects, with signed download links. |
+| Download request | The callers you choose, see [Who gets updates](#who-gets-updates) | A short-lived link to one file. |
+| electron-updater feed | The callers you choose | The update document electron-updater expects, with download links. |
+| Tauri updater endpoint | The callers you choose | The answer Tauri's updater plugin expects, with signed download links. |
 
 ## What is public and what is private
 
@@ -30,6 +30,90 @@ everyone. Drafts and withdrawn releases are in neither.
 If your version numbers or release notes must stay secret, keep those releases
 behind an entitlement key and use the electron-updater feed or a licensed
 download request.
+
+## Who gets updates
+
+The update feed, the Tauri endpoint and the download request serve the
+callers you allow for each Application. Set this in the panel under the
+Application's **Downloads and updates** page, card **Who gets updates**, or
+through the API. You can turn on more than one option.
+
+| Option | The app sends | Offered | Setting |
+|---|---|---|---|
+| Licence key holders | `X-Rekey-License-Key` and `X-Rekey-Machine-Fingerprint` | Ungated releases, and releases whose entitlement key the licence carries | Always on |
+| Signed-in customers | `X-Rekey-User-Token` | Ungated releases, and releases whose entitlement key the customer's plan grants | `releaseAccountAccess: true` |
+| Anyone with your app | The Application key alone | Ungated releases only | `releaseDownloadAccess: "PUBLIC"` |
+
+Every request also sends `Authorization: Bearer <publishable key>`. A request
+that matches no option you allow is refused with
+`403 RELEASE_DOWNLOAD_LICENSE_REQUIRED`, and a user token sent while account
+access is off with `403 RELEASE_ACCOUNT_ACCESS_OFF`.
+
+```bash
+curl -X PATCH "$REKEY_URL/api/v1/tenant/applications/$APP_ID/release-settings" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "releaseAccountAccess": true, "releaseDownloadAccess": "PUBLIC" }'
+```
+
+Either field may be sent alone. `GET` on the same path returns both.
+
+### Licence key holders
+
+Use this when customers buy a key and enter it in your app. The machine
+activates the licence with `POST /api/v1/licenses/verify` first; checking for
+updates never takes a seat. Staged rollouts place the machine by its
+fingerprint. A release with an entitlement key is offered to a licence that
+carries the same key.
+
+Licences come from plans of kind `LICENSE`: a purchase issues one licence per
+licence entitlement on the plan, or, when the plan has none, one from the
+plan's own `licenseKind`. A licence plan whose only entitlements are features
+still issues its licence. To issue the licences that purchases made before a
+plan issued them are missing, use **Issue missing licences** on the plans page,
+or:
+
+```bash
+curl -X POST "$REKEY_URL/api/v1/tenant/applications/$APP_ID/plans/$PLAN/issue-missing-licenses" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN"
+# -> { "success": true, "data": { "issued": 1 } }
+```
+
+It grants nothing else and is safe to repeat.
+
+### Signed-in customers
+
+Use this when customers sign in to your app with an account: subscriptions,
+free plans, or several devices on one account. The app sends the end-user's
+access token from sign-in in `X-Rekey-User-Token`, and no licence key. A
+release with an entitlement key is offered when the customer's plan grants an
+entitlement of the same key with a truthy value: a feature flag `pro` set to
+`true` opens releases whose entitlement key is `pro`.
+
+Send `X-Rekey-Install-Id` as well: a random id the app generates once per
+install and keeps (8 to 128 letters, digits, `.`, `_` or `-`). Staged rollouts
+place the install by it. Without one the account id is used, so every device
+on the account falls on the same side of a rollout.
+
+`GET /api/v1/users/me/releases` lists what the customer may download, for an
+account page. Turning account access off invalidates the download links
+already handed out to accounts.
+
+### Anyone with your app
+
+Use this for a free edition, or so that a security fix reaches every install.
+The publishable key is inside every copy of your app, so this makes every
+release without an entitlement key public. Releases with an entitlement key
+are never offered this way. Send `X-Rekey-Install-Id` so staged rollouts place
+the install; without one it gets the newest version that is fully rolled out.
+
+### The download step
+
+Updaters send the check's headers again when they download, and on to your
+storage when they follow the redirect. The download links already carry a
+token, so the download sends the Application key alone. A download that
+carries `X-Rekey-License-Key` or `X-Rekey-User-Token` is refused with
+`400 RELEASE_DOWNLOAD_LICENSE_HEADER`. The Tauri and electron-updater sections
+below show how.
 
 ## Registering a release
 
@@ -754,7 +838,7 @@ with your channel in place of `{channel}`:
 
 The plugin fills in the rest. `tauri.conf.json` has no place for headers, so
 send them from the app when it checks, and send only the Application key when
-it downloads:
+it downloads. With a licence key:
 
 ```js
 import { check } from '@tauri-apps/plugin-updater';
@@ -770,6 +854,22 @@ if (update) {
   await update.downloadAndInstall(undefined, { headers: { authorization: `Bearer ${publishableKey}` } });
 }
 ```
+
+For a signed-in customer, with [account access](#signed-in-customers) on,
+send the user token and an install id in place of the licence headers:
+
+```js
+const update = await check({
+  headers: {
+    authorization: `Bearer ${publishableKey}`,
+    'x-rekey-user-token': accessToken,
+    'x-rekey-install-id': installId,
+  },
+});
+```
+
+With [public downloads](#anyone-with-your-app) on, send the Application key
+and the install id alone. The download is the same in every case.
 
 The plugin sends the check's headers again on the download, and on to your
 storage when it follows the redirect, so a download that still carries
@@ -815,9 +915,9 @@ The answer is the platforms form of Tauri's JSON, plus `minimumVersion`, the
 floor an install offered this version must meet, as in
 [Mandatory updates](#mandatory-updates). Tauri ignores it; read it from
 `update.rawJson.minimumVersion`. The download links are absolute, on the host
-the app called, and carry a token valid for 15 minutes; the licence is
-checked again when one is used. The machine must have activated the licence
-first, and checking never takes a seat. A lowered rollout never moves an
+the app called, and carry a token valid for 15 minutes; a licence is
+checked again when one is used. With a licence the machine must have
+activated it first, and checking never takes a seat. A lowered rollout never moves an
 install back: Tauri installs only a version above its own.
 
 ## Android
