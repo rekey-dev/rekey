@@ -430,6 +430,7 @@ export {
   type ReleaseArch,
   type ReleaseChangelog,
   type ReleaseDownload,
+  type ReleaseDownloadAccount,
   type ReleaseDownloadLicense,
   type ReleaseDownloadRequest,
   type ReleaseFormat,

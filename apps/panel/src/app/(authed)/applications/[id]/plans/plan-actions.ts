@@ -190,6 +190,21 @@ export async function registerPlan(applicationId: string, slug: string): Promise
   redirect(`/applications/${applicationId}/plans`);
 }
 
+/** Issues the licences that purchases of a licence plan are missing, and reports how many on the plans page. */
+export async function issueMissingLicences(applicationId: string, slug: string): Promise<void> {
+  let issued: number;
+  try {
+    ({ issued } = await api<{ issued: number }>({
+      method: 'POST',
+      path: `/api/v1/tenant/applications/${encodeURIComponent(applicationId)}/plans/${encodeURIComponent(slug)}/issue-missing-licenses`,
+    }));
+  } catch (err) {
+    if (err instanceof PanelApiError) redirect(`/applications/${applicationId}/plans?${await errorQuery(err)}`);
+    throw err;
+  }
+  redirect(`/applications/${applicationId}/plans?licencesIssued=${issued}`);
+}
+
 export async function setPlanActive(applicationId: string, slug: string, active: boolean): Promise<void> {
   await api({
     method: 'PATCH',

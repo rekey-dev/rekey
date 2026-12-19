@@ -5,7 +5,7 @@ import { decryptJson } from '../../lib/secrets.js';
 import { hashLicenseKey } from '../../lib/license-keys.js';
 import { inactiveReason } from '../licenses/license-seat-release.js';
 import { isDeviceBlocked } from '../licenses/license-file.service.js';
-import { createDownloadToken, type AccountDownloadGrant, type DownloadGrant } from './release-download-token.js';
+import type { AccountDownloadGrant, DownloadGrant } from './release-download-token.js';
 import { managedReleaseStorage } from './managed-release-storage.js';
 import { artifactFileName, type RELEASE_PLATFORMS } from './release-schemas.js';
 import { floorAt } from './release-manifest.js';
@@ -127,7 +127,7 @@ export function releasesWithinUpdateWindow(_license: License): Prisma.ReleaseWhe
 }
 
 /** What a licence may be offered or download. Only published releases, so a draft or a withdrawn one is offered to nobody. */
-export function releasesAllowedFor(license: License): Prisma.ReleaseWhereInput {
+export function releasesAllowedFor(license: License): Prisma.ReleaseWhereInput & { applicationId: string } {
   return {
     applicationId: license.applicationId,
     status: 'PUBLISHED',
@@ -150,13 +150,13 @@ export function releasesAllowedFor(license: License): Prisma.ReleaseWhereInput {
  * displace the newest line.
  */
 export async function latestReleaseFiles(
-  license: License,
+  allowed: Prisma.ReleaseWhereInput & { applicationId: string },
   target: Omit<FeedTarget, 'platform'> & { platform: (typeof RELEASE_PLATFORMS)[number] },
   installId: string | null,
 ): Promise<Release[]> {
-  const where: Prisma.ReleaseWhereInput = { ...releasesAllowedFor(license), channel: target.channel, platform: target.platform };
+  const where: Prisma.ReleaseWhereInput = { ...allowed, channel: target.channel, platform: target.platform };
   const candidates = await prisma.release.findMany({ where, select: { version: true, rolloutPercentage: true } });
-  const version = offeredVersion(candidates, { applicationId: license.applicationId, ...target }, installId);
+  const version = offeredVersion(candidates, { applicationId: allowed.applicationId, ...target }, installId);
   if (version === null) return [];
   return prisma.release.findMany({
     where: { ...where, version, ...(target.arch !== undefined && { arch: target.arch }) },
@@ -164,22 +164,19 @@ export async function latestReleaseFiles(
   });
 }
 
-/** The floor an install offered `version` must meet, from the releases this licence may install, as the manifest decides it. */
+/** The floor an install offered `version` must meet, from the releases it may install, as the manifest decides it. */
 export async function minimumVersionFor(
-  license: License,
+  allowed: Prisma.ReleaseWhereInput,
   target: { channel: string; platform: string },
   version: string,
 ): Promise<string | null> {
   const rows = await prisma.release.findMany({
-    where: { ...releasesAllowedFor(license), ...target, minimumVersion: { not: null } },
+    where: { ...allowed, ...target, minimumVersion: { not: null } },
     select: { version: true, minimumVersion: true },
   });
   return floorAt(rows, version);
 }
 
-export async function allowedRelease(license: License, releaseId: string): Promise<Release | null> {
-  return prisma.release.findFirst({ where: { ...releasesAllowedFor(license), id: releaseId } });
-}
 
 /**
  * The update-info document electron-updater's generic provider reads. JSON is
@@ -187,11 +184,11 @@ export async function allowedRelease(license: License, releaseId: string): Promi
  * is relative to the feed, carries its own download token, and ends in the
  * artefact's file name, because electron-updater picks the file by extension.
  */
-export function updateInfo(reader: FeedReader, files: Release[]): string {
+export function updateInfo(files: Release[], tokenFor: (releaseId: string) => string): string {
   const [first] = files;
   if (!first) throw new Error('updateInfo needs at least one release');
   const entries = files.map((release) => {
-    const token = createDownloadToken({ releaseId: release.id, activationId: reader.activationId });
+    const token = tokenFor(release.id);
     return { url: `download/${token}/${artifactFileName(release)}`, sha512: release.sha512, size: Number(release.size) };
   });
   return JSON.stringify({

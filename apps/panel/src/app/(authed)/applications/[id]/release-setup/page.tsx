@@ -29,6 +29,13 @@ function str(value: string | string[] | undefined): string | undefined {
 
 const GUIDE = 'https://github.com/rekey-dev/rekey/blob/main/docs/releases.md';
 
+const ACCESS_SAVED: Record<string, string> = {
+  public: 'Anyone with your app can now get updates.',
+  licence: 'Updates are no longer offered to anyone with your app.',
+  'account-on': 'Signed-in customers can now get updates.',
+  'account-off': 'Signed-in customers no longer get updates through their account.',
+};
+
 /** One guide per kind of app. Each shows the full client code, kept in the docs so it never drifts from the API. */
 const CLIENT_GUIDES = [
   { label: 'Electron', detail: 'electron-updater, generic provider', anchor: 'the-electron-updater-feed' },
@@ -111,7 +118,7 @@ export default async function ReleaseSetupPage({
   const [{ items: releases }, storage, settings, overview, me, signingKey] = await Promise.all([
     api<Page<ReleaseRow>>({ method: 'GET', path: `${appPath}/releases?limit=${MANIFEST_SAMPLE}&offset=0` }),
     api<ReleaseStorage | null>({ method: 'GET', path: `${appPath}/release-storage` }),
-    api<{ releaseDownloadAccess: ReleaseDownloadAccess }>({ method: 'GET', path: `${appPath}/release-settings` }),
+    api<{ releaseDownloadAccess: ReleaseDownloadAccess; releaseAccountAccess: boolean }>({ method: 'GET', path: `${appPath}/release-settings` }),
     api<ReleaseOverview>({ method: 'GET', path: `${appPath}/release-overview` }),
     getMe(),
     api<ReleaseSigningKey | null>({ method: 'GET', path: `${appPath}/release-signing-key` }),
@@ -138,7 +145,7 @@ export default async function ReleaseSetupPage({
       {accessSaved && (
         <SavedBanner
           params={['accessSaved']}
-          message={accessSaved === 'public' ? 'Anyone with the publishable key can now download.' : 'Downloads now need a licence.'}
+          message={ACCESS_SAVED[accessSaved] ?? 'Saved.'}
         />
       )}
       {sp.storageSaved === '1' && <SavedBanner params={['storageSaved']} message="Storage credentials saved." />}
@@ -166,7 +173,11 @@ export default async function ReleaseSetupPage({
             : undefined
         }
       />
-      <ReleaseDownloadAccessCard applicationId={id} access={settings.releaseDownloadAccess} />
+      <ReleaseDownloadAccessCard
+        applicationId={id}
+        access={settings.releaseDownloadAccess}
+        accountAccess={settings.releaseAccountAccess}
+      />
       <ReleaseSigningKeyCard applicationId={id} signingKey={signingKey} />
       <ReleaseStorageCard
         applicationId={id}

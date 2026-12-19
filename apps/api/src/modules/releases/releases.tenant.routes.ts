@@ -20,7 +20,7 @@ import {
   UPDATE_RELEASE_BODY_JSON_SCHEMA,
   UpdateReleaseInput,
 } from './release-schemas.js';
-import { RELEASE_SETTINGS_JSON_SCHEMA, ReleaseSettingsInput } from './release-download-schemas.js';
+import { RELEASE_SETTINGS_JSON_SCHEMA, RELEASE_SETTINGS_PATCH_JSON_SCHEMA, ReleaseSettingsInput } from './release-download-schemas.js';
 import { RELEASE_STORAGE_BODY_JSON_SCHEMA, RELEASE_STORAGE_JSON_SCHEMA, ReleaseStorageInput } from './release-storage-schemas.js';
 import { globalRateLimitMax } from '../../lib/rate-limit.js';
 import { issueReleaseUpload, uploadsOfReleases } from './release-uploads.js';
@@ -293,7 +293,7 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
         tags: ['Tenant · Releases'],
         security: [{ tenantSession: [] }],
         summary: 'Get the release settings',
-        description: `${READ_ACCESS} Who may request a download with the Application key alone.`,
+        description: `${READ_ACCESS} Who besides licence holders may check for updates and download releases.`,
         params: APP_PARAMS,
         response: { 200: ok(RELEASE_SETTINGS_JSON_SCHEMA, 'The settings.'), ...errs({ 401: SESSION_401, 403: READ_403, 404: `${APP_404}.` }) },
       },
@@ -301,7 +301,7 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
     async (req) => {
       const { id } = AppParam.parse(req.params);
       await ensureAppAccess(req, id, 'read');
-      return { success: true, data: { releaseDownloadAccess: await releasesService.getDownloadAccess(id) } };
+      return { success: true, data: await releasesService.getAccessSettings(id) };
     },
   );
 
@@ -314,16 +314,20 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
         security: [{ tenantSession: [] }],
         summary: 'Set the release settings',
         description:
-          `${WRITE_ACCESS}\n\n\`releaseDownloadAccess\` decides who \`POST /api/v1/releases/downloads\` ` +
-          'answers. `LICENSE` (the default): only a licence activated on the calling machine. `PUBLIC`: ' +
-          'anyone holding the publishable key, which ships inside your app, for every release that has no ' +
-          'entitlement key. The update feed and account downloads always need a licence.',
+          `${WRITE_ACCESS}\n\nLicence holders are always served. Two settings add other callers to the update ` +
+          'feed, the Tauri endpoint and `POST /api/v1/releases/downloads`, and each can be set on its own.\n\n' +
+          '- `releaseDownloadAccess`: `LICENSE` (the default) serves licence holders only. `PUBLIC` also serves ' +
+          'anyone holding the publishable key, which ships inside your app, for every release with no entitlement key.\n' +
+          '- `releaseAccountAccess`: `true` also serves a signed-in end-user by their account token. A release with ' +
+          "an entitlement key is offered when the account's plan grants an entitlement of that key.",
         params: APP_PARAMS,
-        body: RELEASE_SETTINGS_JSON_SCHEMA,
+        body: RELEASE_SETTINGS_PATCH_JSON_SCHEMA,
         response: {
           200: ok(RELEASE_SETTINGS_JSON_SCHEMA, 'The settings after the change.'),
           ...errs({
-            400: 'VALIDATION_ERROR: `releaseDownloadAccess` is not `LICENSE` or `PUBLIC`.',
+            400:
+              'VALIDATION_ERROR: neither setting was sent, `releaseDownloadAccess` is not `LICENSE` or `PUBLIC`, or ' +
+              '`releaseAccountAccess` is not a boolean.',
             401: SESSION_401,
             403: WRITE_403,
             404: `${APP_404}.`,
@@ -334,9 +338,18 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
     async (req) => {
       const { id } = AppParam.parse(req.params);
       await ensureAppAccess(req, id, 'billing-write');
-      const { releaseDownloadAccess } = ReleaseSettingsInput.parse(req.body);
-      const before = await releasesService.setDownloadAccess(id, releaseDownloadAccess);
-      if (before !== releaseDownloadAccess) {
+      const input = ReleaseSettingsInput.parse(req.body);
+      const change = {
+        ...(input.releaseDownloadAccess !== undefined && { releaseDownloadAccess: input.releaseDownloadAccess }),
+        ...(input.releaseAccountAccess !== undefined && { releaseAccountAccess: input.releaseAccountAccess }),
+      };
+      const { before, after } = await releasesService.setAccessSettings(id, change);
+      const changed = Object.fromEntries(
+        (['releaseDownloadAccess', 'releaseAccountAccess'] as const)
+          .filter((key) => before[key] !== after[key])
+          .map((key) => [key, { from: before[key], to: after[key] }]),
+      );
+      if (Object.keys(changed).length > 0) {
         void recordSecurityEvent({
           type: 'app.settings_updated',
           actorType: 'operator',
@@ -344,10 +357,10 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
           tenantId: req.tenantId!,
           applicationId: id,
           ...requestContext(req),
-          metadata: { releaseDownloadAccess: { from: before, to: releaseDownloadAccess } },
+          metadata: changed,
         });
       }
-      return { success: true, data: { releaseDownloadAccess } };
+      return { success: true, data: after };
     },
   );
 

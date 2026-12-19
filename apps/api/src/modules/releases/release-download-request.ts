@@ -1,37 +1,8 @@
-import type { Application, Prisma, Release } from '@prisma/client';
+import type { Prisma, Release } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
-import { readerForFeed, releasesAllowedFor, type FeedCaller } from './release-feed.js';
-import { publicReleases } from './release-documents.js';
 import type { DownloadRequestInput } from './release-download-schemas.js';
 import { offeredVersion } from './release-rollout.js';
-
-/**
- * The releases a download request may name. With licence headers the licence
- * decides, in either mode, and it is checked as the feed checks it. Without
- * them only a PUBLIC Application answers, and only for ungated releases.
- *
- * @example
- * const where = await downloadableReleases(req.application, null);
- */
-export async function downloadableReleases(
-  application: Pick<Application, 'id' | 'releaseDownloadAccess'>,
-  caller: FeedCaller | null,
-): Promise<Prisma.ReleaseWhereInput> {
-  if (caller) return releasesAllowedFor((await readerForFeed(caller)).license);
-  if (application.releaseDownloadAccess !== 'PUBLIC') {
-    throw new RekeyError({
-      statusCode: 403,
-      code: 'RELEASE_DOWNLOAD_LICENSE_REQUIRED',
-      message: 'This Application gives downloads only to a licence activated on the calling machine.',
-      fix:
-        'Send the X-Rekey-License-Key and X-Rekey-Machine-Fingerprint headers the machine activated with through ' +
-        'POST /api/v1/licenses/verify. To let anyone holding the publishable key download, an operator sets ' +
-        'releaseDownloadAccess to PUBLIC with PATCH /api/v1/tenant/applications/{id}/release-settings.',
-    });
-  }
-  return publicReleases(application.id);
-}
 
 function noSuchRelease(input: DownloadRequestInput): RekeyError {
   return new RekeyError({

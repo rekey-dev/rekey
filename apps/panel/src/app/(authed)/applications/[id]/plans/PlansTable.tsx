@@ -11,7 +11,7 @@ import { SubmitButton } from '@/components/SubmitButton';
 import { Table, THead, TBody, TR, TH, TD, RowLink } from '@/components/Table';
 import { EntitlementForm } from './EntitlementForm';
 import { addEntitlement, removeEntitlement } from './entitlement-actions';
-import { editPlan, registerPlan, setPlanActive } from './plan-actions';
+import { editPlan, issueMissingLicences, registerPlan, setPlanActive } from './plan-actions';
 import { PlanBlockers } from './PlanBlockers';
 import { soldExternally } from '../billing/shared';
 import { PlanPricesSection, type PlanPriceFlash } from './PlanPricesSection';
@@ -352,6 +352,17 @@ export function PlansTable({
                         </SubmitButton>
                       </ActionForm>
                     )}
+                  {p.kind === 'LICENSE' && (
+                    <ActionForm action={issueMissingLicences.bind(null, applicationId, p.slug)} className="inline">
+                      <SubmitButton
+                        pendingLabel="Checking…"
+                        title="Gives a licence to every current buyer of this plan who does not have one yet."
+                        className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
+                      >
+                        Issue missing licences
+                      </SubmitButton>
+                    </ActionForm>
+                  )}
                   {p.registrationStatus === 'FAILED' || p.registrationStatus === 'PENDING' ? (
                     // Activating an unregistered plan is refused by the API,
                     // nothing can be sold against it until the provider accepts

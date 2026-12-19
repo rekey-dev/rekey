@@ -12,7 +12,12 @@ import {
   Version,
 } from './release-schemas.js';
 
-export const ReleaseSettingsInput = z.object({ releaseDownloadAccess: z.enum(RELEASE_DOWNLOAD_ACCESS) });
+export const ReleaseSettingsInput = z
+  .object({ releaseDownloadAccess: z.enum(RELEASE_DOWNLOAD_ACCESS).optional(), releaseAccountAccess: z.boolean().optional() })
+  .refine((s) => s.releaseDownloadAccess !== undefined || s.releaseAccountAccess !== undefined, {
+    message: 'Send releaseDownloadAccess, releaseAccountAccess, or both.',
+  });
+export type ReleaseSettingsInput = z.infer<typeof ReleaseSettingsInput>;
 
 export const DownloadRequestInput = z.object({
   channel: Channel.default('latest'),
@@ -24,19 +29,34 @@ export const DownloadRequestInput = z.object({
 });
 export type DownloadRequestInput = z.infer<typeof DownloadRequestInput>;
 
-export const RELEASE_SETTINGS_JSON_SCHEMA = {
-  type: 'object',
-  required: ['releaseDownloadAccess'],
-  properties: {
-    releaseDownloadAccess: {
+const RELEASE_SETTINGS_PROPERTIES = {
+  releaseDownloadAccess: {
       type: 'string',
       enum: [...RELEASE_DOWNLOAD_ACCESS],
       description:
         '`LICENSE`: `POST /api/v1/releases/downloads` needs a licence activated on the calling machine. ' +
         '`PUBLIC`: the publishable key alone is enough, and that key ships inside the app, so anyone can ' +
-        'download a release that has no entitlement key.',
+        'download, and check for updates to, a release that has no entitlement key. Licence holders are always served.',
     },
-  },
+    releaseAccountAccess: {
+      type: 'boolean',
+      description:
+        'Whether a signed-in end-user may check for updates and download with their account token ' +
+        '(`X-Rekey-User-Token`), without a licence key. A release with an entitlement key is offered when the ' +
+        "account's plan grants an entitlement of that key. Licence holders are always served.",
+    },
+} as const;
+
+export const RELEASE_SETTINGS_JSON_SCHEMA = {
+  type: 'object',
+  required: ['releaseDownloadAccess', 'releaseAccountAccess'],
+  properties: RELEASE_SETTINGS_PROPERTIES,
+} as const;
+
+export const RELEASE_SETTINGS_PATCH_JSON_SCHEMA = {
+  type: 'object',
+  minProperties: 1,
+  properties: RELEASE_SETTINGS_PROPERTIES,
 } as const;
 
 export const DOWNLOAD_REQUEST_BODY_JSON_SCHEMA = {

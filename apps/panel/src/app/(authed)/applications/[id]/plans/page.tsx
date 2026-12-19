@@ -52,6 +52,7 @@ export default async function PlansPage({
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const created = typeof sp.created === 'string' ? sp.created : undefined;
   const planSaved = typeof sp.planSaved === 'string' ? sp.planSaved : undefined;
+  const licencesIssued = typeof sp.licencesIssued === 'string' ? Number(sp.licencesIssued) : undefined;
   const entError = typeof sp.entError === 'string' ? sp.entError : undefined;
   const entSaved = typeof sp.entSaved === 'string' ? sp.entSaved : undefined;
   // Set when the save came from a plan's "What's included" dialog, which then
@@ -155,6 +156,13 @@ export default async function PlansPage({
       {created && (
         <Banner tone="success">
           Plan <code className="font-mono">{created}</code> created.
+        </Banner>
+      )}
+      {licencesIssued !== undefined && (
+        <Banner tone="success">
+          {licencesIssued === 0
+            ? 'Every current buyer of that plan already has a licence.'
+            : `Issued ${licencesIssued} ${licencesIssued === 1 ? 'licence' : 'licences'}.`}
         </Banner>
       )}
       {planSaved && (

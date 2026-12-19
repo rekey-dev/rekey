@@ -26,6 +26,12 @@ import {
 } from './release-schemas.js';
 import type { ReleaseStorageInput } from './release-storage-schemas.js';
 
+/** Who may check for and download updates besides licence holders, who always may. */
+export interface ReleaseAccessSettings {
+  releaseDownloadAccess: ReleaseDownloadAccess;
+  releaseAccountAccess: boolean;
+}
+
 export interface ReleaseStorageSummary {
   host: string;
   region: string;
@@ -395,21 +401,24 @@ export const releasesService = {
     };
   },
 
-  async getDownloadAccess(applicationId: string): Promise<ReleaseDownloadAccess> {
-    const application = await prisma.application.findUniqueOrThrow({
+  async getAccessSettings(applicationId: string): Promise<ReleaseAccessSettings> {
+    return prisma.application.findUniqueOrThrow({
       where: { id: applicationId },
-      select: { releaseDownloadAccess: true },
+      select: { releaseDownloadAccess: true, releaseAccountAccess: true },
     });
-    return application.releaseDownloadAccess;
   },
 
-  /** Returns the value it replaced, so the caller can tell a change from a repeat. */
-  async setDownloadAccess(applicationId: string, access: ReleaseDownloadAccess): Promise<ReleaseDownloadAccess> {
-    const before = await this.getDownloadAccess(applicationId);
-    if (before !== access) {
-      await prisma.application.update({ where: { id: applicationId }, data: { releaseDownloadAccess: access } });
+  /** Returns the settings before and after, so the caller can tell a change from a repeat. */
+  async setAccessSettings(
+    applicationId: string,
+    change: Partial<ReleaseAccessSettings>,
+  ): Promise<{ before: ReleaseAccessSettings; after: ReleaseAccessSettings }> {
+    const before = await this.getAccessSettings(applicationId);
+    const after = { ...before, ...change };
+    if (after.releaseDownloadAccess !== before.releaseDownloadAccess || after.releaseAccountAccess !== before.releaseAccountAccess) {
+      await prisma.application.update({ where: { id: applicationId }, data: after });
     }
-    return before;
+    return { before, after };
   },
 
   async getStorage(applicationId: string): Promise<ReleaseStorageSummary | null> {

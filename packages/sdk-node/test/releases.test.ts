@@ -171,5 +171,10 @@ describe('rekey.releases', () => {
     expect(Object.keys(keyOnly.headers as object).some((h) => h.toLowerCase().startsWith('x-rekey-license'))).toBe(false);
     const licensed = (fetchSpy.mock.calls[1]! as [string, RequestInit])[1].headers as Record<string, string>;
     expect(licensed).toMatchObject({ 'X-Rekey-License-Key': 'key', 'X-Rekey-Machine-Fingerprint': 'fp' });
+
+    await rekey.releases.requestDownload({ platform: 'windows', arch: 'x64' }, { userToken: 'jwt' });
+    const account = (fetchSpy.mock.calls[2]! as [string, RequestInit])[1].headers as Record<string, string>;
+    expect(account).toMatchObject({ 'X-Rekey-User-Token': 'jwt' });
+    expect(Object.keys(account).some((h) => h.toLowerCase().startsWith('x-rekey-license'))).toBe(false);
   });
 });
