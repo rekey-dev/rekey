@@ -23,7 +23,7 @@ It deliberately does *not* read `x-forwarded-host`: a client can send that heade
 
 ```bash
 REKEY_URL=https://api.rekey.dev   # Rekey Cloud; self-hosted, use your own origin
-REKEY_SECRET=rp_live_…            # Application secret key (Panel → Application → API Keys)
+REKEY_SECRET=rp_live_…            # Application secret key (Panel → your product → Developers → API keys)
 ```
 
 **`https://api.rekey.dev` is Rekey Cloud's API** — one origin for every Cloud

@@ -13,6 +13,7 @@ import { ALL_SCOPES } from './all-scopes';
 
 const calls: Array<{ path: string; interrupt: boolean | undefined }> = [];
 let scopes: string[] | null = null;
+let role = 'OWNER';
 let listReply: () => unknown = () => ({ items: [], page: { total: 0, limit: 25, offset: 0 } });
 
 vi.mock('next/navigation', () => ({
@@ -47,6 +48,7 @@ vi.mock('@/lib/api', async () => {
       },
     errorQuery: async () => '',
     readErrorFlash: async () => ({}),
+    getMe: async () => ({ activeRole: role }),
     getApplication: async () => ({ id: 'app_1', access: { level: 'APP_VIEWER', scopes: scopes ?? ALL_SCOPES } }),
     api: async ({ path, interruptOnAccessError }: { path: string; interruptOnAccessError?: boolean }) => {
       calls.push({ path, interrupt: interruptOnAccessError });
@@ -73,6 +75,7 @@ const listCall = () => calls.find((c) => c.path.includes('/end-users?'));
 beforeEach(() => {
   calls.length = 0;
   scopes = null;
+  role = 'OWNER';
   listReply = () => ({ items: [], page: { total: 0, limit: 25, offset: 0 } });
 });
 
@@ -89,7 +92,7 @@ describe('End-users linked filters', () => {
     const t = text(await render({ plan: 'pln_1', org: 'org_1' }));
     expect(listCall()?.path).not.toContain('plan=');
     expect(listCall()?.path).not.toContain('org=');
-    expect(t).toContain('Ignored filters: plan (needs billing read access), org (needs organizations read access).');
+    expect(t).toContain('Ignored filters: plan (needs billing read access), org (needs team accounts read access).');
   });
 
   it('keeps plan for a caller with billing read access', async () => {
@@ -107,6 +110,14 @@ describe('End-users linked filters', () => {
     expect(listCall()?.interrupt).toBe(false);
     expect(text(html)).toContain('These filters could not be applied: VALIDATION_ERROR message Use YYYY-MM-DD. Clear filters');
     expect(html).toContain('href="/applications/app_1/end-users"');
+  });
+
+  it('offers Delete on a customer row to the workspace owner only', async () => {
+    const row = { id: 'eu_1', email: 'ada@example.com', createdAt: '2026-08-01T00:00:00.000Z', roles: [] };
+    listReply = () => ({ items: [row], page: { total: 1, limit: 25, offset: 0 } });
+    expect(text(await render({}))).toContain('Delete');
+    role = 'ADMIN';
+    expect(text(await render({}))).not.toContain('Delete');
   });
 
   it('still lets an unfiltered 403 reach the forbidden page', async () => {

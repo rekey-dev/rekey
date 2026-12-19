@@ -1,0 +1,293 @@
+{
+  "description": "Rollout buckets. bucket = the first four bytes, as a big-endian unsigned 32-bit integer, of SHA-256 over the UTF-8 bytes of applicationId, channel, platform, version and installId joined by a line feed (U+000A), modulo 100. An install is offered a version when bucket < rolloutPercentage. Computed with Python's hashlib, not with any Rekey client.",
+  "cases": [
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "install-0001",
+      "bucket": 44
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.0",
+      "installId": "install-0001",
+      "bucket": 41
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "install-0002",
+      "bucket": 80
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.0",
+      "installId": "install-0002",
+      "bucket": 24
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "install-0003",
+      "bucket": 17
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.0",
+      "installId": "install-0003",
+      "bucket": 4
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 64
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.0",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 17
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 46
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.0",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 86
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.1",
+      "installId": "install-0001",
+      "bucket": 89
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.1",
+      "installId": "install-0001",
+      "bucket": 1
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.1",
+      "installId": "install-0002",
+      "bucket": 63
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.1",
+      "installId": "install-0002",
+      "bucket": 10
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.1",
+      "installId": "install-0003",
+      "bucket": 78
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.1",
+      "installId": "install-0003",
+      "bucket": 72
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.1",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 94
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.1",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 79
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.1",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 54
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "mac",
+      "version": "1.5.1",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 8
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "windows",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0001",
+      "bucket": 18
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "mac",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0001",
+      "bucket": 87
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "windows",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0002",
+      "bucket": 98
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "mac",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0002",
+      "bucket": 80
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "windows",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0003",
+      "bucket": 31
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "mac",
+      "version": "2.0.0-beta.1",
+      "installId": "install-0003",
+      "bucket": 64
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "windows",
+      "version": "2.0.0-beta.1",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 49
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "mac",
+      "version": "2.0.0-beta.1",
+      "installId": "4f6c1b0e9d2a47c3b8e5f1a2d3c4b5a6",
+      "bucket": 36
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "windows",
+      "version": "2.0.0-beta.1",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 30
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "beta",
+      "platform": "mac",
+      "version": "2.0.0-beta.1",
+      "installId": "Büro-PC 7 ☃",
+      "bucket": 4
+    },
+    {
+      "applicationId": "app",
+      "channel": "latest",
+      "platform": "linux",
+      "version": "1.0.0",
+      "installId": "ab",
+      "bucket": 88
+    },
+    {
+      "applicationId": "app",
+      "channel": "latest",
+      "platform": "linux",
+      "version": "1.0.0a",
+      "installId": "b",
+      "bucket": 71
+    },
+    {
+      "applicationId": "app_vector",
+      "channel": "latest",
+      "platform": "android",
+      "version": "10.20.30",
+      "installId": "",
+      "bucket": 18
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "install-0169",
+      "bucket": 0
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "windows",
+      "version": "1.5.0",
+      "installId": "install-0019",
+      "bucket": 99
+    },
+    {
+      "applicationId": "cmb1x2y3z0000abcd1234efgh",
+      "channel": "latest",
+      "platform": "linux",
+      "version": "2.0.0-20261213172042124",
+      "installId": "machine-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefé末",
+      "bucket": 80
+    }
+  ]
+}

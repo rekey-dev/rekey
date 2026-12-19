@@ -172,10 +172,10 @@ export function StickyFormFooter({
   return (
     <div ref={anchorRef} className="sticky bottom-0 z-20 -mx-1 pb-1 pt-2">
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 shadow-lg backdrop-blur ${
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 backdrop-blur ${
           dirty
-            ? 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-surface)_92%,transparent)]'
-            : 'border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-surface)_92%,transparent)]'
+            ? 'border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-surface)_92%,transparent)] shadow-lg'
+            : 'border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-surface)_92%,transparent)] shadow-sm'
         }`}
       >
         <p className="text-xs text-[var(--color-muted-fg)]" aria-live="polite">

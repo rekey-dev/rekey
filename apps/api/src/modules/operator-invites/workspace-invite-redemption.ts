@@ -72,6 +72,8 @@ export async function previewWorkspaceInvite(rawToken: string): Promise<{
   tenantId: string;
   tenantName: string;
   role: TenantRole;
+  kind: 'STANDARD';
+  applications: [];
   invitedEmail: string;
   expiresAt: Date;
 }> {
@@ -101,6 +103,9 @@ export async function previewWorkspaceInvite(rawToken: string): Promise<{
     tenantId: row.tenantId,
     tenantName: row.tenant.name,
     role: row.role,
+    // A key joins as a workspace member and names no Application.
+    kind: 'STANDARD',
+    applications: [],
     invitedEmail: row.email,
     expiresAt: row.expiresAt,
   };

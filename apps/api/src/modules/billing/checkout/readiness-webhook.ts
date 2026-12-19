@@ -91,7 +91,7 @@ export async function lookUpWebhook(app: Application, provider: BillingProviderN
 }
 
 function webhookPanelPath(provider: BillingProviderName): string {
-  return `Panel → Application → Billing → Setup → Providers → ${label(provider)}`;
+  return `Panel → your product → Settings → Billing setup → Providers → ${label(provider)}`;
 }
 
 function unregistered(provider: BillingProviderName): Check {
@@ -101,7 +101,14 @@ function unregistered(provider: BillingProviderName): Check {
     provider,
     status: 'FAIL',
     message: `No ${label(provider)} webhook is registered, and purchases complete only from the provider's webhook.`,
-    fix: provider === 'razorpay' ? razorpayWebhookFix(where) : `Register the webhook in ${where} (Auto-configure, or paste its id in Edit).`,
+    fix:
+      provider === 'razorpay'
+        ? razorpayWebhookFix(where)
+        : provider === 'tebex'
+          ? `In the Tebex panel under Developers → Webhooks → Endpoints, add this product's Tebex webhook URL, then paste the endpoint's secret in ${where} → Edit.`
+          : provider === 'dodo'
+            ? `In the Dodo dashboard under Developer → Webhooks, add this product's Dodo Payments webhook URL, then paste the endpoint's signing secret in ${where} → Edit.`
+            : `Register the webhook in ${where} (Auto-configure, or paste its id in Edit).`,
   };
 }
 
@@ -121,9 +128,9 @@ export function webhookStoredCheck(provider: BillingProviderName, creds: unknown
 function brokenAtProvider(provider: BillingProviderName, mode: BillingMode, lookup: Exclude<WebhookInspection, { state: 'registered' }>): Check {
   const name = label(provider);
   const message = {
-    missing: `${name} has no webhook for this Application on the account these ${modeWord(mode)} credentials belong to. The one saved here is from another account or the other mode.`,
-    wrong_url: `The saved ${name} webhook delivers to ${'url' in lookup ? lookup.url : 'another address'}, not to this Application.`,
-    disabled: `${name} has switched this Application's webhook off.`,
+    missing: `${name} has no webhook for this product on the account these ${modeWord(mode)} credentials belong to. The one saved here is from another account or the other mode.`,
+    wrong_url: `The saved ${name} webhook delivers to ${'url' in lookup ? lookup.url : 'another address'}, not to this product.`,
+    disabled: `${name} has switched this product's webhook off.`,
     missing_events: `The ${name} webhook is not subscribed to ${'events' in lookup ? lookup.events.join(', ') : 'every event'}, so some purchases would never complete.`,
   }[lookup.state];
   return {
@@ -158,7 +165,7 @@ export async function webhookCheck(
   const where = webhookPanelPath(provider);
   if (!hasWebhookConfigured(provider, creds)) return unregistered(provider);
   if (lookup?.state === 'registered') {
-    return pass('webhook', provider, `${label(provider)} holds this Application's webhook, with every event the checkout needs.`);
+    return pass('webhook', provider, `${label(provider)} holds this product's webhook, with every event the checkout needs.`);
   }
   if (lookup !== null && lookup.state !== 'unreachable') return brokenAtProvider(provider, mode, lookup);
 

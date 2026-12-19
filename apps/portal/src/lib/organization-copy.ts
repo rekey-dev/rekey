@@ -16,14 +16,14 @@ export const ORGANIZATION_DONE = {
 } as const;
 
 const DONE_COPY: Readonly<Record<string, string>> = {
-  [ORGANIZATION_DONE.switched]: 'That organization is now active. Billing and plan details follow it.',
+  [ORGANIZATION_DONE.switched]: 'That team is now active. Billing and plan details follow it.',
   [ORGANIZATION_DONE.personal]: 'You are now using your personal account.',
-  [ORGANIZATION_DONE.created]: 'Your organization was created, and you are its owner.',
+  [ORGANIZATION_DONE.created]: 'Your team was created, and you are its owner.',
   [ORGANIZATION_DONE.roleChanged]: 'The role was changed.',
   [ORGANIZATION_DONE.removed]: 'The member was removed.',
-  [ORGANIZATION_DONE.left]: 'You left the organization.',
+  [ORGANIZATION_DONE.left]: 'You left the team.',
   [ORGANIZATION_DONE.revoked]: 'The invitation was revoked, so its link no longer works.',
-  [ORGANIZATION_DONE.joined]: 'You joined the organization.',
+  [ORGANIZATION_DONE.joined]: 'You joined the team.',
 };
 
 export function organizationDoneCopy(done: string): string | null {
@@ -32,14 +32,14 @@ export function organizationDoneCopy(done: string): string | null {
 
 const ERROR_COPY: Readonly<Record<string, string>> = {
   missing: 'Fill in the field, then try again.',
-  ORGANIZATIONS_NOT_ENABLED: 'This app does not let you create organizations.',
-  ORGANIZATION_SLUG_TAKEN: 'An organization with that name already exists here. Choose another name.',
+  ORGANIZATIONS_NOT_ENABLED: 'This app does not let you create teams.',
+  ORGANIZATION_SLUG_TAKEN: 'A team with that name already exists here. Choose another name.',
   ORGANIZATION_SLUG_INVALID: 'Use letters or numbers in the name.',
-  ORGANIZATION_NOT_MEMBER: 'You are not a member of that organization any more.',
-  ORGANIZATION_ROLE_INSUFFICIENT: 'Your role in this organization does not allow that.',
+  ORGANIZATION_NOT_MEMBER: 'You are not a member of that team any more.',
+  ORGANIZATION_ROLE_INSUFFICIENT: 'Your role in this team does not allow that.',
   ORGANIZATION_ROLE_UNKNOWN: 'That role no longer exists. Reload the page and choose another.',
   ORGANIZATION_ROLE_DISABLED: 'That role has been turned off. Reload the page and choose another.',
-  ORGANIZATION_LAST_OWNER: 'An organization needs an owner. Make another member an owner first.',
+  ORGANIZATION_LAST_OWNER: 'A team needs an owner. Make another member an owner first.',
   ORGANIZATION_OWNER_CANNOT_LEAVE: 'Owners cannot leave. Make another member an owner first.',
   ORGANIZATION_MEMBER_NOT_FOUND: 'That person is no longer a member.',
   ORGANIZATION_ALREADY_MEMBER: 'That person is already a member.',

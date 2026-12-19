@@ -5,7 +5,7 @@
  *   snippet on a deployment that never set it, although the API knows its own
  *   public address and publishes it in the MCP protected-resource metadata.
  * - The Applications checklist looked for an API key on the newest application
- *   only, so "Mint your first API key" went unticked the moment a second
+ *   only, so "Create your first API key" went unticked the moment a second
  *   application was created after the key was minted.
  */
 
@@ -70,7 +70,7 @@ describe('getOperatorMcpUrl', () => {
   });
 });
 
-describe('the "Mint your first API key" step', () => {
+describe('the "Create your first API key" step', () => {
   const app = (id: string) =>
     ({ id, name: id, authConfig: { methods: ['password'] }, billingConfig: { enabled: false } }) as never;
   let keys: Record<string, unknown>;

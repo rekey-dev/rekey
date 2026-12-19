@@ -62,44 +62,44 @@ const esc = (s) =>
  *
  * Deliberately NOT an `addInitScript`. Both walkthroughs navigate away to a
  * real application mid-take, and an init script would keep re-asserting
- * `html,body{background:#100d0c}` into that app's document, repainting the
+ * `html,body{background:#08080a}` into that app's document, repainting the
  * customer's own app in the terminal's colours, on camera. It ships inside the
  * shell document instead, which `setContent` delivers atomically with the
  * markup, so there is still no unstyled first frame.
  */
 const CONSOLE_CSS = `
-    html,body{margin:0;height:100%;background:#100d0c;color:#e7e2de;
+    html,body{margin:0;height:100%;background:#08080a;color:#f4f4f6;
       font:13px/1.62 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
       -webkit-font-smoothing:antialiased}
     *{box-sizing:border-box}
     .scr{height:100vh;display:flex;flex-direction:column;padding:22px 26px 62px}
     .win{flex:1;min-height:0;display:flex;flex-direction:column;
-      background:#171312;border:1px solid #2e2725;border-radius:11px;overflow:hidden;
+      background:#0e0e11;border:1px solid #1e1e22;border-radius:11px;overflow:hidden;
       box-shadow:0 20px 60px -30px rgba(0,0,0,.9)}
     .bar{flex:none;display:flex;align-items:center;gap:8px;padding:9px 14px;
-      background:#1f1a18;border-bottom:1px solid #2e2725}
-    .dot{width:11px;height:11px;border-radius:50%}
-    .bar .t{margin-left:8px;font-size:11.5px;color:#8b817c;letter-spacing:.02em}
+      background:#15151a;border-bottom:1px solid #1e1e22}
+    .dot{width:11px;height:11px;border-radius:50%;background:#2a2a31}
+    .bar .t{margin-left:8px;font-size:11.5px;color:#8a8a96;letter-spacing:.02em}
     .body{flex:1;min-height:0;overflow:hidden;padding:14px 18px;position:relative}
     .body.pad0{padding:0}
     .ln{white-space:pre-wrap;word-break:break-word}
-    .p{color:#6f6763}
-    .cmd{color:#e7e2de}
-    .out{color:#a49a94}
-    .ok{color:#9fe0a0}
-    .bad{color:#f0846b}
-    .k{color:#e7c46b}
-    .cur{display:inline-block;width:7.6px;height:15px;background:#e8552a;
+    .p{color:#8a8a96}
+    .cmd{color:#f4f4f6}
+    .out{color:#b4b4be}
+    .ok{color:#6fe3b4}
+    .bad{color:#ff8573}
+    .k{color:#ffb36b}
+    .cur{display:inline-block;width:7.6px;height:15px;background:#ff7a3d;
       vertical-align:-3px;animation:b 1.05s steps(1) infinite}
     @keyframes b{0%,50%{opacity:1}51%,100%{opacity:0}}
     /* editor */
-    .tabs{flex:none;display:flex;gap:1px;background:#1f1a18;border-bottom:1px solid #2e2725}
-    .tab{padding:7px 15px;font-size:11.5px;color:#6f6763;background:#191514}
-    .tab.on{color:#e7e2de;background:#171312;border-top:2px solid #e8552a;padding-top:5px}
+    .tabs{flex:none;display:flex;gap:1px;background:#15151a;border-bottom:1px solid #1e1e22}
+    .tab{padding:7px 15px;font-size:11.5px;color:#8a8a96;background:#0e0e11}
+    .tab.on{color:#f4f4f6;background:#0e0e11;border-top:2px solid #ff7a3d;padding-top:5px}
     .code{display:grid;grid-template-columns:auto 1fr;column-gap:16px;padding:14px 18px}
-    .gut{color:#453c39;text-align:right;user-select:none;white-space:pre}
-    .src{white-space:pre-wrap;word-break:break-word;color:#cfd8e3}
-    .kw{color:#e8968a}.str{color:#9fe0a0}.com{color:#5f5652}.fn{color:#e7c46b}
+    .gut{color:#3a3a42;text-align:right;user-select:none;white-space:pre}
+    .src{white-space:pre-wrap;word-break:break-word;color:#d8d8de}
+    .kw{color:#ffb36b}.str{color:#6fe3b4}.com{color:#62626c}.fn{color:#f4f4f6}
     /* belt-and-braces: anything that slips the string-level redactor */
     .secret{filter:blur(7px)!important;user-select:none!important}
   `;
@@ -150,7 +150,7 @@ export const CAPTION_INIT = () => {
       'pointer-events:none', 'letter-spacing:.01em',
     ].join(';');
     bar.innerHTML =
-      '<span id="rk-cap-n" style="flex:none;background:#e8552a;border-radius:999px;' +
+      '<span id="rk-cap-n" style="flex:none;background:#ff7a3d;border-radius:999px;' +
       'padding:2px 10px;font-size:12px;font-weight:700;letter-spacing:.04em"></span>' +
       '<span id="rk-cap-t"></span>';
     document.body.appendChild(bar);
@@ -177,9 +177,7 @@ export const CAPTION_INIT = () => {
 const SHELL_HTML = `<meta charset="utf-8"><style>${CONSOLE_CSS}</style>
 <div class="scr"><div class="win">
   <div class="bar">
-    <span class="dot" style="background:#f0846b"></span>
-    <span class="dot" style="background:#e7c46b"></span>
-    <span class="dot" style="background:#9fe0a0"></span>
+    <span class="dot"></span><span class="dot"></span><span class="dot"></span>
     <span class="t" id="win-title"></span>
   </div>
   <div class="body" id="win-body"></div>
@@ -262,6 +260,7 @@ function tint(line) {
  */
 export function createConsole(page, { cwdLabel, steps }) {
   let step = 0;
+  const captions = [];
 
   const evalPage = (fn, arg) => page.evaluate(fn, arg);
 
@@ -274,7 +273,10 @@ export function createConsole(page, { cwdLabel, steps }) {
       }, redact(title));
     },
 
+    /** Every caption shown, with the wall-clock time it appeared, for the edit. */
+    captions,
     async caption(text) {
+      captions.push({ at: Date.now(), text });
       step += 1;
       await evalPage(
         ([n, t]) => window.__rkCap?.(n, t),
@@ -283,6 +285,7 @@ export function createConsole(page, { cwdLabel, steps }) {
     },
 
     async recaption(text) {
+      captions.push({ at: Date.now(), text });
       await evalPage(([n, t]) => window.__rkCap?.(n, t), [`${step}/${steps}`, text]);
     },
 

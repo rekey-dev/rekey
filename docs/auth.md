@@ -251,7 +251,7 @@ Offering a provider in the portal is opt-in, per provider, because it only
 works once the provider's console lists the portal page too. Register
 `<PUBLIC_PORTAL_URL>/<slug>/oauth/callback` (and the custom-domain form, if
 you have one) in the provider's console first, then tick **Offer in the hosted
-portal** on that provider (Panel → Application → Authentication → Sign-in
+portal** on that provider (Panel → your product → Settings → Sign-in
 providers, shown while the hosted portal is on; the panel shows the exact URL
 with a copy button), or send `hostedPortal: true` to
 `PUT /api/v1/tenant/applications/:id/oauth-config/:provider`. It is stored with
@@ -295,6 +295,10 @@ const { providers } = await new RekeyBrowserClient({ apiUrl, publishableKey }).l
 `oauthStartAction` or `oauthStartUrl` instead of `oauthProviders`, see
 [react-components.md](react-components.md#oauth-buttons-from-the-panel).
 
+An app that signs users in against an OIDC provider itself and holds that
+provider's access token can trade it for a session without a redirect, if the
+operator has turned that on: see [oauth-token-exchange.md](oauth-token-exchange.md).
+
 ### The redirect URI has to appear in three places
 
 It is compared byte for byte, so a trailing slash, a missing `www.`, or `http`
@@ -302,7 +306,7 @@ where you registered `https` is a hard failure:
 
 1. the provider's console (Google Cloud, Discord Developer Portal, ...);
 2. `redirectUri` on the provider's entry in the Application's OAuth config
-   (Panel → Application → Authentication → Sign-in providers);
+   (Panel → your product → Settings → Sign-in providers);
 3. a route your app actually serves.
 
 ### The shape rekey.dev itself uses
@@ -385,8 +389,8 @@ always had.
 Authoring the catalog and assigning from it are different acts with different
 credentials:
 
-- **Define** a role: operator, tenant JWT. Panel → Application → Organizations
-  → Organization roles, `POST /tenant/applications/:id/organization-roles`, or
+- **Define** a role: operator, tenant JWT. Panel → your product → Settings →
+  Roles, `POST /tenant/applications/:id/organization-roles`, or
   the `create_organization_role` MCP tool. Requires
   `authConfig.organizationsEnabled`.
 - **Assign** a role: an org OWNER/ADMIN, using **their own end-user access
@@ -716,6 +720,23 @@ The request mails a link to the new address and a notice naming it to the curren
 - **On confirmation:** the new address is the account's and is verified; every session ends, the caller's included; unspent verification, reset and sign-in links mailed to the old address stop working. Linked sign-in providers, passkeys and two-factor stay: they are not keyed by the address.
 - **A pending change is cancelled** by a newer request, by a password change or reset, and by sign-out everywhere.
 
+### Where emailed links go
+
+Five requests send an email with a link that carries a single-use token. Each takes an optional address for that link, and all five work the same way.
+
+| Request | Field | Default page on your app | Default page on the hosted portal |
+|---|---|---|---|
+| `POST /auth/sign-up`, `/auth/send-verification`, `/auth/resend-verification` | `verifyUrl` | `/verify` | `/verify-email` |
+| `POST /auth/forgot-password` | `resetUrl` | `/reset` | `/reset-password-link` |
+| `POST /auth/magic-link/request` | `signInUrl` | `/sign-in/magic` | `/sign-in-link` |
+| `POST /users/me/email` | `confirmUrl` | `/email-change` | `/email-change-link` |
+| `POST /users/me/organizations/:id/invitations` (and resend) | `inviteUrl` | `/accept-invitation` | `/invitation-link` |
+
+- **When you send the field**, write the literal text `{token}` where the token goes: `https://app.example.com/reset?token={token}`. Rekey replaces it with the URL-encoded token. It can sit in the query or in the path. An address without `{token}` is refused with `AUTH_URL_INVALID`, because the email would go out with a link that cannot work.
+- **The address must be yours.** Its origin has to match `authConfig.appUrl` or one of `authConfig.redirectUrls`, or be the Application's own hosted portal. Anything else is refused with `AUTH_URL_NOT_ALLOWED`.
+- **When you leave the field out**, the link is the default page from the table with `?token=<token>` added: on your app if Rekey can work out its address (`authConfig.appUrl`, else the origin of the first `redirectUrls` entry, else the deployment's `DEFAULT_APP_URL`), otherwise on the hosted portal if it is on. With neither, no link can be built: the email-change request answers `EMAIL_CHANGE_URL_REQUIRED`, an invitation is not mailed, and the others send the email without a button.
+- **Your page reads the token** from where you put it and posts it to the matching endpoint: `/auth/verify-email`, `/auth/reset-password`, `/auth/magic-link/verify`, `/auth/email-change/confirm`, or the invitation accept request ([organization-roles.md](organization-roles.md)).
+
 ### How much auth email one address can be sent
 
 Reset, magic-link and verification requests take an address from anyone holding the publishable key. The request limits count by caller, so on their own they would let a caller on many addresses fill one inbox. Auth email is therefore also counted by **recipient**: 5 an hour and 15 a UTC day to one mailbox per Application, from any caller and any IP (`AUTH_EMAIL_RECIPIENT_HOURLY_CAP`, `AUTH_EMAIL_RECIPIENT_DAILY_CAP`).
@@ -879,11 +900,11 @@ The auth module enforces:
 
   It is also the prerequisite for the OpenID Connect `email` scope — see [oidc-provider.md](oidc-provider.md#why-email-needs-requireemailverification).
 
-  Turning it on takes effect immediately for accounts that already exist, so send the verification email (above) before enforcing it. A blocked user can ask for a fresh link themselves with **`POST /api/v1/auth/resend-verification`** (`{ email }`, no session — that is the point, since this gate is what denies them one). It answers 200 with a constant body whatever happened, so it discloses nothing about which addresses have accounts, and it is rate-limited per (Application, address, IP) and per recipient exactly like `/auth/forgot-password`. `POST /auth/send-verification` remains the authenticated version, for a user who *has* a session and is changing their address. Other routes back in: the original email, a magic link if that method is enabled, or an operator flipping the flag from Panel → Application → End-users.
+  Turning it on takes effect immediately for accounts that already exist, so send the verification email (above) before enforcing it. A blocked user can ask for a fresh link themselves with **`POST /api/v1/auth/resend-verification`** (`{ email }`, no session; that is the point, since this gate is what denies them one). It answers 200 with a constant body whatever happened, so it discloses nothing about which addresses have accounts, and it is rate-limited per (Application, address, IP) and per recipient exactly like `/auth/forgot-password`. `POST /auth/send-verification` remains the authenticated version, for a user who *has* a session and is changing their address. Other routes back in: the original email, a magic link if that method is enabled, or an operator flipping the flag from Panel → your product → Customers.
 
-  One prerequisite for both: a verification link has to be *buildable*. If the Application has no `appUrl`, no usable `redirectUrls` origin, no hosted portal turned on and the deployment has no `DEFAULT_APP_URL`, the automatic sign-up send and `resend-verification` are **skipped entirely** rather than mailing a confirmation with no button in it, and an `auth.email_delivery_failed` event is recorded naming the setting to fix. Set the Application URL (Panel → Application → Auth) before enabling the gate, or pass `verifyUrl` per call. An Application with no web page of its own (a desktop app, say) can turn on the hosted portal instead: with no `appUrl` the verification, password-reset and sign-in links then go to the portal's `/<slug>/verify-email`, `/<slug>/reset-password` and `/<slug>/sign-in-link` pages, and the portal cannot be turned off while verification depends on it.
+  One prerequisite for both: a verification link has to be *buildable*. If the Application has no `appUrl`, no usable `redirectUrls` origin, no hosted portal turned on and the deployment has no `DEFAULT_APP_URL`, the automatic sign-up send and `resend-verification` are **skipped entirely** rather than mailing a confirmation with no button in it, and an `auth.email_delivery_failed` event is recorded naming the setting to fix. Set the Application URL (Panel → your product → Settings → Sign-in methods) before enabling the gate, or pass `verifyUrl` per call. An Application with no web page of its own (a desktop app, say) can turn on the hosted portal instead: with no `appUrl` the verification, password-reset and sign-in links then go to the portal's `/<slug>/verify-email`, `/<slug>/reset-password` and `/<slug>/sign-in-link` pages, and the portal cannot be turned off while verification depends on it.
 - **`mfa`** (default **`optional`**): `off` refuses MFA setup (`MFA_NOT_ENABLED`); `optional` lets each user enrol; `required` still gives an unenrolled user a session at sign-in, flagged `mfaEnrollmentRequired: true`, but every user-session route then refuses that session with **403 `MFA_ENROLLMENT_REQUIRED`** until the user confirms an authenticator. The exceptions are the routes needed to enrol, see who is signed in, or leave: `GET /auth/mfa/status`, `POST /auth/mfa/setup`, `POST /auth/mfa/setup-confirm`, `POST /auth/send-verification` (setup needs a confirmed address), `POST /auth/sign-out-everywhere`, and `GET /auth/me` and `GET /users/me` without `include`. Sign-in, refresh and sign-out take no user session and are unaffected. A secret-key caller acting with the user's token is refused the same way; an operator impersonation session is not refused, since the operator cannot enrol for the user. Only a confirmed TOTP authenticator counts, not a passkey. Switching an Application to `required` holds back its existing unenrolled sessions on their next call. Your backend's offline verification of the access token (JWKS) cannot see this, so check `mfaEnrollmentRequired` or `GET /auth/mfa/status` yourself if you serve data on a locally verified token.
-- **`welcomeEmail`** (default **`on_signup`**) decides when the `welcome` mail goes out. It is sent once, fire-and-forget, to accounts created by password sign-up, magic-link sign-up or OAuth-first sign-up; operator-created and imported users never get one, an OAuth user who comes back or links a provider to an existing account does not get it again, and the per-event switch (Panel → Application → Email) still applies on top.
+- **`welcomeEmail`** (default **`on_signup`**) decides when the `welcome` mail goes out. It is sent once, fire-and-forget, to accounts created by password sign-up, magic-link sign-up or OAuth-first sign-up; operator-created and imported users never get one, an OAuth user who comes back or links a provider to an existing account does not get it again, and the per-event switch (Panel → your product → Settings → Email sending) still applies on top.
 
   | `welcomeEmail` | Address verified at creation (magic link, a vouching OAuth provider) | Unverified address, `requireEmailVerification` off | Unverified address, `requireEmailVerification` on |
   |---|---|---|---|
@@ -891,12 +912,12 @@ The auth module enforces:
   | `on_verified` | at creation | on first verification | on first verification |
   | `off` | never | never | never |
 
-  "On first verification" means the first successful `POST /auth/verify-email`, or a magic link that proves the address, and the mail goes exactly once however many links are opened at the same time. `on_signup` waits while `requireEmailVerification` is on because that account is refused a session, and welcoming it would greet an address nobody has proven. A user welcomed before a switch is not welcomed again, and switching to `off` drops any welcome still waiting. Set it from Panel → Application → Auth, `PATCH /api/v1/tenant/applications/:id/auth-config`, or the operator MCP `update_auth_config` tool.
-- **`signupMode`** (default `public`): `secret_only` lets only a secret key create accounts, and `invite_only` refuses every self-service creation (password, magic link, OAuth) with **403 `SIGNUP_DISABLED`**. Under `invite_only` the ways in are an operator creating the user (Panel → Application → End-users → "+ New end-user", or `POST /api/v1/tenant/applications/:id/end-users`) or a server-side `POST /api/v1/users/import` with a secret key. An organization invitation does not create an account: accepting one needs a signed-in end-user.
+  "On first verification" means the first successful `POST /auth/verify-email`, or a magic link that proves the address, and the mail goes exactly once however many links are opened at the same time. `on_signup` waits while `requireEmailVerification` is on because that account is refused a session, and welcoming it would greet an address nobody has proven. A user welcomed before a switch is not welcomed again, and switching to `off` drops any welcome still waiting. Set it from Panel → your product → Settings → Sign-in methods, `PATCH /api/v1/tenant/applications/:id/auth-config`, or the operator MCP `update_auth_config` tool.
+- **`signupMode`** (default `public`): `secret_only` lets only a secret key create accounts, and `invite_only` refuses every self-service creation (password, magic link, OAuth) with **403 `SIGNUP_DISABLED`**. Under `invite_only` the ways in are an operator creating the user (Panel → your product → Customers → "+ New customer", or `POST /api/v1/tenant/applications/:id/end-users`) or a server-side `POST /api/v1/users/import` with a secret key. An organization invitation does not create an account: accepting one needs a signed-in end-user.
 
 ### Sign-up email rules
 
-`signupRestrictions` decides which email addresses may **self sign-up**. It is checked after `signupMode`, in the same place, on every path that creates an end-user from a sign-up: password sign-up, consuming a magic link for a new address, and a first OAuth sign-in. Set it in Panel → Application → Auth → Sign-up email rules, with `PATCH /api/v1/tenant/applications/:id/auth-config`, or with the operator MCP tool `update_auth_config`.
+`signupRestrictions` decides which email addresses may **self sign-up**. It is checked after `signupMode`, in the same place, on every path that creates an end-user from a sign-up: password sign-up, consuming a magic link for a new address, and a first OAuth sign-in. Set it in Panel → your product → Settings → Sign-in methods → Sign-up email rules, with `PATCH /api/v1/tenant/applications/:id/auth-config`, or with the operator MCP tool `update_auth_config`.
 
 ```json
 { "signupRestrictions": { "allowedDomains": ["acme.com", "*.acme.com"], "blockedDomains": ["competitor.com", "*.competitor.com"], "blockDisposable": true } }

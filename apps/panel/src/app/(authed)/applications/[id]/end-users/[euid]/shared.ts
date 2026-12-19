@@ -86,6 +86,8 @@ export interface SubscriptionRow {
   provider: string | null;
   providerSubId: string | null;
   currentPeriodEnd: string | null;
+  /** When an externally billed subscription stops entitling. Absent from an older API. */
+  accessEndsAt?: string | null;
   cancelAt: string | null;
   cancelReason: string | null;
   cancelFeedback: string | null;
@@ -279,6 +281,60 @@ export function getEndUserDevices(
   }).catch(unlessBusy(() => null));
 }
 
+/** A computer holding a seat on one of the customer's licences. */
+export interface LicenceSeat {
+  id: string;
+  licenseId: string;
+  label: string | null;
+  machineFingerprint: string;
+  /** The sign-in device on the same machine, when there is one. */
+  deviceId: string | null;
+  lastSeenAt: string;
+  licence: { keyPrefix: string; planName: string | null } | null;
+}
+
+/**
+ * How many machines a customer is on: sign-in devices plus computers using a
+ * licence, counting a machine that is both once.
+ *
+ * @example
+ * machineCount(['dev_1'], [{ deviceId: 'dev_1' }, { deviceId: null }]); // 2
+ */
+export function machineCount(activeDeviceIds: readonly string[], seats: ReadonlyArray<{ deviceId: string | null }>): number {
+  const devices = new Set(activeDeviceIds);
+  return devices.size + seats.filter((s) => s.deviceId === null || !devices.has(s.deviceId)).length;
+}
+
+/** Bounds the Overview and Devices reads; a customer with more seats than this is paged on Licences. */
+const SEATS_READ = 100;
+
+/**
+ * The computers using one of this customer's licences, newest activity first,
+ * each with the licence it sits on. The licences come from the billing read
+ * the Overview already makes, so this adds one request. Null on failure, like
+ * the others.
+ */
+export async function getEndUserLicenceSeats(
+  applicationId: string,
+  euid: string,
+): Promise<{ seats: LicenceSeat[]; total: number } | null> {
+  const [activations, billing] = await Promise.all([
+    apiGet<Page<Omit<LicenceSeat, 'licence'>>>(`${base(applicationId, euid)}/license-activations?limit=${SEATS_READ}`, {
+      interruptOnAccessError: false,
+    }).catch(unlessBusy(() => null)),
+    getEndUserBilling(applicationId, euid),
+  ]);
+  if (activations === null) return null;
+  const byId = new Map((billing?.licenses ?? []).map((l) => [l.id, l]));
+  return {
+    total: activations.page.total,
+    seats: activations.items.map((a) => {
+      const l = byId.get(a.licenseId);
+      return { ...a, licence: l ? { keyPrefix: l.keyPrefix, planName: l.plan?.name ?? null } : null };
+    }),
+  };
+}
+
 /** One live refresh token, as the operator sessions route returns it. */
 export interface SessionRow {
   id: string;
@@ -314,14 +370,19 @@ export function getEndUserSessions(
 export async function getEndUserDeviceCounts(
   applicationId: string,
   euid: string,
-): Promise<{ active: number; total: number; blocked: number } | null> {
+): Promise<{ active: number; total: number; blocked: number; activeIds: string[] } | null> {
   const [all, active, blocked] = await Promise.all([
     getEndUserDevices(applicationId, euid, { limit: 1 }),
-    getEndUserDevices(applicationId, euid, { status: 'ACTIVE', limit: 1 }),
+    getEndUserDevices(applicationId, euid, { status: 'ACTIVE', limit: 100 }),
     getEndUserDevices(applicationId, euid, { status: 'BLOCKED', limit: 1 }),
   ]);
   if (all === null || active === null || blocked === null) return null;
-  return { total: all.page.total, active: active.page.total, blocked: blocked.page.total };
+  return {
+    total: all.page.total,
+    active: active.page.total,
+    blocked: blocked.page.total,
+    activeIds: active.items.map((d) => d.id),
+  };
 }
 
 /**

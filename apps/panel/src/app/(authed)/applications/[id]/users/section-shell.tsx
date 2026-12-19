@@ -5,10 +5,10 @@ import type { AnalyticsMetricGap } from '@rekey.dev/shared-types';
 import { isSection, type Section } from '@/lib/users-analytics';
 
 const METRIC_NAME: Record<string, string> = {
-  dau: 'daily active users',
-  wau: 'weekly active users',
-  mau: 'monthly active users',
-  dauAverage: 'average daily active users',
+  dau: 'daily active customers',
+  wau: 'weekly active customers',
+  mau: 'monthly active customers',
+  dauAverage: 'average daily active customers',
   stickiness: 'stickiness',
 };
 
@@ -35,8 +35,8 @@ export function describeGap(g: AnalyticsMetricGap): string {
 }
 
 const UNAVAILABLE: Record<string, string> = {
-  needs_rollup: 'Needs daily history, which this deployment is still collecting.',
-  billing_disabled: 'Billing is off for this application.',
+  needs_rollup: 'Needs daily history, which Rekey is still collecting.',
+  billing_disabled: 'Billing is off for this product.',
   not_captured: 'Rekey does not record this.',
   outside_window: 'The range reaches past the data this can be answered from.',
 };
@@ -161,12 +161,12 @@ function sectionBody<T>(
         <StateNote
           tone="muted"
           title="Not visible to your role"
-          body={`Your access to this application does not include ${section.scope}.`}
+          body={`Your access to this product does not include ${section.scope}.`}
         />
       );
     case 'pending':
       return (
-        <StateNote tone="muted" title="Still calculating" body="This one takes a moment on a large application.">
+        <StateNote tone="muted" title="Still calculating" body="This one takes a moment when a product has many customers.">
           <a href={retryHref} className="text-xs font-medium text-[var(--color-fg)] underline underline-offset-2">
             Refresh
           </a>

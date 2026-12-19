@@ -12,6 +12,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { RekeyError } from '../../../lib/error.js';
+import { env } from '../../../config/env.js';
+import { globalRateLimitMax, skipUnvouchedIp } from '../../../lib/rate-limit.js';
 import { errs, type JsonSchema } from '../../../lib/openapi.js';
 import { getModule } from '../providers/registry.js';
 import { handleBillingProviderWebhook } from './pipeline.js';
@@ -38,6 +40,47 @@ const WebhookAckSuccess: JsonSchema = {
         received: { type: 'boolean', enum: [true] },
         processed: { type: 'boolean', enum: [true] },
         eventId: { type: 'string', description: "The provider's event id, the idempotency key." },
+        outcome: {
+          type: 'string',
+          enum: ['applied', 'ignored'],
+          description:
+            'External billing system only. `applied`: the subscription Rekey holds now says what the event ' +
+            'said. `ignored`: the event is recorded and changed nothing; `reason` says why. Either way it ' +
+            'must not be sent again.',
+        },
+        reason: {
+          type: 'string',
+          nullable: true,
+          description:
+            'External billing system only. Free text for a person: why an event was ignored, or something ' +
+            'the sender should know about one that was applied (activated at the default price). Null when ' +
+            'there is nothing to say. Do not parse it; `outcome` is the machine-readable answer.',
+        },
+        subscription: {
+          type: 'object',
+          nullable: true,
+          description:
+            'External billing system only. The subscription Rekey holds for the id the event named, after ' +
+            'the event; null when it holds none.',
+          properties: {
+            id: { type: 'string', description: "The sender's own id for the subscription, as the event named it." },
+            plan: { type: 'string', description: 'The plan slug.' },
+            status: {
+              type: 'string',
+              enum: ['PENDING', 'TRIALING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'],
+            },
+            currentPeriodEnd: { type: 'string', format: 'date-time', nullable: true },
+            accessEndsAt: {
+              type: 'string',
+              format: 'date-time',
+              nullable: true,
+              description:
+                'When it stops entitling if nothing renews it: the period end plus ' +
+                '`billingConfig.externalExpiryGraceDays`. Null when it has no end.',
+            },
+          },
+          required: ['id', 'plan', 'status', 'currentPeriodEnd', 'accessEndsAt'],
+        },
       },
       required: ['received', 'processed', 'eventId'],
     },
@@ -52,6 +95,14 @@ const WebhookAckSuccess: JsonSchema = {
         reason: { type: 'string', enum: ['duplicate'] },
       },
       required: ['received', 'processed', 'reason'],
+    },
+    {
+      type: 'object',
+      description:
+        "Tebex only: the reply to its `validation.webhook` event, which must echo the event's id for " +
+        'Tebex to start sending events to the endpoint.',
+      properties: { id: { type: 'string', description: 'The id of the validation event.' } },
+      required: ['id'],
     },
   ],
 };
@@ -88,8 +139,9 @@ const WEBHOOK_ERRORS = {
     'WEBHOOK_APPLICATION_UNRESOLVED: (Stripe/Razorpay, slug-less route only) no application ' +
     'slug in the URL and none resolvable from the payload; or WEBHOOK_SIGNATURE_MISSING / ' +
     "WEBHOOK_SIGNATURE_INVALID: the provider signature header is absent or does not verify " +
-    "against this Application's BYO secret; or WEBHOOK_SIGNATURE_STALE: (external only) the " +
-    'signature timestamp is outside the five-minute window.',
+    "against this Application's BYO secret; or WEBHOOK_SIGNATURE_STALE: (external and Dodo Payments) the " +
+    'signature timestamp is outside the five-minute window; or WEBHOOK_SOURCE_ADDRESS_REFUSED: ' +
+    "(Tebex only) the signature verified, but the sender's vouched address is not one Tebex sends from.",
   404:
     'WEBHOOK_PROVIDER_UNKNOWN: the `:provider` segment is not a registered billing provider; or ' +
     'APPLICATION_NOT_FOUND: no Application matches the resolved slug/id; or ' +
@@ -143,7 +195,20 @@ export async function billingProviderWebhookRoutes(app: FastifyInstance): Promis
   };
 
   const routeConfig = {
-    config: { rawBody: true },
+    config: {
+      rawBody: true,
+      // Replaces the global per-IP budget for this route, see
+      // RATE_LIMIT_BILLING_WEBHOOK_MAX in config/env.ts.
+      rateLimit: {
+        max: globalRateLimitMax(env.RATE_LIMIT_BILLING_WEBHOOK_MAX ?? Math.max(1200, env.RATE_LIMIT_MAX)),
+        timeWindow: env.RATE_LIMIT_WINDOW_MS,
+        keyGenerator: (req: FastifyRequest) => `billing-webhook:${req.ip}`,
+        // Behind a proxy that is not vouched for, `req.ip` is the proxy's:
+        // one bucket for every sender, which anyone could fill to refuse real
+        // events. Not counted there, as the global limiter does not either.
+        allowList: skipUnvouchedIp,
+      },
+    },
     bodyLimit: MAX_WEBHOOK_BODY_BYTES,
     schema: {
       tags: ['Webhooks · Billing'],

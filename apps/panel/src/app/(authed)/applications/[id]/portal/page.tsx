@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import { redirect } from 'next/navigation';
 import { errorQuery, readErrorFlash, api, PanelApiError, getApplication } from '@/lib/api';
 import { CopyButton } from '@/components/CopyButton';
@@ -8,12 +9,15 @@ import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { StickyFormFooter } from '@/components/StickyFormFooter';
+import { MoreOptions } from '@/components/MoreOptions';
 import { dangerButtonClass } from '@/components/Button';
 import { savedStateKey } from '@/lib/saved-state-key';
 import { Banner } from '@/components/Banner';
 import { portalBase } from '@/lib/portal-base';
 import { portalDomainState, type PortalDomainState } from '@/lib/auth-config';
 import { formatDate } from '@/lib/date';
+import { portalBrandingRefusal } from '@/lib/portal-branding';
+import { BrandLookFields } from './brand-look-fields';
 
 async function patchPortal(applicationId: string, body: Record<string, unknown>, flag: string): Promise<void> {
   await api({
@@ -43,10 +47,11 @@ function httpUrlOrEmpty(value: string): string {
 async function saveBranding(applicationId: string, formData: FormData): Promise<void> {
   'use server';
   const str = (k: string): string => String(formData.get(k) ?? '').trim();
-  const logoUrl = httpUrlOrEmpty(str('logoUrl'));
-  if (str('logoUrl') && !logoUrl) {
-    redirect(`/applications/${applicationId}/portal?error=INVALID_LOGO_URL`);
-  }
+  const logoUrl = str('logoUrl');
+  const primaryColor = str('primaryColor');
+  const stored = ((await getApplication(applicationId)).portalBranding ?? {}) as { logoUrl?: string; primaryColor?: string };
+  const refusal = portalBrandingRefusal({ logoUrl, primaryColor }, stored);
+  if (refusal) redirect(`/applications/${applicationId}/portal?error=${refusal}`);
   const supportUrl = httpUrlOrEmpty(str('supportUrl'));
   if (str('supportUrl') && !supportUrl) {
     redirect(`/applications/${applicationId}/portal?error=INVALID_SUPPORT_URL`);
@@ -60,14 +65,21 @@ async function saveBranding(applicationId: string, formData: FormData): Promise<
     ...policyLinks,
     displayName: str('displayName'),
     tagline: str('tagline'),
-    primaryColor: str('primaryColor'),
+    primaryColor,
     backgroundColor: str('backgroundColor'),
     surfaceColor: str('surfaceColor'),
     logoUrl,
     supportEmail: str('supportEmail'),
     supportUrl,
   };
-  await patchPortal(applicationId, { branding }, 'branding_saved');
+  try {
+    await patchPortal(applicationId, { branding }, 'branding_saved');
+  } catch (err) {
+    if (err instanceof PanelApiError) {
+      redirect(`/applications/${applicationId}/portal?${await errorQuery(err)}`);
+    }
+    throw err;
+  }
 }
 
 async function saveDomain(applicationId: string, formData: FormData): Promise<void> {
@@ -141,17 +153,22 @@ const STATUS_COPY: Record<'off' | 'live' | 'unserved', { title: string; body: st
   live: { title: 'Portal is live', body: 'Customers can sign in and self-serve at the URL below.' },
   unserved: {
     title: 'Portal is on, but not served',
-    body: 'It is enabled for this Application, but this deployment runs no hosted portal.',
+    body: 'It is turned on for this product, but this Rekey server does not run the hosted portal.',
   },
 };
 
 const ERR: Record<string, string> = {
-  PORTAL_DOMAIN_TAKEN: 'Another application has already verified that domain.',
-  INVALID_LOGO_URL: 'Logo URL must be a full http(s) link (e.g. https://…/logo.png).',
+  PORTAL_DOMAIN_TAKEN: 'Another product has already verified that domain.',
+  INVALID_LOGO_URL: 'Logo URL must be a full https link, for example https://…/logo.png.',
+  LOGO_SVG: 'SVG logos are not accepted, because an SVG can carry script. Use PNG, JPEG or WebP.',
+  PORTAL_LOGO_URL_INVALID: 'Logo URL must be a full https link to a PNG, JPEG or WebP image.',
+  ACCENT_FORMAT: 'Accent colour must be a six-digit hex colour, such as #0f766e.',
+  ACCENT_CONTRAST: 'White button text would be hard to read on that accent colour. Choose a darker one.',
+  PORTAL_ACCENT_COLOR_INVALID: 'Accent colour must be a six-digit hex colour that white button text is readable on.',
   INVALID_SUPPORT_URL: 'Support URL must be a full http(s) link.',
   INVALID_POLICY_URL: 'Terms, privacy and refund links must be full http(s) links.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can configure the hosted portal.',
-  APPLICATION_NOT_FOUND: 'Application not found.',
+  APPLICATION_NOT_FOUND: 'Product not found.',
 };
 
 export default async function PortalPage({
@@ -197,10 +214,10 @@ export default async function PortalPage({
         title="Portal"
         description={
           <>
-            A Rekey-hosted page where <strong>your end-users</strong> sign in and manage their own
-            subscription, plan, and billing, with no UI to build and no backend to deploy. Runs on your
-            Application's <strong>publishable key</strong> + each customer's own session; you never
-            expose a secret key.
+            A page Rekey hosts where <strong>your customers</strong> sign in and manage their own
+            subscription, plan and billing. You build no screens and run no server for it. It uses your
+            product's <strong>publishable key</strong>, the key that is safe to show in a browser, and
+            each customer's own sign-in, so your secret key is never exposed.
           </>
         }
       />
@@ -221,15 +238,15 @@ export default async function PortalPage({
           <ActionForm action={setPortalEnabled.bind(null, id, !enabled)}>
             {enabled ? (
               <ConfirmButton
-                title="Disable hosted portal?"
-                confirm="Your end users lose the hosted billing portal until you enable it again."
+                title="Turn off the hosted portal?"
+                confirm="Your customers lose the hosted billing portal until you turn it on again."
                 triggerClassName={dangerButtonClass('sm')}
-                pendingLabel="Disabling…"
+                pendingLabel="Turning off…"
               >
-                Disable portal
+                Turn off portal
               </ConfirmButton>
             ) : (
-              <SubmitButton pendingLabel="Enabling…">Enable portal</SubmitButton>
+              <SubmitButton pendingLabel="Turning on…">Turn on portal</SubmitButton>
             )}
           </ActionForm>
         </div>
@@ -245,7 +262,7 @@ export default async function PortalPage({
             <span className="text-xs font-medium text-[var(--color-muted-fg)]">Portal URL</span>
             <code className="flex-1 break-all rounded-md bg-[var(--color-bg)] px-3 py-2 text-xs font-mono">{portalUrl}</code>
             <CopyButton value={portalUrl} label="Copy" />
-            <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="rounded-md border border-[var(--color-border)] px-3 py-2 text-xs hover:bg-[var(--color-bg)]">Open ↗</a>
+            <a href={portalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] px-3 py-2 text-xs hover:bg-[var(--color-bg)]">Open <Icon name="external-link" size={14} /></a>
           </div>
         )}
       </div>
@@ -267,22 +284,12 @@ export default async function PortalPage({
             <span className="text-xs font-medium">Tagline</span>
             <input name="tagline" defaultValue={b.tagline ?? ''} placeholder="Manage your subscription" className={inputCls} />
           </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Logo URL</span>
-            <input name="logoUrl" type="url" defaultValue={b.logoUrl ?? ''} placeholder="https://…/logo.png" className={inputCls} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Primary color</span>
-            <input name="primaryColor" type="text" defaultValue={b.primaryColor ?? ''} placeholder="#4f46e5" className={inputCls} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Background color</span>
-            <input name="backgroundColor" type="text" defaultValue={b.backgroundColor ?? ''} placeholder="#fafafa" className={inputCls} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Surface color</span>
-            <input name="surfaceColor" type="text" defaultValue={b.surfaceColor ?? ''} placeholder="#ffffff" className={inputCls} />
-          </label>
+          <BrandLookFields
+            inputClassName={inputCls}
+            title={b.displayName || app.name}
+            defaultLogoUrl={b.logoUrl ?? ''}
+            defaultAccent={b.primaryColor ?? ''}
+          />
           <label className="space-y-1">
             <span className="text-xs font-medium">Support email</span>
             <input name="supportEmail" type="email" defaultValue={b.supportEmail ?? ''} placeholder="support@yourapp.com" className={inputCls} />
@@ -294,21 +301,42 @@ export default async function PortalPage({
           <p className="text-xs text-[var(--color-muted-fg)] sm:col-span-2">
             When set, the portal shows a &ldquo;Contact support&rdquo; link (URL wins over email).
           </p>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Terms URL</span>
-            <input name="termsUrl" type="url" defaultValue={b.termsUrl ?? ''} placeholder="https://yourapp.com/terms" className={inputCls} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Privacy URL</span>
-            <input name="privacyUrl" type="url" defaultValue={b.privacyUrl ?? ''} placeholder="https://yourapp.com/privacy" className={inputCls} />
-          </label>
-          <label className="space-y-1">
-            <span className="text-xs font-medium">Refund policy URL</span>
-            <input name="refundUrl" type="url" defaultValue={b.refundUrl ?? ''} placeholder="https://yourapp.com/refunds" className={inputCls} />
-          </label>
-          <p className="text-xs text-[var(--color-muted-fg)] sm:col-span-2 self-end">
-            Linked from the footer of the Rekey checkout page.
-          </p>
+          <div className="sm:col-span-2">
+            <MoreOptions
+              form="portal-branding"
+              summary="Page colours, policy links"
+              mustOpen={
+                error === 'INVALID_POLICY_URL' ||
+                Boolean(b.backgroundColor || b.surfaceColor || b.termsUrl || b.privacyUrl || b.refundUrl)
+              }
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Background colour</span>
+                  <input name="backgroundColor" type="text" defaultValue={b.backgroundColor ?? ''} placeholder="#fafafa" className={inputCls} />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Card colour</span>
+                  <input name="surfaceColor" type="text" defaultValue={b.surfaceColor ?? ''} placeholder="#ffffff" className={inputCls} />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Terms URL</span>
+                  <input name="termsUrl" type="url" defaultValue={b.termsUrl ?? ''} placeholder="https://yourapp.com/terms" className={inputCls} />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Privacy URL</span>
+                  <input name="privacyUrl" type="url" defaultValue={b.privacyUrl ?? ''} placeholder="https://yourapp.com/privacy" className={inputCls} />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-xs font-medium">Refund policy URL</span>
+                  <input name="refundUrl" type="url" defaultValue={b.refundUrl ?? ''} placeholder="https://yourapp.com/refunds" className={inputCls} />
+                </label>
+                <p className="text-xs text-[var(--color-muted-fg)] sm:col-span-2 self-end">
+                  Linked from the footer of the Rekey checkout page.
+                </p>
+              </div>
+            </MoreOptions>
+          </div>
           <div className="sm:col-span-2">
             <StickyFormFooter label="Save branding" hint="Customers see changes on their next page load." />
           </div>
@@ -384,7 +412,10 @@ export default async function PortalPage({
       </div>
 
       {!app.billingConfig.enabled && (
-        <p className="text-xs text-[var(--color-muted-fg)]">The portal needs billing enabled on this Application.</p>
+        <p className="text-xs text-[var(--color-muted-fg)]">
+          Payments are off, so customers use the portal to sign in and manage their account. Plans and billing
+          appear there once payments are on.
+        </p>
       )}
     </div>
   );

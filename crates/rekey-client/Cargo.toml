@@ -1,0 +1,24 @@
+[package]
+name = "rekey-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Offline-first licence and update client for apps that use Rekey: verify a signed licence file and release manifest, decide on an update, and download it checked."
+repository = "https://github.com/rekey-dev/rekey"
+publish = false
+
+[features]
+# The `dual` signature profile: a file is accepted only when both its Ed25519
+# and its ML-DSA-65 signature verify. Without it the client builds the
+# `ed25519` profile, because no independently audited ML-DSA-65
+# implementation was found.
+dual = []
+
+[dependencies]
+aws-lc-rs = "1.19.0"
+base64 = "0.23.1"
+humantime = "2.4.0"
+ryu-js = "1.0.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }

@@ -38,14 +38,14 @@ export function PasswordField({
           autoComplete={autoComplete}
           {...(minLength !== undefined && { minLength })}
           {...(rule && { 'aria-describedby': ruleId })}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] py-2 pl-3 pr-16 text-sm"
+          className="portal-input pr-16"
         />
         <button
           type="button"
           aria-pressed={shown}
           aria-label={`Show ${label.toLowerCase()}`}
           onClick={() => setShown((s) => !s)}
-          className="absolute inset-y-0 right-0 rounded-md px-3 text-xs text-[var(--color-muted-fg)] underline hover:text-[var(--color-fg)]"
+          className="absolute inset-y-0 right-0 rounded-md px-3 text-xs text-[var(--color-muted-fg)] portal-link"
         >
           Show
         </button>

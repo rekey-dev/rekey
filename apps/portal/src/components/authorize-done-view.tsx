@@ -37,8 +37,8 @@ export function AuthorizeDoneView({
 
   if (!shown) {
     return (
-      <div className="mx-auto max-w-sm space-y-4 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">This sign-in has finished</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">This sign-in has finished</h1>
         <p role="status" className="text-sm text-[var(--color-muted-fg)]">
           You can close this tab. If the app did not open or is still waiting, start signing in from it again.
         </p>
@@ -48,8 +48,8 @@ export function AuthorizeDoneView({
 
   const client = shown.client ?? 'the app';
   return (
-    <div className="mx-auto max-w-sm space-y-4 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">
+    <div className="portal-auth">
+      <h1 className="portal-title">
         {shown.outcome === 'allowed' ? 'You are signed in' : 'Sign-in cancelled'}
       </h1>
       <p role="status" className="text-sm text-[var(--color-muted-fg)]">
@@ -59,7 +59,7 @@ export function AuthorizeDoneView({
       </p>
       <p className="text-sm text-[var(--color-muted-fg)]">
         If {client} did not open:{' '}
-        <a href={shown.target} className="underline hover:text-[var(--color-fg)]">
+        <a href={shown.target} className="portal-link">
           Open {client}
         </a>
       </p>

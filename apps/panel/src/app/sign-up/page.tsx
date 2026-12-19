@@ -36,13 +36,16 @@ async function signUp(formData: FormData): Promise<void> {
   const inviteKey = String(formData.get('inviteKey') ?? '').trim();
   // Set only on the join form, whose key arrived in the invite link itself.
   const joining = formData.get('joining') === '1' && inviteKey !== '';
+  // The emailed invitation link's mailbox proof, when the link had one. The
+  // API confirms the new account's address with it; anything else it ignores.
+  const mailboxProof = joining ? String(formData.get('mailboxProof') ?? '').trim() : '';
   const next = safeNext(formData.get('next'));
   // Preserve what the operator typed (never the password) so a failed submit
   // doesn't blank the form, a common first-signup drop-off. A key the
   // operator typed is NOT round-tripped through the URL; a join key already
   // was the URL, so it goes back where it came from.
   const keep = joining
-    ? `&email=${encodeURIComponent(email)}&invite=${encodeURIComponent(inviteKey)}`
+    ? `&email=${encodeURIComponent(email)}&invite=${encodeURIComponent(inviteKey)}${mailboxProof ? `&mbx=${encodeURIComponent(mailboxProof)}` : ''}`
     : `&email=${encodeURIComponent(email)}&name=${encodeURIComponent(workspaceName)}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
   if (!email || !password || (!workspaceName && !joining)) redirect(`/sign-up?error=missing${keep}`);
 
@@ -52,6 +55,7 @@ async function signUp(formData: FormData): Promise<void> {
       password,
       ...(joining ? {} : { workspaceName }),
       ...(inviteKey ? { inviteKey } : {}),
+      ...(mailboxProof ? { mailboxProof } : {}),
     });
     await setSessionCookies(auth);
   } catch (err) {
@@ -87,10 +91,12 @@ export default async function SignUpPage({
   // workspace-bound operator key): this sign-up joins that workspace, so there
   // is no workspace to name and no key to paste.
   const joinKey = typeof params.invite === 'string' && params.invite.trim() ? params.invite : undefined;
+  const mailboxProof = joinKey && typeof params.mbx === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(params.mbx) ? params.mbx : undefined;
   // Per-field errors render at the broken field instead of the page-top
   // banner, the operator's eye is already at the form.
   const emailError = error === 'EMAIL_ALREADY_EXISTS' ? ERROR_MESSAGES[error] : undefined;
-  const passwordError = error === 'PASSWORD_TOO_SHORT' ? ERROR_MESSAGES[error] : undefined;
+  const passwordError =
+    error === 'PASSWORD_TOO_SHORT' || error === 'PASSWORD_BREACHED' ? ERROR_MESSAGES[error] : undefined;
   const inviteError =
     error && error.startsWith('OPERATOR_INVITE') ? ERROR_MESSAGES[error] : undefined;
   // Only codes we have copy for surface at all: `?error=` is in the URL, so an
@@ -104,7 +110,7 @@ export default async function SignUpPage({
     return (
       <AuthCard title="Registration closed" spacing="sm" className="text-center">
         <p className="text-sm text-[var(--color-muted-fg)]">
-          New operator sign-up is disabled on this deployment. If you already have an account, sign in below.
+          New operator sign-up is turned off on this deployment. If you already have an account, sign in below.
         </p>
         <Link
           href="/login"
@@ -124,8 +130,8 @@ export default async function SignUpPage({
         joinKey
           ? 'Use the email address your invitation was sent to. You join your team as soon as the account exists.'
           : mode === 'invite'
-            ? 'This deployment issues workspace keys. Paste the key you were given.'
-            : "You'll be the owner. Invite teammates after sign-up."
+            ? 'Signing up here needs an invite key from whoever runs this Rekey. Paste it below.'
+            : "You'll be the owner. Invite members after sign-up."
       }
     >
       <TrackView event={AnalyticsEvent.RegisterPageView} />
@@ -134,6 +140,7 @@ export default async function SignUpPage({
           <>
             <input type="hidden" hidden name="inviteKey" value={joinKey} />
             <input type="hidden" hidden name="joining" value="1" />
+            {mailboxProof && <input type="hidden" hidden name="mailboxProof" value={mailboxProof} />}
           </>
         )}
 
@@ -149,7 +156,7 @@ export default async function SignUpPage({
           // the panel has no idea how a given operator distributes keys, and
           // hardcoding rekey.dev here would put our commercial funnel in the
           // open-source product.
-          <p className="text-sm text-[var(--color-text-secondary)]">
+          <p className="text-sm text-[var(--color-muted-fg)]">
             Don&apos;t have a key?{' '}
             <a
               href={signupHelpUrl}

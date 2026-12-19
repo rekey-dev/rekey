@@ -80,7 +80,9 @@ export const operatorBillingReadTools: OperatorTool[] = [
       'be, `provider` is who would charge it and `providerReason` why, and `refusal` carries the error checkout would answer ' +
       'with. With `couponCode` each item carries `coupon`: the `discount` it takes off (`discountAmount` and ' +
       '`amountAfterDiscount`, in the same minor units) or the `refusal` a checkout carrying it would answer with, ' +
-      'such as COUPON_CURRENCY_NOT_COVERED. `summary` is the answer in one sentence.',
+      'such as COUPON_CURRENCY_NOT_COVERED. `requirement` is the plan a buyer must already hold and `met`, judged for ' +
+      '`endUserId` as checkout judges it (null without one; the item is null for a plan with no requirement); checkout ' +
+      'refuses `met: false` with BILLING_REQUIRED_PLAN_NOT_HELD. `summary` is the answer in one sentence.',
     args: RoutingPreviewArgs,
     annotations: READ_ONLY,
     run: async (ctx, { applicationId, ...request }) => {
@@ -124,7 +126,9 @@ export const operatorBillingReadTools: OperatorTool[] = [
       '`verification`, the `provider` that took it, and the paying end user. `refundable` says whether create_refund ' +
       'would reach that provider, and `refundBlockedReason` why not: `payment_not_succeeded`, `no_provider_charge_id`, ' +
       '`already_refunded`, `provider_unknown`, `provider_cannot_refund` or `provider_not_configured`. It is the ' +
-      'judgement create_refund makes before it asks a provider, so read it before promising a refund. Payment ids ' +
+      'judgement create_refund makes before it asks a provider, so read it before promising a refund. ' +
+      '`fullRefundEnds` says what a full refund would end: the plan, licences and credits of a one-time purchase, ' +
+      'or nothing, with the reason. Payment ids ' +
       'come from recent_payments.',
     args: z
       .object({

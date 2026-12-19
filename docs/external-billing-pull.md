@@ -25,8 +25,8 @@ A single `GET` endpoint that lists your subscriptions.
 GET {your endpoint}?limit=200&cursor={opaque}
 ```
 
-Configure its URL and a bearer token in Rekey under **Application → Billing →
-Providers → External**. Both are optional there: leave them blank and the import
+Configure its URL and a bearer token in Rekey under **your product → Settings →
+Billing setup → Providers → External billing system**. Both are optional there: leave them blank and the import
 is simply unavailable.
 
 ### Request
@@ -66,8 +66,8 @@ The signed string is:
 
 `path` and `query` are exactly as sent, including `?limit=` and `?cursor=`.
 
-**The key is the `Signing secret` you already configured** under Billing →
-Providers → External — the same secret your system uses to sign the events it
+**The key is the `Signing secret` you already configured** under Billing setup →
+Providers → External billing system. It is the same secret your system uses to sign the events it
 sends Rekey. There is not a second one for this direction. (The *string* being
 signed is different; see the note below. Only the key is shared.)
 

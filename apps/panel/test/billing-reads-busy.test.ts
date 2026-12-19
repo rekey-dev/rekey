@@ -127,10 +127,10 @@ describe('Billing setup', () => {
   it('offers the on/off switch only to a caller who may change it', async () => {
     scopes = ['billing:read'];
     const readOnly = await render();
-    expect(readOnly).not.toContain('Disable billing');
+    expect(readOnly).not.toContain('Turn off billing');
     expect(readOnly).toContain('needs billing write access');
     scopes = ['billing:read', 'billing:write'];
-    expect(await render()).toContain('Disable billing');
+    expect(await render()).toContain('Turn off billing');
   });
 
   it('says the plans could not be read rather than none are active', async () => {

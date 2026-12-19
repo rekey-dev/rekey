@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 
 /**
  * The data behind a chart as a real table, behind a "View as table" toggle.
@@ -20,9 +21,7 @@ export function ChartTable({
   return (
     <details className="group/table mt-2 text-xs">
       <summary className="inline-flex cursor-pointer select-none items-center gap-1 rounded text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]">
-        <span aria-hidden="true" className="inline-block transition-transform group-open/table:rotate-90">
-          ›
-        </span>
+        <Icon name="chevron-down" size={14} className="-rotate-90 transition-transform group-open/table:rotate-0" />
         View as table
       </summary>
       <div className="relative mt-2 max-h-72 overflow-auto rounded-md border border-[var(--color-border)]">

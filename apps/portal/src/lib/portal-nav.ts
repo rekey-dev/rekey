@@ -27,9 +27,10 @@ export const PORTAL_NAV: readonly PortalNavItem[] = [
   { href: '/devices', label: 'Devices', show: (config) => config.auth.devices },
   { href: '/security', label: 'Security', show: () => true },
   { href: '/profile', label: 'Profile', show: () => true },
+  { href: '/referrals', label: 'Referrals', show: (config) => config.referrals },
   {
     href: '/organization',
-    label: 'Organization',
+    label: 'Team',
     // A customer who belongs to an organization reaches it through one of these: the
     // application bills or creates organizations, or the session acts for one.
     show: (config, session) =>

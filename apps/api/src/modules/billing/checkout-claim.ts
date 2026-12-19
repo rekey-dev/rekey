@@ -212,7 +212,11 @@ export async function claimCheckout(args: {
             // without this clause the same state answers checkout
             // differently depending on whether an unrelated read happened
             // first, and here it answered by refusing a legitimate sale.
-            OR: [{ cancelAt: null }, { cancelAt: { gt: new Date() } }],
+            AND: [
+              { OR: [{ cancelAt: null }, { cancelAt: { gt: new Date() } }] },
+              // Nor one whose lease has run out and that no read has settled.
+              { OR: [{ accessEndsAt: null }, { accessEndsAt: { gt: new Date() } }] },
+            ],
           },
           {
             // A live checkout somebody else opened. Same session clock the

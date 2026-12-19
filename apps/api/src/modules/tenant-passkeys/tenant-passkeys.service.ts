@@ -88,6 +88,7 @@ async function loadMemberships(tenantUserId: string): Promise<MembershipSummary[
     tenantId: r.tenantId,
     tenantName: r.tenant.name,
     role: r.role,
+    kind: r.kind,
     scopes:
       r.role === 'MEMBER' && r.scopesRestricted ? [...expandScopes(r.scopes)].sort() : null,
   }));

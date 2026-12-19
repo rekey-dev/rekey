@@ -14,28 +14,31 @@ export const FONT_STACK =
 export const MONO_STACK = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
 export const CONTENT_WIDTH = 600;
 
+// The panel's graphite neutrals (apps/panel globals.css), as solid hex: some
+// clients drop rgba colours, and the dark hairline is the panel's 9% white
+// flattened onto the card.
 const LIGHT = {
-  canvas: '#f4f4f5',
+  canvas: '#f6f6f8',
   card: '#ffffff',
-  border: '#e4e4e7',
-  text: '#18181b',
-  body: '#3f3f46',
-  muted: '#71717a',
-  panel: '#fafafa',
+  border: '#e2e2e8',
+  text: '#16161b',
+  body: '#3d3d47',
+  muted: '#62626e',
+  panel: '#f6f6f8',
 } as const;
 
 const DARK = {
-  canvas: '#0b0b0d',
-  card: '#18181b',
-  border: '#2e2e33',
-  text: '#f4f4f5',
-  body: '#d4d4d8',
-  muted: '#a1a1aa',
-  panel: '#1f1f23',
+  canvas: '#08080a',
+  card: '#0f0f13',
+  border: '#26262b',
+  text: '#f4f4f6',
+  body: '#d2d2da',
+  muted: '#a6a6b2',
+  panel: '#17171d',
 } as const;
 
 const WHITE = '#ffffff';
-const INK = '#18181b';
+const INK = LIGHT.text;
 const AA_TEXT = 4.5;
 const AA_UI = 3;
 

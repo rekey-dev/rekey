@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { api, type DunningCaseRow, getApplication } from '@/lib/api';
 import { BillingDisabledState } from '@/components/BillingDisabledState';
 import { formatDateTime } from '@/lib/date';
@@ -10,6 +11,7 @@ import { Table, THead, TBody, TR, TH, TD, readSort, sortToggleHref } from '@/com
 import { StatusPill } from '@/components/StatusPill';
 import { EmptyState } from '@/components/EmptyState';
 import { BillingModeBanner } from '@/components/BillingModeBanner';
+import { DUNNING_STATUSES as STATUSES, DUNNING_STATUS_LABEL as STATUS_LABEL, type DunningStatus } from '@/lib/dunning-status';
 
 /**
  * Dunning, failed-payment recovery cases. One case per subscription's trip
@@ -17,17 +19,6 @@ import { BillingModeBanner } from '@/components/BillingModeBanner';
  * canceled) at day 14 without recovery. The provider drives the actual card
  * retries, this table is the operator's visibility into recovery state.
  */
-
-const STATUSES = ['OPEN', 'RECOVERED', 'EXHAUSTED', 'CANCELED'] as const;
-type DunningStatus = (typeof STATUSES)[number];
-
-/** Friendly labels for display, the raw enum still goes to the API. */
-const STATUS_LABEL: Record<DunningStatus, string> = {
-  OPEN: 'Open',
-  RECOVERED: 'Recovered',
-  EXHAUSTED: 'Exhausted',
-  CANCELED: 'Canceled',
-};
 
 const inputCls =
   'rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]';
@@ -55,8 +46,8 @@ export default async function DunningPage({
     return (
       <div className="space-y-5">
         <SectionHeader
-          title="Dunning"
-          description="Dunning recovers failed payments. Rekey emails the customer and tracks recovery automatically."
+          title="Failed-payment recovery"
+          description="When a subscription payment fails, Rekey emails the customer and tracks whether they pay."
         />
         <BillingDisabledState applicationId={id} />
       </div>
@@ -102,9 +93,9 @@ export default async function DunningPage({
       <BillingModeBanner applicationId={id} />
 
       <SectionHeader
-        title="Dunning"
+        title="Failed-payment recovery"
         count={`(${cases.length === 0 ? 0 : `${offset + 1}–${offset + cases.length}`})`}
-        description="Dunning recovers failed payments. Rekey emails the customer and tracks recovery automatically. A case opens when a subscription goes past due, reminders go out on day 0/3/7, and the subscription is canceled on day 14 without recovery. Card retries themselves are driven by the billing provider."
+        description="A case opens when a subscription goes past due. Rekey emails the customer on day 0, 3 and 7, and cancels the subscription on day 14 if it is still unpaid. A successful payment closes the case as recovered. Retrying the card is up to your payment provider, on its own schedule."
       />
 
       {!dunningEnabled && (
@@ -121,7 +112,7 @@ export default async function DunningPage({
             href={`/applications/${id}/billing/settings`}
             className="underline hover:text-[var(--color-fg)]"
           >
-            Turn it on in Billing, Setup, Defaults
+            Turn it on in Billing setup, Defaults
           </Link>
           .
         </div>
@@ -133,14 +124,15 @@ export default async function DunningPage({
           turn-off mid-flight) still render so the operator keeps visibility. */}
       {!dunningEnabled && cases.length === 0 ? (
         <EmptyState
-          title="Dunning is off"
+          icon={<Icon name="life-buoy" size={24} />}
+          title="Failed-payment recovery is off"
           description="Turn on failed-payment recovery to have Rekey chase failed payments with reminder emails and auto-cancel unpaid subscriptions after 14 days."
           action={
             <Link
               href={`/applications/${id}/billing/settings`}
               className="rounded-md bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-fg)] hover:opacity-90"
             >
-              Go to Billing, Setup, Defaults
+              Go to Billing setup, Defaults
             </Link>
           }
         />
@@ -169,14 +161,15 @@ export default async function DunningPage({
             href={basePath}
             className="px-1 py-2 text-sm text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]"
           >
-            filtered (clear)
+            Clear filter
           </a>
         )}
       </form>
 
       {cases.length === 0 ? (
         <EmptyState
-          title={filtered ? 'No cases match this filter' : 'No dunning cases'}
+          icon={<Icon name="inbox" size={24} />}
+          title={filtered ? 'No cases match this filter' : 'No failed-payment cases'}
           description={
             filtered
               ? 'Try clearing the status filter.'
@@ -188,7 +181,7 @@ export default async function DunningPage({
           <THead>
             <TR>
               <TH sort={sortTH('openedAt')}>When</TH>
-              <TH>End-user</TH>
+              <TH>Customer</TH>
               <TH>Plan</TH>
               <TH sort={sortTH('status')}>Status</TH>
               <TH align="right">Failures</TH>

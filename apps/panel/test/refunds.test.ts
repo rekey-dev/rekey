@@ -5,9 +5,10 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { REFUND_BLOCKED_REASONS, TenantPaymentDtoSchema } from '@rekey.dev/shared-types';
+import { REFUND_BLOCKED_REASONS, TenantPaymentDetailDtoSchema, TenantPaymentDtoSchema } from '@rekey.dev/shared-types';
 import type { PaymentRow } from '@/lib/api';
-import { readRefundAmount, refundable, refundRefusal } from '@/lib/refunds';
+import { fullRefundSentence, readRefundAmount, refundable, refundRefusal } from '@/lib/refunds';
+import type { FullRefundEnds } from '@/lib/api';
 
 interface Call {
   method: string;
@@ -194,7 +195,10 @@ describe('what a payment page refuses up front', () => {
     );
     expect(blocked({ providerPaymentId: null, refundBlockedReason: 'no_provider_charge_id' })).toContain('No provider charge id');
     expect(blocked({ provider: null, refundBlockedReason: 'provider_unknown' })).toContain('no record of which provider');
-    expect(blocked({ provider: 'external', refundBlockedReason: 'provider_cannot_refund' })).toContain('cannot issue refunds');
+    expect(blocked({ provider: 'external', refundBlockedReason: 'provider_cannot_refund' })).toBe(
+      'This payment was taken by your own billing system, so Rekey cannot refund it. Refund it there: Rekey records the refund when your system reports it.',
+    );
+    expect(blocked({ provider: 'tebex', refundBlockedReason: 'provider_cannot_refund' })).toContain('cannot issue refunds');
     expect(blocked({ provider: 'paypal', refundBlockedReason: 'provider_not_configured' })).toContain('no credentials');
     for (const reason of REFUND_BLOCKED_REASONS) {
       const words = blocked({ refundBlockedReason: reason });
@@ -234,5 +238,48 @@ describe('reading one payment', () => {
     expect(await getPayment('app_1', 'pay_x')).toEqual({ ok: false, notFound: true });
     readAnswer = { code: 'INTERNAL' };
     expect(await getPayment('app_1', 'pay_x')).toEqual({ ok: false, notFound: false });
+  });
+});
+
+describe('what a full refund ends, in the owner\'s words', () => {
+  const ends = (over: Partial<FullRefundEnds>): FullRefundEnds => ({
+    ends: true,
+    reason: 'full_refund',
+    planName: 'Desktop licence',
+    subscriptionEnds: true,
+    licences: 1,
+    credits: 0,
+    ...over,
+  });
+
+  it('names the customer, the plan, the licences and the credits a one-time purchase loses', () => {
+    expect(fullRefundSentence(ends({ credits: 500 }), 'ada@example.com')).toBe(
+      'A full refund ends what this payment bought, once the refund settles: ada@example.com loses Desktop licence, 1 licence is revoked and 500 credits are taken back, even if spent, so the balance can go below zero.',
+    );
+    expect(fullRefundSentence(ends({ subscriptionEnds: false, licences: 0, credits: 1 }), null)).toBe(
+      'A full refund ends what this payment bought, once the refund settles: 1 credit is taken back, even if spent, so the balance can go below zero.',
+    );
+  });
+
+  it('tells a Razorpay seller the refund settles on a webhook they must subscribe to', () => {
+    const words = fullRefundSentence(ends({}), null, 'razorpay');
+    expect(words).toContain('refund.processed and refund.failed');
+    expect(fullRefundSentence(ends({}), null, 'stripe')).not.toContain('Razorpay');
+  });
+
+  it('says a full refund ends nothing, and why, for every other answer the API gives', () => {
+    const kept = ['recurring_plan', 'other_payment', 'already_ended', 'no_subscription', 'plan_changed', 'credits_not_traced'] as const;
+    for (const reason of kept) {
+      const words = fullRefundSentence(ends({ ends: false, reason, subscriptionEnds: false, licences: 0 }), 'ada@example.com');
+      expect(words, reason).toMatch(/^A full refund ends nothing/);
+      expect(words, reason).not.toContain(reason);
+      expect(words, reason).not.toContain('\u2014');
+    }
+    expect(fullRefundSentence(ends({ ends: false, reason: 'recurring_plan' }), null)).toContain('Desktop licence renews');
+  });
+
+  it('reads a payment the API schema accepts, with what a full refund ends', () => {
+    const read = TenantPaymentDetailDtoSchema.parse({ ...payment({}), fullRefundEnds: ends({}) });
+    expect(read.fullRefundEnds.licences).toBe(1);
   });
 });

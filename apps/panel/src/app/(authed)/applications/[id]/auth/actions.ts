@@ -35,6 +35,10 @@ export async function saveAuth(applicationId: string, formData: FormData): Promi
   const deviceRelease = (
     String(formData.get('deviceRelease') ?? '') === 'server_only' ? 'server_only' : 'self_service'
   ) as 'self_service' | 'server_only';
+  const overLimitRaw = String(formData.get('deviceOverLimit') ?? '');
+  const deviceOverLimit = (
+    overLimitRaw === 'release_oldest' || overLimitRaw === 'release_newest' ? overLimitRaw : 'keep'
+  ) as 'keep' | 'release_oldest' | 'release_newest';
   const deletionRaw = String(formData.get('accountDeletion') ?? '');
   const accountDeletion = (
     deletionRaw === 'server_only' || deletionRaw === 'off' ? deletionRaw : 'self_service'
@@ -77,6 +81,7 @@ export async function saveAuth(applicationId: string, formData: FormData): Promi
         welcomeEmail,
         deviceBinding,
         deviceRelease,
+        deviceOverLimit,
         accountDeletion,
         tokenAlg,
         redirectUrls,

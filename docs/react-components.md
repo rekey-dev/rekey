@@ -825,7 +825,7 @@ export async function checkout(formData: FormData) {
 
 `billingConfig.enabled` is `false` on a new Application, and every billing
 endpoint answers `403 BILLING_DISABLED` until an operator turns it on in
-**Panel → Application → Billing**. `getPlans()` is one of them, so a pricing
+**Panel → your product → Settings → Billing setup**. `getPlans()` is one of them, so a pricing
 page built against a fresh Application renders empty until that is done.
 
 ### Org-scoped billing
@@ -989,7 +989,7 @@ Each plan from `getPlans` carries `checkout.ready`, false when checkout for it
 would be refused, so a pricing page can leave it out.
 
 Restrict where the key works with the Application's CORS origin allowlist
-(Panel → Application → Access); an off-allowlist origin gets
+(Panel → your product → Settings → Allowed origins & IPs); an off-allowlist origin gets
 `403 ORIGIN_NOT_ALLOWED`. Account-management routes still require the secret
 key on a server. See [api-keys.md → Publishable key](api-keys.md).
 

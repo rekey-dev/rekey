@@ -21,6 +21,8 @@ const LABELS: Record<string, string> = {
   stripe: 'Stripe',
   paypal: 'PayPal',
   razorpay: 'Razorpay',
+  tebex: 'Tebex',
+  dodo: 'Dodo Payments',
 };
 
 function labelFor(p: BillingProviderInfoDto): string {
@@ -50,7 +52,7 @@ export function ProviderRadios({
         {providers.map((p) => (
           <label
             key={p.provider}
-            className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm hover:bg-[var(--color-bg)]"
+            className="flex cursor-pointer items-center gap-2.5 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm hover:bg-[var(--color-surface-muted)]"
           >
             <input type="radio" name={name} value={p.provider} defaultChecked={p === checked} />
             <span className="font-medium text-[var(--color-fg)]">{labelFor(p)}</span>

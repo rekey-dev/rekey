@@ -10,7 +10,7 @@ export type PlanKind = 'SUBSCRIPTION' | 'LICENSE' | 'USAGE' | 'CREDIT';
 const EXAMPLE: Readonly<Record<PlanKind, string>> = {
   SUBSCRIPTION: 'As the currency is written, such as 9.99.',
   LICENSE: 'As the currency is written, such as 9.99.',
-  USAGE: '0 = pure pay-as-you-go.',
+  USAGE: 'The base fee each billing period, such as 9.99. 0 means no base fee.',
   CREDIT: 'One-time charge for the pack, such as 49.99.',
 };
 

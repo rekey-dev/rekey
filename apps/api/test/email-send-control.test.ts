@@ -664,6 +664,44 @@ describe('email send control', () => {
     expect(allowed.statusCode).toBe(200);
   });
 
+  it('an Application already offering password sign-in with email off can still save its other settings', async () => {
+    // The panel sends every field on each save. Such an Application predates
+    // the coupling, or had its email switched off some other way; refusing
+    // every save that merely repeats its methods froze the whole form.
+    const w = await world();
+    await dropEmailDependence(w);
+    await inject({
+      method: 'PATCH',
+      url: `${base(w)}/email-send-control`,
+      headers: auth(w),
+      payload: { emailsEnabled: false },
+    });
+    const row = await prisma.application.findUniqueOrThrow({ where: { id: w.applicationId } });
+    await prisma.application.update({
+      where: { id: w.applicationId },
+      data: { authConfig: { ...(row.authConfig as object), methods: ['password'] } },
+    });
+
+    const repeated = await inject({
+      method: 'PATCH',
+      url: `${base(w)}/auth-config`,
+      headers: auth(w),
+      payload: { methods: ['password'], requireEmailVerification: false, deviceOverLimit: 'release_oldest' },
+    });
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json().data.authConfig.deviceOverLimit).toBe('release_oldest');
+
+    // A change to the methods is still held to the rule.
+    const changed = await inject({
+      method: 'PATCH',
+      url: `${base(w)}/auth-config`,
+      headers: auth(w),
+      payload: { methods: ['password', 'magic_link'] },
+    });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json().error.code).toBe('EMAIL_EVENT_REQUIRED_BY_AUTH_CONFIG');
+  });
+
   // ---------- the two ends of the coupling cannot race past each other ----------
 
   // Each end checks the other's state and then writes. Unserialised, "email

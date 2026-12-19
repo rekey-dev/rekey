@@ -131,8 +131,13 @@ function FieldRow({ prefix, field }: { prefix: string; field?: ProfileField }): 
           label="Required to complete"
           title="Completing onboarding is refused until this is answered. Signing in and skipping never check it."
         />
-        <Check name={`${prefix}showInList`} checked={field?.showInList ?? false} label="Show in the end-user list" />
-        <Check name={`${prefix}pii`} checked={field?.pii ?? false} label="Personal data" />
+        <Check name={`${prefix}showInList`} checked={field?.showInList ?? false} label="Show in the customer list" />
+        <Check
+          name={`${prefix}pii`}
+          checked={field?.pii ?? false}
+          label="Personal data"
+          title="Marks answers that identify a person, such as a phone number. Rekey records the mark but does not handle these answers differently yet."
+        />
         <label className="flex items-center gap-2">
           <span>Answered by</span>
           <select
@@ -140,7 +145,7 @@ function FieldRow({ prefix, field }: { prefix: string; field?: ProfileField }): 
             defaultValue={field?.writableBy ?? 'user'}
             className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-xs"
           >
-            <option value="user">the user</option>
+            <option value="user">the customer</option>
             <option value="server">your server only</option>
           </select>
         </label>

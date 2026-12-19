@@ -25,6 +25,7 @@ import { operatorSupportTools } from './operator-support-tools.js';
 import { operatorBillingLogTools } from './operator-billing-log-tools.js';
 import { operatorPlanTools } from './operator-plan-tools.js';
 import { operatorCouponTools } from './operator-coupon-tools.js';
+import { operatorReleaseTools } from './operator-release-tools.js';
 import { operatorBillingReadTools } from './operator-billing-read-tools.js';
 import { operatorBillingWriteTools } from './operator-billing-write-tools.js';
 import { operatorEndUserReadTools } from './operator-end-user-read-tools.js';
@@ -54,6 +55,7 @@ export const allOperatorTools: readonly OperatorTool[] = [
   ...operatorEndUserReadTools,
   ...operatorWebhookReadTools,
   ...operatorMemberReadTools,
+  ...operatorReleaseTools,
 ];
 
 /**
@@ -83,6 +85,13 @@ export const TOOL_SCOPES: Readonly<Record<string, Scope>> = {
   get_dunning_status: 'billing:read',
   get_end_user_credits: 'billing:read',
   list_coupons: 'billing:read',
+  list_releases: 'billing:read',
+  get_release: 'billing:read',
+  get_release_overview: 'billing:read',
+  create_release: 'billing:write',
+  publish_release: 'billing:write',
+  withdraw_release: 'billing:write',
+  set_release_rollout: 'billing:write',
   create_coupon: 'billing:write',
   update_coupon: 'billing:write',
   set_reporting_currency: 'billing:write',

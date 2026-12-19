@@ -119,6 +119,7 @@ export function decodeJwtPayload(jwt: string): Record<string, unknown> {
 export function emailFromClaims(claims: Record<string, unknown>): {
   email: string | null;
   emailVerified: boolean;
+  emailVerifiedDenied?: true;
 } {
   const emailClaim = typeof claims['email'] === 'string' ? (claims['email'] as string) : '';
   const pufallback =
@@ -128,7 +129,12 @@ export function emailFromClaims(claims: Record<string, unknown>): {
   const email =
     emailClaim.length > 0 ? emailClaim : pufallback.includes('@') ? pufallback : null;
   const emailVerified = claims['email_verified'] === true && email !== null;
-  return { email, emailVerified };
+  // `trustIssuerEmails` vouches for an address the issuer returned and said
+  // nothing about. A `preferred_username` is a name the user may have chosen,
+  // and any `email_verified` other than `true` (Cognito sends the string
+  // "false") is the issuer declining to vouch, so neither is left to trust.
+  const denied = emailClaim.length === 0 || (claims['email_verified'] !== undefined && claims['email_verified'] !== true);
+  return { email, emailVerified, ...(denied && !emailVerified && { emailVerifiedDenied: true as const }) };
 }
 
 export class StaticOAuth2Provider implements OAuthProvider {

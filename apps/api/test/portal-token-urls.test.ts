@@ -83,6 +83,12 @@ describe('portal token URLs', () => {
     return (res.json() as { error?: { code?: string } }).error?.code;
   }
 
+  it('refuses a link address with no {token} placeholder, since the emailed link would carry no token', async () => {
+    const res = await forgot(`${PORTAL}/${SLUG}/reset-password`);
+    expect(refusal(res)).toBe('AUTH_URL_INVALID');
+    expect(res.json().error.fix).toContain('?token={token}');
+  });
+
   it('accepts a reset link into this app\'s own portal pages', async () => {
     const res = await forgot(`${PORTAL}/${SLUG}/reset-password?token={token}`);
     expect(res.statusCode).toBe(200);

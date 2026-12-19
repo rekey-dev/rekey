@@ -15,13 +15,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
-import { SIGN_UP_HOURLY_MAX_PER_IP } from '../src/lib/rate-limit.js';
+import { DEFAULT_SIGN_UP_KEY_MAX, SIGN_UP_HOURLY_MAX_PER_IP } from '../src/lib/rate-limit.js';
 import { operatorsConfirmTheirEmail } from './confirmed-accounts.js';
 
 const PROXY = '10.77.0.10';
 const PER_MINUTE = 10;
 
-describe('Hourly cap on browser sign-ups from one address', () => {
+describe('Sign-up limits per address', () => {
   operatorsConfirmTheirEmail();
   let app: FastifyInstance;
   let secretKey: string;
@@ -49,18 +49,23 @@ describe('Hourly cap on browser sign-ups from one address', () => {
   });
 
   let counter = 0;
-  const signUp = (clientIp: string, key: string): Promise<LightMyRequestResponse> => {
+  const signUp = (clientIp: string, key: string, declaredVisitor?: string): Promise<LightMyRequestResponse> => {
     counter += 1;
     return app.inject({
       method: 'POST',
       url: '/api/v1/auth/sign-up',
       remoteAddress: PROXY,
-      headers: { authorization: `Bearer ${key}`, 'x-forwarded-for': clientIp },
+      headers: {
+        authorization: `Bearer ${key}`,
+        'x-forwarded-for': clientIp,
+        ...(declaredVisitor !== undefined && { 'x-rekey-client-ip': declaredVisitor }),
+      },
       payload: { email: `hourly-${counter}@example.com`, password: 'pw-one-two-three' },
     });
   };
 
-  it('the 31st sign-up from one address in an hour is refused; a secret key is not counted; another address is not affected', async () => {
+  /** A fresh Application with a secret and a publishable key, and no sign-up email. */
+  async function provision(): Promise<void> {
     const slug = `hourly-${Math.random().toString(36).slice(2, 8)}`;
     const operator = await app
       .inject({
@@ -92,6 +97,10 @@ describe('Hourly cap on browser sign-ups from one address', () => {
       payload: { sendVerificationEmailOnSignUp: false, welcomeEmail: 'off' },
     });
     expect(quiet.statusCode, quiet.body).toBe(200);
+  }
+
+  it('the 31st sign-up from one address in an hour is refused; a secret key is not counted; another address is not affected', async () => {
+    await provision();
 
     const browser = '203.0.113.50';
     const start = Date.now();
@@ -127,4 +136,32 @@ describe('Hourly cap on browser sign-ups from one address', () => {
     const later = await signUp(browser, publishableKey);
     expect(later.statusCode, later.body).toBe(201);
   }, 120_000);
+
+  it('a secret key that names no visitor is held per key, above the per-visitor ten, and a named visitor has its own bucket', async () => {
+    await provision();
+    const backend = '203.0.113.90';
+    const unnamed: number[] = [];
+    for (let i = 0; i < DEFAULT_SIGN_UP_KEY_MAX + 1; i += 1) unnamed.push((await signUp(backend, secretKey)).statusCode);
+    expect(unnamed, 'the backend address is not a visitor').toEqual([...Array(DEFAULT_SIGN_UP_KEY_MAX).fill(201), 429]);
+
+    const visitor = '198.51.100.77';
+    const named: number[] = [];
+    for (let i = 0; i < PER_MINUTE + 1; i += 1) named.push((await signUp(backend, secretKey, visitor)).statusCode);
+    expect(named, 'a named visitor does not spend the key bucket, nor the key bucket theirs').toEqual([
+      ...Array(PER_MINUTE).fill(201),
+      429,
+    ]);
+    expect((await signUp(backend, secretKey, '198.51.100.78')).statusCode, 'another visitor is not affected').toBe(201);
+    expect((await signUp(backend, secretKey)).statusCode, 'the key bucket is still spent').toBe(429);
+  }, 120_000);
+
+  it('ignores a visitor address named by a publishable key', async () => {
+    await provision();
+    const browser = '203.0.113.60';
+    const statuses: number[] = [];
+    for (let i = 0; i < PER_MINUTE + 1; i += 1) {
+      statuses.push((await signUp(browser, publishableKey, `198.51.100.${i + 1}`)).statusCode);
+    }
+    expect(statuses, 'eleven made-up visitors are one browser').toEqual([...Array(PER_MINUTE).fill(201), 429]);
+  }, 60_000);
 });

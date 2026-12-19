@@ -24,7 +24,7 @@ export function MetricSwitch({
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <nav aria-label="Active users measure" className="flex flex-wrap items-center gap-1.5">
+        <nav aria-label="Active customers measure" className="flex flex-wrap items-center gap-1.5">
           {options.map((o) => {
             const on = o.value === active;
             return (

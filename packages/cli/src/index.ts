@@ -21,6 +21,7 @@ import { registerDoctorCommand } from './commands/doctor.js';
 import { registerAppsCommand } from './commands/apps.js';
 import { registerPlansCommand } from './commands/plans.js';
 import { registerCouponsCommand } from './commands/coupons.js';
+import { registerReleasesCommand } from './commands/releases.js';
 import { registerBillingCommand } from './commands/billing.js';
 import { registerRefundsCommand } from './commands/refunds.js';
 import { registerPaymentsCommand } from './commands/payments.js';
@@ -56,7 +57,7 @@ export function buildProgram(): Command {
     .option('--secret-key <key>', 'Application secret key, for `lists` (env: REKEY_SECRET)')
     .option(
       '--operator-token <token>',
-      'Operator personal access token, for `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics` and the money checks of `doctor` (env: REKEY_OPERATOR_TOKEN)',
+      'Operator personal access token, for `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor` (env: REKEY_OPERATOR_TOKEN)',
     )
     .option('--json', 'Emit machine-readable JSON on stdout (errors still go to stderr).')
     .showHelpAfterError();
@@ -72,6 +73,7 @@ export function buildProgram(): Command {
   registerRefundsCommand(program);
   registerListsCommand(program);
   registerAnalyticsCommand(program);
+  registerReleasesCommand(program);
 
   return program;
 }

@@ -275,4 +275,17 @@ describe('deleting your own account', () => {
     await prisma.subscription.update({ where: { id: sub.id }, data: { cancelAt: new Date(Date.now() + 86_400_000) } });
     expect((await del(ctx.liveKey, ctx.userToken)).statusCode).toBe(200);
   });
+
+  it('is refused while a subscription is paused at its provider, since it bills again if resumed there', async () => {
+    const ctx = await bootstrap();
+    const plan = await prisma.plan.create({
+      data: { applicationId: ctx.applicationId, slug: `p-${ctx.userId.slice(-6)}`, name: 'Paid', interval: 'MONTH', active: true },
+    });
+    await prisma.subscription.create({
+      data: { applicationId: ctx.applicationId, endUserId: ctx.userId, planId: plan.id, status: 'PENDING', provider: 'dodo', providerSubId: 'sub_paused' },
+    });
+    const refused = await del(ctx.liveKey, ctx.userToken);
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().error.code).toBe('ACCOUNT_HAS_ACTIVE_SUBSCRIPTION');
+  });
 });

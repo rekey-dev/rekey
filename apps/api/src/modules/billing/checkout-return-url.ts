@@ -94,10 +94,10 @@ export function checkReturnUrls(
         : `\`${field}\` points at ${origin}, which this Application has not registered. The ` +
           'buyer is still sent there for now; the next minor release refuses this checkout.',
       fix: noneRegistered
-        ? "Set the Application URL (Panel → Application → Auth → Application URL) to your app's " +
+        ? "Set the Product URL (Panel → your product → Settings → Sign-in methods → Product URL) to your app's " +
           'origin, or add the origin to its redirect URLs.'
-        : `Add ${origin} to the Application's redirect URLs (Panel → Application → Auth), or set ` +
-          'it as the Application URL.',
+        : `Add ${origin} to the Application's redirect URLs (Panel → your product → Settings → Sign-in methods → Redirect URLs), or set ` +
+          'it as the Product URL.',
     });
   }
   return warnings;

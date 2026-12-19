@@ -104,7 +104,7 @@ describe('list capture', () => {
       });
       expect(refused.statusCode).toBe(409);
       expect(refused.json().error.code).toBe('LIST_CAPTURE_UNPROTECTED');
-      expect(refused.json().error.fix).toContain('Panel, Access');
+      expect(refused.json().error.fix).toContain('Settings → Allowed origins & IPs');
 
       const closed = await inject({
         method: 'GET',

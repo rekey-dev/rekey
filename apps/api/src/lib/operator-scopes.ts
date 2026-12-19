@@ -143,8 +143,17 @@ const GRANT_PRESET_DOMAINS = SCOPE_DOMAINS.filter((d) => d !== 'audience');
  * change this model exists to make, and it is called out in the release note
  * rather than arriving as a side effect.
  */
-export function presetScopes(role: 'APP_ADMIN' | 'APP_BILLING' | 'APP_VIEWER'): ReadonlySet<Scope> {
+export function presetScopes(
+  role: 'APP_ADMIN' | 'APP_BILLING' | 'APP_VIEWER' | 'APP_SUPPORT' | 'APP_SUPPORT_SENIOR',
+): ReadonlySet<Scope> {
   switch (role) {
+    // The support levels read customers, and the senior one their payments.
+    // Everything they may CHANGE is a tagged support action, decided in
+    // lib/support-access.ts, never a write scope.
+    case 'APP_SUPPORT':
+      return new Set<Scope>(['end-users:read']);
+    case 'APP_SUPPORT_SENIOR':
+      return new Set<Scope>(['end-users:read', 'billing:read']);
     case 'APP_ADMIN':
       return UNRESTRICTED;
     case 'APP_VIEWER':

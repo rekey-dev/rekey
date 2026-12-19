@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { CouponRow } from '@/lib/api';
-import { basisPointsToPercentText, coverageOf, discountText } from '@/lib/coupon-form';
+import { basisPointsToPercentText, COUPON_CAP_ERRORS, coverageOf, discountText, hasCouponCaps } from '@/lib/coupon-form';
 import { formatDate } from '@/lib/date';
 import { formatMoney } from '@/lib/format';
 import { minorToMajorText } from '@/lib/money-input';
@@ -12,9 +12,9 @@ import { Banner } from '@/components/Banner';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { Modal } from '@/components/Modal';
 import { SubmitButton } from '@/components/SubmitButton';
-import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
+import { Table, THead, TBody, TR, TH, TD, RowLink } from '@/components/Table';
 import { setCouponActive, updateCouponTerms } from './actions';
-import { CouponLimitFields, type CouponLimitsInitial } from './CouponLimitFields';
+import { CouponCapFields, CouponEndFields, type CouponLimitsInitial } from './CouponLimitFields';
 import { CouponTermsFields, type CouponPlanOption, type CouponTermsInitial } from './CouponTermsFields';
 
 /** What the last edit left in the URL for one coupon's dialog. */
@@ -34,7 +34,7 @@ export const COUPON_FORM_ERR: Record<string, string> = {
   currency: 'One of the currencies is not one a price can be in. Three-decimal currencies such as KWD cannot be sold in.',
   duplicate: 'A currency was given two amounts. Keep one row per currency.',
   endsAt: 'The expiry is not a date and time. Pick one, or leave it empty for a coupon that never expires.',
-  limit: 'A redemption limit is a whole number of 1 or more. Leave it empty for no limit.',
+  limit: 'A use limit is a whole number of 1 or more. Leave it empty for no limit.',
   COUPON_AMOUNTS_REQUIRED:
     'A fixed-amount coupon needs an amount in at least one currency. It takes nothing off in a currency it has no amount for.',
   COUPON_CODE_TAKEN: 'A coupon with that code already exists.',
@@ -81,7 +81,9 @@ export function CouponsTable({
   plans,
   reportingCurrency,
   flash,
+  hasCheckout,
 }: {
+  hasCheckout: boolean;
   rows: CouponRow[];
   applicationId: string;
   plans: readonly CouponPlanOption[];
@@ -89,7 +91,7 @@ export function CouponsTable({
   flash: CouponEditFlash;
 }): React.JSX.Element {
   return (
-    <Table minWidth="min-w-[68rem]">
+    <Table minWidth="min-w-[56rem]">
       <THead>
         <TR>
           <TH>Code</TH>
@@ -113,7 +115,9 @@ export function CouponsTable({
           return (
             <TR key={c.id} hover>
               <TD>
-                <Badge tone="neutral" mono className="uppercase">{c.code}</Badge>
+                <RowLink href={`/applications/${applicationId}/coupons?editCoupon=${encodeURIComponent(c.code)}`}>
+                  <span className="font-mono uppercase">{c.code}</span>
+                </RowLink>
               </TD>
               <TD align="right" mono>{discountText(c)}</TD>
               <TD className="max-w-[14rem] text-xs">
@@ -131,7 +135,9 @@ export function CouponsTable({
               <TD align="right" mono className="text-xs">
                 <DiscountIssued coupon={c} />
               </TD>
-              <TD muted className="text-xs">{c.planSlugs.length === 0 ? 'all' : c.planSlugs.join(', ')}</TD>
+              <TD muted className="text-xs">
+                {c.planSlugs.length === 0 ? 'all' : c.planSlugs.map((slug) => plans.find((p) => p.slug === slug)?.name ?? slug).join(', ')}
+              </TD>
               <TD muted className="text-xs">{c.endsAt ? formatDate(c.endsAt) : '—'}</TD>
               <TD>
                 {c.active && noAmount ? (
@@ -178,8 +184,16 @@ export function CouponsTable({
                         reportingCurrency={reportingCurrency}
                         initial={initialTerms(c)}
                         typeLocked
-                      />
-                      <CouponLimitFields initial={initialLimits(c)} held={c.redemptionCount} />
+                        form="coupon-edit"
+                        hasCheckout={hasCheckout}
+                        more={<CouponCapFields initial={initialLimits(c)} held={c.redemptionCount} />}
+                        moreMustOpen={
+                          hasCouponCaps(initialLimits(c)) ||
+                          (editing && flash.error !== undefined && COUPON_CAP_ERRORS.has(flash.error))
+                        }
+                      >
+                        <CouponEndFields initial={initialLimits(c)} />
+                      </CouponTermsFields>
                       <SubmitButton pendingLabel="Saving…">Save changes</SubmitButton>
                     </ActionForm>
                   </Modal>

@@ -44,7 +44,7 @@ export const dynamic = 'force-dynamic';
 /** The lowest minimum any application can set; a longer one is refused by the API and explained. */
 const PASSWORD_FLOOR = AuthConfigSchema.innerType().shape.passwordMinLength.removeDefault().minValue ?? 8;
 
-const headingCls = 'mb-2 text-sm font-semibold text-[var(--color-fg)]';
+const headingCls = 'mb-2 portal-section-title';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 
 export default async function SecurityPage({
@@ -77,7 +77,7 @@ export default async function SecurityPage({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Security</h1>
+      <h1 className="portal-title">Security</h1>
       {done && <Banner tone="success">{done}</Banner>}
       {error && <Banner tone="error">{securityErrorCopy(error, parseRetryAfter(sp.retry))}</Banner>}
 
@@ -95,10 +95,8 @@ export default async function SecurityPage({
                 minLength={PASSWORD_FLOOR}
                 rule={`At least ${PASSWORD_FLOOR} characters. Some accounts ask for more.`}
               />
-              <p className={mutedCls}>
-                Changing your password signs you out everywhere, here included. Sign in again with the new password.
-              </p>
-              <SubmitButton pendingLabel="Changing…">Change password</SubmitButton>
+              <p className={mutedCls}>Changing your password signs you out everywhere, here included.</p>
+              <SubmitButton pendingLabel="Changing…" className="w-full sm:w-44">Change password</SubmitButton>
             </form>
             )}
             {!hasPassword && (
@@ -118,14 +116,14 @@ export default async function SecurityPage({
               </form>
               <form action={setPasswordAction.bind(null, slug)} className="space-y-3">
                 <label className="block space-y-1.5">
-                  <span className="text-sm font-medium text-[var(--color-fg)]">Code from the email</span>
+                  <span className="portal-label">Code from the email</span>
                   <input
                     name="emailCode"
                     type="text"
                     required
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+                    className="portal-input"
                   />
                 </label>
                 <PasswordField
@@ -151,37 +149,48 @@ export default async function SecurityPage({
 
       {twoFactor && twoFactor.policy !== 'off' && (
         <Card>
-          <h2 className={headingCls}>Two-factor authentication</h2>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="portal-section-title">Two-factor</h2>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                twoFactor.enabled
+                  ? 'bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]'
+                  : 'bg-[var(--color-surface-muted)] text-[var(--color-muted-fg)]'
+              }`}
+            >
+              {twoFactor.enabled ? 'On' : 'Off'}
+            </span>
+          </div>
           {twoFactor.enabled ? (
             <div className="space-y-3">
               <p className="text-sm text-[var(--color-fg)]">
-                On. Signing in asks for a code from your authenticator app.
+                Signing in asks for a code from your authenticator app.
                 {twoFactor.remainingBackupCodes !== null &&
                   ` You have ${twoFactor.remainingBackupCodes === 1 ? '1 backup code' : `${twoFactor.remainingBackupCodes} backup codes`} left.`}
               </p>
               <BackupCodesReplacement replace={replaceBackupCodesAction.bind(null, slug)} />
               {twoFactor.policy === 'required' ? (
-                <p className={mutedCls}>{appName} requires two-factor authentication, so it cannot be turned off.</p>
+                <p className={mutedCls}>{appName} requires two-factor, so it cannot be turned off.</p>
               ) : (
                 <form action={turnOffTwoFactorAction.bind(null, slug)}>
                   <ConfirmSubmit
                     variant="danger"
                     label="Turn off"
-                    triggerName="Turn off two-factor authentication"
-                    title="Turn off two-factor authentication?"
+                    triggerName="Turn off two-factor"
+                    title="Turn off two-factor?"
                     message="Signing in will no longer ask for a code. Enter a current code from your authenticator app, or a backup code, to confirm."
                     confirmLabel="Turn off two-factor"
                     cancelLabel="Keep it on"
                     pendingLabel="Turning off…"
                   >
                     <label className="block space-y-1.5">
-                      <span className="text-sm font-medium text-[var(--color-fg)]">Code</span>
+                      <span className="portal-label">Code</span>
                       <input
                         name="code"
                         type="text"
                         required
                         autoComplete="one-time-code"
-                        className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+                        className="portal-input"
                       />
                     </label>
                   </ConfirmSubmit>
@@ -192,10 +201,7 @@ export default async function SecurityPage({
             <div className="space-y-3">
               <TwoFactorSetUpSteps
                 intro={
-                  <p className={mutedCls}>
-                    Off. Turn it on to have signing in ask for a code from an authenticator app on your phone or
-                    computer.
-                  </p>
+                  <p className={mutedCls}>Ask for a code from an authenticator app each time you sign in.</p>
                 }
                 start={startTwoFactorSetUpAction.bind(null, slug)}
                 confirm={confirmTwoFactorSetUpAction.bind(null, slug)}
@@ -212,11 +218,11 @@ export default async function SecurityPage({
           <p className={mutedCls}>Your sessions could not be loaded right now. Reload the page to try again.</p>
         ) : sessions.length === 0 ? (
           <p className={mutedCls}>
-            Each browser and app signed in to {appName} appears here, so you can sign out of one you do not recognise.
+            Each browser and app signed in to {appName} appears here.
           </p>
         ) : (
           <div className="space-y-4">
-            <ul className="divide-y divide-[var(--color-border)]">
+            <ul className="-mt-1 divide-y divide-[var(--color-border)]">
               {sessions.map((s) => {
                 const name = sessionLabel(s.userAgent);
                 return (
@@ -224,7 +230,7 @@ export default async function SecurityPage({
                     <span className="min-w-0 text-sm text-[var(--color-fg)]">
                       {name}
                       {s.current && (
-                        <span className="ml-2 rounded-full border border-[var(--color-border)] px-2 py-0.5 text-xs text-[var(--color-muted-fg)]">
+                        <span className="ml-2 rounded-full bg-[var(--color-primary-soft)] px-2 py-0.5 text-xs font-medium text-[var(--color-primary-soft-fg)]">
                           This session
                         </span>
                       )}

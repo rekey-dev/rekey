@@ -84,8 +84,7 @@ export function licenseKindWord(kind: string): string {
 }
 
 export const LICENSE_KEY_SHOWN_ONCE =
-  'The full key was shown once, when it was issued, and cannot be shown again: only its first characters are kept here. ' +
-  'If you lost it, contact support.';
+  'Only the start of each key is kept here, so a lost key cannot be shown again. Contact support if you need it.';
 
 /**
  * The API's own answer, never a guess from the plan.

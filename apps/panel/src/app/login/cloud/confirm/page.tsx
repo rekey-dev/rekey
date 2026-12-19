@@ -56,7 +56,7 @@ export default async function CloudHandoffConfirmPage(): Promise<React.JSX.Eleme
       </p>
       <ActionForm action={confirmCloudHandoff}>
         <SubmitButton
-          pendingLabel="Switching…"
+          pendingLabel="Signing in…"
           className="w-full rounded-md bg-[var(--color-primary)] px-4 py-2.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
         >
           {email ? `Continue as ${email}` : 'Continue'}

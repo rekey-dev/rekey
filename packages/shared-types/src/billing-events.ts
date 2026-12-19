@@ -81,6 +81,31 @@ export const NOT_RECORDED_REASONS = [
 export type NotRecordedReason = (typeof NOT_RECORDED_REASONS)[number];
 
 /**
+ * Why a refund ended what it did. `full_refund` ended a one-time purchase.
+ * Every other reason ended nothing: `partial_refund`, `dispute` (a chargeback
+ * or a reversal), `recurring_plan`, `other_payment` (another payment or a
+ * grant still pays for the subscription), `already_ended`, and the three where
+ * Rekey cannot tell what the payment bought: `no_subscription`,
+ * `plan_changed` and `credits_not_traced`.
+ *
+ * `refund_failed`: a refund that had ended the purchase was later reported
+ * failed. Nothing is restored; the operator grants back what should stay.
+ */
+export const REFUND_OUTCOME_REASONS = [
+  'full_refund',
+  'partial_refund',
+  'dispute',
+  'recurring_plan',
+  'other_payment',
+  'already_ended',
+  'no_subscription',
+  'plan_changed',
+  'credits_not_traced',
+  'refund_failed',
+] as const;
+export type RefundOutcomeReason = (typeof REFUND_OUTCOME_REASONS)[number];
+
+/**
  * The diagnostic types the hourly bound counts and aggregates: every
  * DIAGNOSTIC type but `diagnostic.aggregated`, which is the bound's own
  * record. A new diagnostic type is added here, and to `DIAGNOSTIC_REASON`
@@ -142,7 +167,7 @@ export const BILLING_EVENT_DATA = {
     .object({ planSlug: Slug, price: Price.nullable(), via: z.enum(['checkout', 'grant', 'import', 'provider']), trial: z.boolean() })
     .strict(),
   'subscription.canceled': z
-    .object({ planSlug: Slug, atPeriodEnd: z.boolean(), cause: z.enum(['operator', 'end_user', 'provider', 'dunning', 'system']) })
+    .object({ planSlug: Slug, atPeriodEnd: z.boolean(), cause: z.enum(['operator', 'end_user', 'provider', 'dunning', 'system', 'refund']) })
     .strict(),
   'subscription.granted': z.object({ planSlug: Slug, price: Price.nullable() }).strict(),
   'subscription.imported': z.object({ planSlug: Slug, price: Price.nullable(), importRunId: z.string().nullable() }).strict(),
@@ -219,6 +244,23 @@ export const BILLING_EVENT_DATA = {
       reportedAmount: z.string().max(40).nullable(),
     })
     .strict(),
+  /**
+   * What a refund ended of what its payment bought. Written once per refund,
+   * except a pending one: `ended` when a settled full refund of a one-time
+   * purchase ended something, `kept` with the reason when nothing was ended,
+   * and `not_restored` when a refund that ended the purchase later failed.
+   * The envelope names the payment and the refund.
+   */
+  'payment.refund_outcome': z
+    .object({
+      outcome: z.enum(['ended', 'kept', 'not_restored']),
+      reason: z.enum(REFUND_OUTCOME_REASONS),
+      planSlug: Slug.nullable(),
+      subscriptionEnded: z.boolean(),
+      licencesRevoked: Minor.nonnegative(),
+      creditsTakenBack: Minor.nonnegative(),
+    })
+    .strict(),
   'coupon.created': z.object({ code: Code, discountType: COUPON_KIND, terms: CouponTerms }).strict(),
   'coupon.changed': z.object({ code: Code, discountType: COUPON_KIND, before: CouponTerms, after: CouponTerms }).strict(),
   'settings.unavailable_currency_changed': z
@@ -262,6 +304,7 @@ export const BILLING_EVENT_TIER = {
   'coupon.created': 'PERMANENT',
   'coupon.changed': 'PERMANENT',
   'payment.not_recorded': 'PERMANENT',
+  'payment.refund_outcome': 'PERMANENT',
   'settings.unavailable_currency_changed': 'PERMANENT',
 } as const satisfies Record<BillingEventType, BillingEventTier>;
 
@@ -371,6 +414,7 @@ export const BillingEventSchema = z
   eventSchema('coupon.created'),
   eventSchema('coupon.changed'),
   eventSchema('payment.not_recorded'),
+  eventSchema('payment.refund_outcome'),
   eventSchema('settings.unavailable_currency_changed'),
   ])
   .superRefine((event, ctx) => {

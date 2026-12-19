@@ -1,8 +1,9 @@
 /**
- * Team shell: header and a tab strip over two jobs.
+ * Team shell: header and a tab strip over three jobs.
  *
- *   People      who is in this workspace or invited to it, and their role
- *   App access  which apps each member can use, and what they may do there
+ *   People          who is in this workspace or invited to it, and their role
+ *   App access      which apps each member can use, and what they may do there
+ *   Support agents  who helps customers in an app's support portal
  *
  * Inviting happens from People, in a dialog, and pending invitations sit in
  * the same list as the people already in, so one screen answers "who has
@@ -14,12 +15,15 @@ import * as React from 'react';
 import { getMe } from '@/lib/api';
 import { PageHeader } from '@/components/PageHeader';
 import { SegmentedNav } from '@/components/SegmentedNav';
+import { requireWorkspaceMember } from '@/lib/workspace-member';
 
 export default async function TeamLayout({
   children,
 }: {
   children: React.ReactNode;
 }): Promise<React.JSX.Element> {
+  // Not for a support agent, see `lib/workspace-member.ts`.
+  await requireWorkspaceMember();
   const me = await getMe();
   const workspaceName = me.memberships.find((m) => m.tenantId === me.activeTenantId)?.tenantName;
 
@@ -40,7 +44,8 @@ export default async function TeamLayout({
           label="Team sections"
           segments={[
             { href: '/team', label: 'People', exact: true },
-            { href: '/team/access', label: 'App access' },
+            { href: '/team/access', label: 'Product access' },
+            { href: '/team/support', label: 'Support agents' },
           ]}
         />
       </div>

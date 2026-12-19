@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { rejectMalformedActionOrigin } from '@rekey.dev/nextjs/middleware';
+import { protectPage } from '@rekey.dev/shared-types/page-response';
 import { CHECKOUT_PAGE_PROVIDERS, checkoutTokenMode } from '@rekey.dev/shared-types/checkout';
 import { RETURN_TO_HEADER, returnPathOf, staleSessionRedirect } from '@/lib/session-refresh';
 import {
@@ -79,8 +80,21 @@ function checkoutResponse(req: NextRequest, token: string): NextResponse {
  * stale-session redirect would carry their token through the refresh route.
  */
 export function middleware(req: NextRequest): NextResponse | Promise<NextResponse> {
+  // Whatever the answer, a page is marked `no-transform` on the way out, so a
+  // CDN in front does not rewrite its HTML (email addresses, most often) and
+  // break hydration, or add a script the checkout policy refuses. See
+  // `page-response.ts` in `@rekey.dev/shared-types`.
+  const res = respond(req);
+  return res instanceof Promise ? res.then((r) => protectPage(req, r)) : protectPage(req, res);
+}
+
+function respond(req: NextRequest): NextResponse | Promise<NextResponse> {
   const refused = rejectMalformedActionOrigin(req);
   if (refused) return guardFraming(refused);
+
+  // Before the host is read: a platform checks health on a host of its own,
+  // which would otherwise be looked up as a custom domain and answered 404.
+  if (req.nextUrl.pathname === HEALTH_PATH) return NextResponse.next();
 
   const domain = customDomainOf(req);
   if (domain) return customDomainResponse(req, domain);
@@ -115,6 +129,9 @@ function customDomainOf(req: NextRequest): string | null {
   const domain = publicHost(req.headers, process.env.PORTAL_PROXY_SECRET);
   return domain && domain !== domainName(new URL(base).host) ? domain : null;
 }
+
+/** Served by `app/healthz/route.ts`. */
+const HEALTH_PATH = '/healthz';
 
 const resolveDomain = createHostResolver((domain) => lookupPortalHost(process.env.REKEY_URL, domain));
 

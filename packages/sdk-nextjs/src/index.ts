@@ -62,7 +62,7 @@ export interface McpConnectionInfo {
 
 /**
  * Build the MCP connection URL + `claude mcp add` command for an MCP-enabled
- * Application (Panel → Application → MCP). Render a "Connect to Claude" button
+ * Application (Panel → your product → Developers → MCP). Render a "Connect to Claude" button
  * with this. Pure string-building, the MCP client runs the OAuth flow itself.
  */
 export function mcpConnectionInfo(args: { apiUrl: string; appSlug: string }): McpConnectionInfo {

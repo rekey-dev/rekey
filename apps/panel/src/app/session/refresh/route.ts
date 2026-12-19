@@ -42,6 +42,7 @@ import {
   mayRotateFrom,
   refreshDestination,
   refreshInterstitial,
+  signedOutPath,
 } from '@/lib/session-refresh';
 
 function seeOther(location: string): NextResponse {
@@ -86,7 +87,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   }
 
   const reason = outcome.interrupted ? SESSION_INTERRUPTED_REASON : 'expired';
-  const res = seeOther(`/login?reason=${reason}&next=${encodeURIComponent(next)}`);
+  const res = seeOther(signedOutPath(reason, next));
   res.cookies.delete(ACCESS_COOKIE);
   res.cookies.delete(REFRESH_COOKIE);
   return res;

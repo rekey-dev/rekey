@@ -5,6 +5,8 @@ import { ApiErrorText } from '@/components/api-error';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { Modal } from '@/components/Modal';
+import { MoreOptions } from '@/components/MoreOptions';
+import { providerModeHint } from '@/lib/billing-config';
 import { BillingModeAutodetect } from '@/components/BillingModeAutodetect';
 import { ExternalIngressSetup } from '@/components/ExternalIngressSetup';
 import { Badge } from '@/components/Badge';
@@ -37,7 +39,7 @@ interface WebhookMeta {
 }
 
 /**
- * Per-provider webhook setup COPY for the built-in three, dashboard click
+ * Per-provider webhook setup COPY for the built-in providers, dashboard click
  * paths and event lists live in the panel, not the registry (they're prose,
  * not contract). Whether a provider is auto-configurable comes from the
  * discovery `capabilities.autoWebhookRegister`, and unknown providers fall
@@ -79,11 +81,69 @@ const WEBHOOK_META: Record<string, WebhookMeta> = {
       'subscription.halted',
       'payment_link.paid',
       'order.paid',
+      'refund.processed',
+      'refund.failed',
     ],
     returnLabel: 'Set a secret on the webhook, then enter the SAME secret below.',
     manualIntro:
-      'Unlike Stripe and PayPal, Razorpay has no API to create webhooks, so there’s no Auto-configure button for it. It’s a quick one-time setup in the Razorpay dashboard:',
+      'Unlike Stripe and PayPal, Razorpay has no API to create webhooks, so there’s no Auto-configure button for it. Set it up once in the Razorpay dashboard:',
   },
+  tebex: {
+    dashboardPath: 'Tebex panel → Developers → Webhooks → Endpoints → Add Endpoint',
+    events: [
+      'payment.completed',
+      'payment.declined',
+      'payment.refunded',
+      'payment.dispute.lost',
+      'recurring-payment.started',
+      'recurring-payment.renewed',
+      'recurring-payment.ended',
+      'recurring-payment.cancellation.requested',
+      'recurring-payment.cancellation.aborted',
+    ],
+    returnLabel:
+      'Tebex shows a secret for the endpoint. Save it as Webhook secret above. Rekey can answer Tebex’s validation event only once the secret is saved, so after saving, press Validate next to the endpoint in the Tebex panel. Tebex sends nothing else until it is validated.',
+    manualIntro:
+      'Tebex has no API to create webhooks, so there’s no Auto-configure button for it. Add the endpoint once in the Tebex panel:',
+  },
+  dodo: {
+    dashboardPath: 'Dodo dashboard → Developer → Webhooks → Add Endpoint',
+    events: [
+      'payment.succeeded',
+      'payment.failed',
+      'refund.succeeded',
+      'refund.failed',
+      'dispute.lost',
+      'dispute.accepted',
+      'subscription.active',
+      'subscription.renewed',
+      'subscription.on_hold',
+      'subscription.paused',
+      'subscription.unpaused',
+      'subscription.cancelled',
+      'subscription.expired',
+      'subscription.plan_changed',
+      'subscription.updated',
+    ],
+    returnLabel:
+      'Dodo shows a signing secret for the endpoint, starting whsec_. Save it as Webhook signing secret above.',
+    manualIntro:
+      'Rekey does not create Dodo Payments webhooks for you, so there’s no Auto-configure button for it. Add the endpoint once in the Dodo dashboard:',
+  },
+};
+
+/** Things an operator must know before connecting a provider, where the provider's own setup hides them. */
+const PROVIDER_NOTES: Record<string, string[]> = {
+  dodo: [
+    'Dodo Payments is the merchant of record and handles tax. Rekey registers each price as a Dodo product with the tax included, so the buyer pays exactly the price you set.',
+    'Turn Adaptive Currency off in the Dodo dashboard, and leave Dodo discount codes and purchasing power parity off on Rekey’s products. A payment in another currency or for another amount is recorded but grants nothing.',
+    'A test-mode API key works only with Test below, and a live key only with Live.',
+  ],
+  tebex: [
+    'Plans priced in Rekey use Tebex’s Checkout API, which Tebex turns on for a store only after a Tebex account manager approves it. Until then, sell one-time plans by setting metadata.tebex.packageId on the plan to a package that already exists in your store, at the same price.',
+    'Tebex has no sandbox. Test Mode is a switch on your real store: it adds a payment method that always succeeds, and every basket, payment and webhook it makes is a real record in that store. The mode you pick below is a label for Rekey; Tebex cannot confirm it.',
+    'A Tebex store charges in one currency. Tick only that currency below.',
+  ],
 };
 
 /** Webhook copy for a provider, panel-curated where we have it, docsUrl-generic otherwise. */
@@ -93,7 +153,7 @@ function webhookMetaFor(d: BillingProviderDescriptor): WebhookMeta {
       dashboardPath: `the ${d.label} dashboard's webhook settings (see ${d.docsUrl})`,
       events: [],
       returnLabel: `Paste the webhook secret / id ${d.label} gives you into the field above.`,
-      manualIntro: `${d.label} has no API to create webhooks, so there’s no Auto-configure button for it. It’s a quick one-time setup in the ${d.label} dashboard:`,
+      manualIntro: `${d.label} has no API to create webhooks, so there’s no Auto-configure button for it. Set it up once in the ${d.label} dashboard:`,
     }
   );
 }
@@ -197,7 +257,7 @@ function WebhookSetup({
           <div className="rounded-md border border-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-primary)_5%,transparent)] px-2.5 py-2">
             <p className="text-xs font-medium text-[var(--color-fg)]">Recommended: one click</p>
             <p className="mt-0.5 text-xs text-[var(--color-muted-fg)]">
-              Save your API keys below, then hit <span className="font-medium">Auto-configure</span>{' '}
+              Save your API keys below, then press <span className="font-medium">Auto-configure</span>{' '}
               in the providers table. Rekey creates the webhook and stores its secret for you. No
               dashboard steps, so leave the secret field blank. Saving new keys registers it again,
               and <span className="font-medium">Reconfigure</span> does the same on demand.
@@ -304,6 +364,14 @@ export function ProviderEditModal({
           </p>
         )}
 
+        {(PROVIDER_NOTES[provider] ?? []).length > 0 && (
+          <ul className="list-disc space-y-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] py-2 pl-7 pr-3 text-xs text-[var(--color-muted-fg)]">
+            {(PROVIDER_NOTES[provider] ?? []).map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
+
         {credentialFields.map((f) => (
           <Field key={f.key} label={f.label} hint={f.help ?? f.pattern?.message}>
             <input
@@ -344,11 +412,7 @@ export function ProviderEditModal({
         <div className={`grid ${inbound ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'} gap-3 pt-2 border-t border-[var(--color-border)]`}>
           <Field
             label="Mode"
-            hint={
-              inbound
-                ? 'live = the events describe real sales; test = a sandbox of your billing system. Revenue views read it.'
-                : "live = real charges; test = sandbox, no real money. Stay in test until you're ready. Auto-detected from the key prefix."
-            }
+            hint={providerModeHint(provider, inbound)}
           >
             <select name="mode" defaultValue={existing?.mode ?? 'test'} className={inputCls}>
               <option value="test">Test</option>
@@ -358,24 +422,6 @@ export function ProviderEditModal({
           {!inbound && (
             <>
               <BillingModeAutodetect names={credentialFields.map((f) => f.key)} />
-              <Field label="Priority" hint="Lower = first.">
-                <input type="number" name="priority" min={0} max={1000} step={1}
-                  defaultValue={existing?.priority ?? 100} className={`${inputCls} font-mono`} />
-              </Field>
-              <div className="sm:col-span-2">
-              <Field
-                label="Preferred in countries"
-                hint={
-                  !existing && descriptor.defaultCountries.length > 0
-                    ? `Buyers here get ${descriptor.label} first. Pre-filled with where ${descriptor.label} works best; clear it to offer it everywhere.`
-                    : 'Buyers in these countries get this provider first. Empty = no preference, offered everywhere.'
-                }
-              >
-                <input type="text" name="countries"
-                  defaultValue={(existing?.countries ?? descriptor.defaultCountries).join(', ')}
-                  placeholder="US, CA" className={`${inputCls} font-mono`} />
-              </Field>
-              </div>
               <div className="sm:col-span-2 space-y-1">
                 <span className="block text-xs font-medium text-[var(--color-fg)]">Currencies this account can charge</span>
                 {unsupported.length > 0 && (
@@ -400,6 +446,35 @@ export function ProviderEditModal({
             </>
           )}
         </div>
+
+        {!inbound && (
+          <MoreOptions
+            form="billing-provider-edit"
+            summary="Which provider buyers get first"
+            mustOpen={
+              (existing !== null && existing.priority !== 100) ||
+              (existing !== null && existing.countries.join(',') !== descriptor.defaultCountries.join(',')) ||
+              error === 'VALIDATION_ERROR'
+            }
+          >
+            <Field label="Priority" hint="When two providers can charge a buyer, the lower number is offered first.">
+              <input type="number" name="priority" min={0} max={1000} step={1}
+                defaultValue={existing?.priority ?? 100} className={`${inputCls} font-mono sm:w-40`} />
+            </Field>
+            <Field
+              label="Preferred in countries"
+              hint={
+                !existing && descriptor.defaultCountries.length > 0
+                  ? `Buyers here get ${descriptor.label} first. Filled in with where ${descriptor.label} works best. Clear it to offer it everywhere.`
+                  : 'Buyers in these countries get this provider first. Empty means no preference, offered everywhere.'
+              }
+            >
+              <input type="text" name="countries"
+                defaultValue={(existing?.countries ?? descriptor.defaultCountries).join(', ')}
+                placeholder="US, CA" className={`${inputCls} font-mono`} />
+            </Field>
+          </MoreOptions>
+        )}
 
         <SubmitButton pendingLabel="Saving…">{existing ? 'Save changes' : 'Save credentials'}</SubmitButton>
       </ActionForm>

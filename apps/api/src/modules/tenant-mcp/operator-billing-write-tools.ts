@@ -45,8 +45,10 @@ export const operatorBillingWriteTools: OperatorTool[] = [
       `back, then records the refund. \`amount\` is an ${MINOR_UNITS}, in the payment's own currency; leave it ` +
       'out to refund everything that has not been refunded. A payment can be refunded more than once, up to ' +
       'its amount. Repeating the same call is one refund: the key sent to the provider is derived from the ' +
-      'payment, what was already refunded and the amount, unless `idempotencyKey` is sent. Refunding does not ' +
-      'cancel a subscription or take back credits or licences. IRREVERSIBLE: money leaves the provider ' +
+      'payment, what was already refunded and the amount, unless `idempotencyKey` is sent. A full refund of a ' +
+      'one-time purchase ends it once the refund settles: the plan is canceled, its licences revoked and its credits ' +
+      'taken back, below zero if spent. get_payment says exactly what in `fullRefundEnds`. A partial refund, or a ' +
+      'refund of a renewing subscription, ends nothing. IRREVERSIBLE: money leaves the provider ' +
       'account. Refused with BILLING_REFUND_AMOUNT_EXCEEDED, BILLING_PAYMENT_NOT_REFUNDABLE, ' +
       'BILLING_PAYMENT_ALREADY_REFUNDED, BILLING_REFUND_UNSUPPORTED or BILLING_REFUND_REJECTED. Returns the ' +
       'refund and the payment with its new `refundedAmount`.',

@@ -67,21 +67,21 @@ export function MixSection({ section, retryHref , gapFixHref }: { section: Secti
     <div className="space-y-3">
       <h2 className="text-sm font-semibold text-[var(--color-fg)]">Who they are</h2>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {card('Platform', 'Where each user active in the range last signed in from.', (m) => (
+        {card('Platform', 'Where each customer active in the range last signed in from.', (m) => (
           <Bars title="Platform" b={m.platform} name={platformName} empty="No platform recorded for anyone active in this range." />
         ))}
-        {card('Country', 'The same users, by their latest country.', (m) => (
+        {card('Country', 'The same customers, by their latest country.', (m) => (
           <Bars
             title="Country"
             b={m.country}
-            empty="No countries recorded. This deployment does not trust the CF-IPCountry header; see docs/analytics.md, Country."
+            empty="No countries recorded. Rekey only knows a country when your server sits behind Cloudflare and is set to trust its country header (CF-IPCountry). See docs/analytics.md, Country."
           />
         ))}
         {card(
           'Last sign-in method',
-          'How each user who signed in during the range last did so.',
+          'How each customer who signed in during the range last did so.',
           (m) => <Bars title="Last sign-in method" b={m.lastSignInVia} name={viaName} empty="Nobody signed in during this range." />,
-          'Password + MFA is a password sign-in that also passed a second factor.',
+          'Password + two-step is a password sign-in that also passed a second step, such as a code from an authenticator app.',
         )}
         {card(
           'Sign-up source',
@@ -89,7 +89,7 @@ export function MixSection({ section, retryHref , gapFixHref }: { section: Secti
           (m) => <Bars title="Sign-up source" b={m.createdVia} name={createdViaName} empty="No accounts were created in this range." />,
           'Accounts created before sign-up sources were recorded count as Unknown.',
         )}
-        {card('Sign-in providers linked', 'Users with each OAuth provider linked, now. One user can count under several.', (m) => (
+        {card('Sign-in providers linked', 'Customers with each sign-in provider (such as Google) linked, now. One customer can count under several.', (m) => (
           <Bars title="Sign-in providers linked" b={m.oauthProviders} name={capitalise} empty="No one has linked a sign-in provider." />
         ))}
         {card('Live sessions', 'Sessions still signed in, by operating system and browser, from the latest daily snapshot.', (m) =>
@@ -287,10 +287,10 @@ export function SecuritySection({
           Failed sign-ins and lockouts are not charted: they are kept only while they matter. The recent ones are listed under{' '}
           {activityHref ? (
             <Link href={activityHref} className="underline underline-offset-2">
-              Users &gt; Activity
+              Home, Activity
             </Link>
           ) : (
-            'Users > Activity'
+            'Home, Activity'
           )}
           .
         </>
@@ -299,7 +299,7 @@ export function SecuritySection({
       {(s) => (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile title="Email verified" value={share(s.verified.share)} footer={`${formatCount(s.verified.count)} of ${formatCount(s.total)}`} />
-          <StatTile title="MFA on" value={share(s.mfa.share)} footer={`${formatCount(s.mfa.count)} of ${formatCount(s.total)}`} />
+          <StatTile title="Two-step sign-in on" value={share(s.mfa.share)} footer={`${formatCount(s.mfa.count)} of ${formatCount(s.total)}`} />
           <StatTile title="Passkeys" value={share(s.passkeys.share)} footer={`${formatCount(s.passkeys.count)} with at least one`} />
           <StatTile
             title="Active devices"
@@ -330,7 +330,7 @@ export function MoneySections({
 }): React.JSX.Element {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <SectionShell gapFixHref={gapFixHref} title="Plans" description="Live subscriptions by plan and status, now. Amounts are on Billing > Overview." section={billing} retryHref={retryHref}>
+      <SectionShell gapFixHref={gapFixHref} title="Plans" description="Live subscriptions by plan and status, now. Amounts are on Payments > Revenue." section={billing} retryHref={retryHref}>
         {(b) => {
           const total = b.plans.reduce((n, p) => n + p.count, 0);
           const t = b.trialConversion;

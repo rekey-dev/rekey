@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { errorMessage } from '@/lib/error-message';
 import { api, type PlanRow, type UsageMeterRow, type PlanEntitlementRow, getApplication, readErrorFlash, unlessBusy } from '@/lib/api';
 import { emptyPage, type Page } from '@/lib/paginate';
@@ -14,24 +15,29 @@ import type { PlanPriceFlash } from './PlanPricesSection';
 import { PlansTable } from './PlansTable';
 import { CurrencyCatalog } from '@/components/CurrencyCatalog';
 import { currencyChoice, toChargingProviders, unchargeableReason } from '@/lib/price-currencies';
-import { getBillingProviders, providerLabel } from '../billing/shared';
+import { getBillingProviders, isInboundOnly, providerLabel, soldExternally, unbuyablePlans } from '../billing/shared';
+import { UnbuyablePlansNotice } from '../billing/notices';
 import { registerCanHelp, repairText } from '@/lib/plan-blockers';
+import { priceChangeNote } from '@/lib/money-input';
 import { Banner } from '@/components/Banner';
+import { ApiErrorText } from '@/components/api-error';
 
 const ERR: Record<string, string> = {
   missing: 'Every field is required, and the amount is typed as the currency is written (19.99), with no more decimals than the currency has.',
-  PLAN_SLUG_INVALID: 'Slug must be lowercase letters/digits/-/_.',
+  PLAN_SLUG_INVALID: 'A slug takes only lowercase letters, digits, - and _.',
   PLAN_SLUG_TAKEN: 'A plan with that slug already exists.',
+  PLAN_PRIORITY_TAKEN: 'Another plan already has that priority. Pick a number no other plan uses, or change the other plan first.',
+  PLAN_PRIORITY_NOT_APPLICABLE: 'Only subscription and usage plans can have a priority.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage plans.',
-  PLAN_ENTITLEMENT_INVALID: 'Entitlement is missing required fields for its kind.',
-  PLAN_ENTITLEMENT_NOT_FOUND: 'Entitlement not found.',
+  PLAN_ENTITLEMENT_INVALID: 'That item of what is included is missing a field its kind needs.',
+  PLAN_ENTITLEMENT_NOT_FOUND: 'That item of what is included no longer exists.',
   // The plan row is written either way and lands as "not registered", say so,
   // rather than leaving the operator with the bare code and no idea whether
   // anything was saved.
   BILLING_PROVIDER_ERROR:
-    'Your payment provider refused to register this plan, so it was saved but is not on sale. Check the credentials under Billing → Setup → Providers, then use “Retry registration” on the plan.',
+    'Your payment provider refused to register this plan, so it was saved but is not on sale. Check the credentials under Billing setup → Providers, then use “Retry registration” on the plan.',
   BILLING_CREDENTIALS_NOT_CONFIGURED:
-    'No payment provider is configured yet. Add one under Billing → Setup → Providers before creating plans.',
+    'No payment provider is configured yet. Add one under Billing setup → Providers before creating plans.',
 };
 
 export default async function PlansPage({
@@ -45,8 +51,13 @@ export default async function PlansPage({
   const sp = await searchParams;
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const created = typeof sp.created === 'string' ? sp.created : undefined;
+  const planSaved = typeof sp.planSaved === 'string' ? sp.planSaved : undefined;
   const entError = typeof sp.entError === 'string' ? sp.entError : undefined;
   const entSaved = typeof sp.entSaved === 'string' ? sp.entSaved : undefined;
+  // Set when the save came from a plan's "What's included" dialog, which then
+  // reopens and shows the failure itself.
+  const entSlug = typeof sp.entSlug === 'string' ? sp.entSlug : undefined;
+  const entErrorFlash = await readErrorFlash(entError);
   const editError = typeof sp.editError === 'string' ? sp.editError : undefined;
   const editSlug = typeof sp.editSlug === 'string' ? sp.editSlug : undefined;
   const priceError = typeof sp.priceError === 'string' ? sp.priceError : undefined;
@@ -70,7 +81,7 @@ export default async function PlansPage({
       <div className="space-y-5">
         <SectionHeader
           title="Plans"
-          description="What end-users buy: subscriptions, licenses, usage-based pricing, or credit packs."
+          description="What customers buy: subscriptions, licences, usage-based pricing, or credit packs."
         />
         <BillingDisabledState applicationId={id} />
       </div>
@@ -117,24 +128,28 @@ export default async function PlansPage({
   // and warning about it buries the ones that are costing money. The status
   // column already covers PENDING and FAILED, so they are left out here rather
   // than counted twice.
-  const unbuyable = active.filter(
-    (p) =>
-      p.checkout?.ready === false &&
-      p.registrationStatus !== 'PENDING' &&
-      p.registrationStatus !== 'FAILED',
-  );
+  const unbuyable = unbuyablePlans(plans);
+  // Selling through an external billing system is a configuration, not a
+  // fault: it gets the same note the Billing tabs show, not the red banner.
+  const external = soldExternally(unbuyable);
   // The subset the per-row Register button is actually offered for. That button
   // is withheld when registering cannot clear what blocks the plan: nothing is
   // configured, or no provider can charge its currency. The banner's remedy
   // text has to follow the same rule or it names a control that is not on
   // screen, which is exactly the state the banner exists to explain.
   const registerable = unbuyable.filter((p) => registerCanHelp(p.checkout?.blockers ?? []));
+  // A product that sells only through its own billing system charges whatever
+  // that system charges, so "no provider can charge this currency" is not a
+  // problem there and is not said.
+  const enabledProviders = providers.filter((d) => d.status?.enabled === true);
+  const ownBilling = enabledProviders.length > 0 && enabledProviders.every(isInboundOnly);
+  const priceNote = priceChangeNote(ownBilling ? 'own' : enabledProviders.some(isInboundOnly) ? 'both' : 'checkout');
   const noProvider = unbuyable.some((p) =>
     (p.checkout?.blockers ?? []).some((b) => b.code === 'NO_BILLING_PROVIDER'),
   );
 
   return (
-    <CurrencyCatalog providers={toChargingProviders(providers)} first={reportingCurrency}>
+    <CurrencyCatalog providers={ownBilling ? null : toChargingProviders(providers)} first={reportingCurrency}>
     <div className="space-y-5">
       <BillingModeBanner applicationId={id} />
       {created && (
@@ -142,17 +157,35 @@ export default async function PlansPage({
           Plan <code className="font-mono">{created}</code> created.
         </Banner>
       )}
+      {planSaved && (
+        <Banner tone="success">
+          Saved {plans.find((p) => p.slug === planSaved)?.name ?? planSaved}. New buyers get the new details now. {priceNote}
+        </Banner>
+      )}
       {entSaved && (
         <Banner tone="success">
-          Entitlement saved on <code className="font-mono">{entSaved}</code>.
+          Saved what is included in <code className="font-mono">{entSaved}</code>.
         </Banner>
       )}
-      {entError && (
+      {entError && !entSlug && (
         <Banner tone="error">
-          {errorMessage(ERR, entError)}
+          <ApiErrorText
+            code={entError}
+            detail={entErrorFlash.detail}
+            fix={entErrorFlash.fix}
+            fallback={errorMessage(ERR, entError)}
+          />
         </Banner>
       )}
-      {unbuyable.length > 0 && (
+      {external && (
+        <UnbuyablePlansNotice
+          applicationId={id}
+          plans={unbuyable}
+          soldExternally
+          checkoutProviderLabels={providers.filter((d) => !isInboundOnly(d)).map((d) => d.label)}
+        />
+      )}
+      {unbuyable.length > 0 && !external && (
         // The one state nothing else on this page reveals. Every other signal
         // says these plans are fine, so the notice has to say what the symptom
         // will be rather than only naming the state.
@@ -188,7 +221,7 @@ export default async function PlansPage({
             <p className="mt-2 text-xs">
               Connect a billing provider in{' '}
               <Link href={`/applications/${id}/billing/providers`} className="underline">
-                Billing, Setup, Providers
+                Billing setup, Providers
               </Link>{' '}
               first. Until one is
               configured there is nothing to register these plans with, so <strong>Register</strong>{' '}
@@ -203,11 +236,11 @@ export default async function PlansPage({
         count={`(${plans.length})`}
         description={
           <>
-            What end-users buy. Three kinds:{' '}
+            What customers buy. The main kinds:{' '}
             <strong>Subscription</strong> (recurring access),{' '}
-            <strong>License</strong> (one purchase auto-issues a software license key),{' '}
-            <strong>Usage</strong> (metered, pay per unit consumed). Archive blocks new sign-ups;
-            existing subscribers stay. To see which price and provider a buyer in one country gets, use the{' '}
+            <strong>Licence</strong> (one purchase issues a licence key),{' '}
+            <strong>Usage</strong> (pay for each unit used). Archiving a plan stops new purchases,
+            and current subscribers stay. To see which price and provider a buyer in one country gets, use the{' '}
             <Link href={`/applications/${id}/billing/preview`} className="underline hover:text-[var(--color-fg)]">
               routing preview
             </Link>
@@ -219,24 +252,25 @@ export default async function PlansPage({
             modalKey="newPlan"
             size="lg"
             title="Create a plan"
-            description="Pick the kind first, and the form adapts to show only the fields that kind needs. Slug + name + amount are required for every kind."
+            description="Pick the kind first, and the form adapts to show only the fields that kind needs. Every kind needs a slug, a name and an amount. The slug is the short name your code uses for the plan."
             trigger="+ New plan"
           >
-            <PlanCreateForm action={action} meters={meterOptions} defaultCurrency={reportingCurrency} error={error} />
+            <PlanCreateForm
+              action={action}
+              meters={meterOptions}
+              plans={plans.map((p) => ({ slug: p.slug, name: p.name }))}
+              defaultCurrency={reportingCurrency}
+              error={error}
+            />
           </Modal>
         }
       />
 
       {plans.length === 0 ? (
         <EmptyState
-          icon={
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="6" width="18" height="13" rx="2" />
-              <line x1="3" y1="10" x2="21" y2="10" />
-            </svg>
-          }
+          icon={<Icon name="tag" size={24} />}
           title="No plans yet"
-          description="Create your first plan: a subscription, license, usage-based, or credit pack. Pick the kind in the “+ New plan” modal and the form adapts."
+          description="Create your first plan: a subscription, a licence, usage-based pricing or a credit pack. Pick the kind in “+ New plan” and the form adapts."
         />
       ) : (
         <PlansTable
@@ -246,10 +280,14 @@ export default async function PlansPage({
           editError={editError}
           editSlug={editSlug}
           priceFlash={priceFlash}
+          entFlash={{ slug: entSlug, error: entError, detail: entErrorFlash.detail, fix: entErrorFlash.fix }}
           reportingCurrency={reportingCurrency}
           providerLabel={(name) => providerLabel(providers, name)}
           // With the provider list unreadable there is nothing to judge by, so nothing is claimed.
-          unchargeable={(currency) => (providers.length === 0 ? null : unchargeableReason(currencyChoice(currency, providers)))}
+          unchargeable={(currency) =>
+            providers.length === 0 || ownBilling ? null : unchargeableReason(currencyChoice(currency, providers))
+          }
+          priceNote={priceNote}
         />
       )}
     </div>

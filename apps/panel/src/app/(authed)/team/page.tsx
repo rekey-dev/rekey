@@ -1,6 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
-import { api, getMe, readErrorFlash, unlessBusy, type ApplicationRow, type InvitationRow, type MemberRow } from '@/lib/api';
+import { api, getMe, publicGet, readErrorFlash, unlessBusy, type ApplicationRow, type InvitationRow, type MemberRow } from '@/lib/api';
 import { emptyPage, type Page } from '@/lib/paginate';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ActionForm } from '@/components/ActionForm';
@@ -14,6 +14,9 @@ import { Badge } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { MemberRoleSelect } from '@/components/MemberRoleSelect';
 import { savedStateKey } from '@/lib/saved-state-key';
+import { SavedBanner } from '@/components/SavedBanner';
+import { SUPPORT_MEMBERSHIP_ERRORS, SUPPORT_TEAM_SAVED } from '@/lib/support-portal';
+import { invitationState } from '@/lib/workspace-people';
 import { assignableRoles, roleLabel, workspaceRoleOptions } from '@/lib/workspace-roles';
 import { changeRole, removeMember, resendInvite, revokeInvite } from './actions';
 import { InviteDialog } from './invite-dialog';
@@ -25,19 +28,20 @@ const ERR: Record<string, string> = {
   INVITATION_NOT_USABLE: 'That invitation was already accepted or withdrawn.',
   INVITATION_NOT_FOUND: 'That invitation no longer exists.',
   MEMBERSHIP_NOT_FOUND: 'That person is no longer in this workspace.',
+  ...SUPPORT_MEMBERSHIP_ERRORS,
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 function accessSummary(m: MemberRow): { label: string; tone: 'success' | 'warning' | 'neutral' } {
-  if (m.role !== 'MEMBER') return { label: 'Every app', tone: 'neutral' };
+  if (m.role !== 'MEMBER') return { label: 'Every product', tone: 'neutral' };
+  // Grants reach owners and admins only; absent is "not told", not "none".
+  if (m.grants === undefined) return { label: 'Visible to owners and admins', tone: 'neutral' };
   const grants = (m.grants ?? []).length;
-  if (grants > 0) return { label: `${grants} app${grants === 1 ? '' : 's'}`, tone: 'success' };
+  if (grants > 0) return { label: `${grants} product${grants === 1 ? '' : 's'}`, tone: 'success' };
   // Zero grants is no access at all (#326), unless the API flags the
   // membership as grandfathered by the backfill.
   return m.legacyWorkspaceRead
-    ? { label: 'Every app, view only', tone: 'warning' }
-    : { label: 'No apps yet', tone: 'warning' };
+    ? { label: 'Every product, view only', tone: 'warning' }
+    : { label: 'No products yet', tone: 'warning' };
 }
 
 function initials(name: string | null, email: string): string {
@@ -63,9 +67,8 @@ function Avatar({ name, email, pending = false }: { name: string | null; email: 
 }
 
 function inviteState(inv: InvitationRow): { label: string; tone: 'warning' | 'neutral' } {
-  if (inv.status === 'expired') return { label: 'Invite expired', tone: 'neutral' };
-  const days = Math.max(1, Math.ceil((new Date(inv.expiresAt).getTime() - Date.now()) / DAY_MS));
-  return { label: `Invited, expires in ${days} day${days === 1 ? '' : 's'}`, tone: 'warning' };
+  const state = invitationState(inv);
+  return { label: state.label, tone: state.expired ? 'neutral' : 'warning' };
 }
 
 export default async function TeamPeoplePage({
@@ -80,7 +83,7 @@ export default async function TeamPeoplePage({
   const me = await getMe();
   const canManage = me.activeRole === 'OWNER' || me.activeRole === 'ADMIN';
   const workspaceName = me.memberships.find((m) => m.tenantId === me.activeTenantId)?.tenantName ?? 'this workspace';
-  const [memberPage, invitationPage, applicationPage] = await Promise.all([
+  const [memberPage, invitationPage, applicationPage, signupClosed] = await Promise.all([
     api<Page<MemberRow>>({ method: 'GET', path: '/api/v1/tenant/workspace/members?limit=100' }),
     // Invitations are OWNER/ADMIN data; the API refuses a MEMBER.
     canManage
@@ -92,7 +95,15 @@ export default async function TeamPeoplePage({
           unlessBusy(() => emptyPage<ApplicationRow>(100)),
         )
       : Promise.resolve(emptyPage<ApplicationRow>(0)),
+    // A closed installation creates no accounts, so an invitation to someone
+    // new cannot be accepted. Unknown counts as not closed: no false alarm.
+    canManage
+      ? publicGet<{ mode: string }>('/api/v1/tenant/auth/signup-mode')
+          .then((d) => d.mode === 'closed')
+          .catch(() => false)
+      : Promise.resolve(false),
   ]);
+  const saved = typeof sp.saved === 'string' ? SUPPORT_TEAM_SAVED[sp.saved] : undefined;
   const members = memberPage.items;
   const manageable = new Set(assignableRoles(me.activeRole));
   // Accepted invitations already show as people, and withdrawn ones are done.
@@ -101,6 +112,7 @@ export default async function TeamPeoplePage({
 
   return (
     <div className="space-y-6">
+      {saved && <SavedBanner message={saved} />}
       {error && !inviteOpen && (
         <WhileUrlHas param="error">
           <Banner tone="error">
@@ -131,6 +143,7 @@ export default async function TeamPeoplePage({
               error={inviteOpen ? error : undefined}
               errorDetail={errorDetail}
               errorFix={errorFix}
+              signupClosed={signupClosed}
             />
           )}
         </div>
@@ -140,7 +153,7 @@ export default async function TeamPeoplePage({
             <TR>
               <TH>Name</TH>
               <TH>Role</TH>
-              <TH>Apps</TH>
+              <TH>Products</TH>
               <TH>Joined</TH>
               <TH align="right">
                 <span className="sr-only">Actions</span>
@@ -167,7 +180,17 @@ export default async function TeamPeoplePage({
                     </div>
                   </TD>
                   <TD>
-                    {editable && manageable.size > 1 ? (
+                    {m.kind === 'SUPPORT' ? (
+                      // A support agent is always a member, so there is no role
+                      // to pick. Converting them is on the Support agents tab.
+                      <Link
+                        href="/team/support"
+                        title="A support agent who cannot use this panel. Change this on the Support agents tab."
+                        className="rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                      >
+                        <Badge tone="neutral">Support portal only</Badge>
+                      </Link>
+                    ) : editable && manageable.size > 1 ? (
                       <ActionForm key={savedStateKey(m.role)} action={changeRole.bind(null, m.membershipId)}>
                         <MemberRoleSelect
                           email={m.email}
@@ -227,7 +250,16 @@ export default async function TeamPeoplePage({
                     </div>
                   </TD>
                   <TD>
-                    <span className="text-sm">{roleLabel(inv.role)}</span>
+                    {inv.kind === 'SUPPORT' ? (
+                      // What accepting makes of someone new. Someone already in the
+                      // workspace keeps their panel access, but they would not be
+                      // listed here as invited: the API refuses to invite a member.
+                      <Badge tone="neutral" title="Joins as a support agent: support portal only, no admin panel.">
+                        Support portal only
+                      </Badge>
+                    ) : (
+                      <span className="text-sm">{roleLabel(inv.role)}</span>
+                    )}
                   </TD>
                   <TD muted className="text-xs">
                     Joins when they accept
@@ -238,7 +270,7 @@ export default async function TeamPeoplePage({
                   <TD align="right">
                     {editable && (
                       <div className="flex items-center justify-end gap-3">
-                        <RevealActionForm action={resendInvite.bind(null, inv.id, inv.email)}>
+                        <RevealActionForm action={resendInvite.bind(null, inv.id, inv.email, '/team')}>
                           <SubmitButton
                             title="Sends a new link. Any link you sent before stops working."
                             pendingLabel="Sending…"
@@ -247,7 +279,7 @@ export default async function TeamPeoplePage({
                             {inv.status === 'expired' ? 'Send again' : 'Resend'}
                           </SubmitButton>
                         </RevealActionForm>
-                        <ActionForm action={revokeInvite.bind(null, inv.id)}>
+                        <ActionForm action={revokeInvite.bind(null, inv.id, '/team')}>
                           <ConfirmButton
                             title={`Withdraw the invitation for ${inv.email}?`}
                             confirm="Their invite link stops working. You can invite them again later."

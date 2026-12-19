@@ -97,6 +97,10 @@ const CASES: Record<BillingEventType, { data: object; sentence: string; over?: o
     data: { refundedAmount: 500, totalRefunded: 500, providerRefundId: 're_1', initiatedBy: 'operator', reasonCode: null },
     sentence: 'Refunded $5.00',
   },
+  'payment.refund_outcome': {
+    data: { outcome: 'ended', reason: 'full_refund', planSlug: 'desktop', subscriptionEnded: true, licencesRevoked: 1, creditsTakenBack: 0 },
+    sentence: 'Full refund ended desktop: 1 licence revoked, 0 credits taken back',
+  },
   'payment.unapplied': {
     data: { unappliedPaymentId: 'up_1', reasonCode: 'currency_mismatch' },
     sentence: 'Payment of $19.00 could not be applied and needs a decision',
@@ -115,7 +119,7 @@ const CASES: Record<BillingEventType, { data: object; sentence: string; over?: o
   },
   'subscription.canceled': {
     data: { planSlug: 'pro', atPeriodEnd: true, cause: 'operator' },
-    sentence: 'Subscription to pro canceled at the end of its period',
+    sentence: 'Subscription to pro cancelled at the end of its period',
   },
   'subscription.granted': { data: { planSlug: 'pro', price: null }, sentence: 'Subscription to pro granted' },
   'subscription.imported': { data: { planSlug: 'pro', price: USD, importRunId: 'run_1' }, sentence: 'Subscription to pro imported' },
@@ -195,6 +199,17 @@ describe('every billing event type', () => {
   it('carries no em dash in its words', () => {
     const text = JSON.stringify([EVENT_COPY, FINDING_COPY, Object.values(CASES).map((entry) => entry.sentence)]);
     expect(text).not.toContain('—');
+  });
+
+  it('says a refund that failed after ending a purchase restored nothing, and what to do', () => {
+    const entry = BillingLogEntrySchema.parse({
+      ...ENVELOPE,
+      ...CASES['payment.refund_outcome'].over,
+      type: 'payment.refund_outcome',
+      data: { outcome: 'not_restored', reason: 'refund_failed', planSlug: null, subscriptionEnded: false, licencesRevoked: 0, creditsTakenBack: 0 },
+    });
+    expect(eventSentence(entry)).toContain('nothing was restored');
+    expect(eventSentence(entry)).toContain('grant the plan again');
   });
 
   it.each(BILLING_EVENT_TYPES)('%s parses through the schema and reads as a sentence with labelled values', (type) => {
@@ -310,7 +325,7 @@ describe('who a log page names', () => {
 
   it('writes a customer by email, an erased one as erased, and anyone else by id', () => {
     expect(customerLabel(actors, 'eu_known')).toEqual({ text: 'buyer@example.com', isId: false });
-    expect(customerLabel(actors, 'eu_erased')).toEqual({ text: 'Erased end user', isId: false });
+    expect(customerLabel(actors, 'eu_erased')).toEqual({ text: 'Erased customer', isId: false });
     expect(customerLabel(actors, 'eu_deleted_0123456789')).toEqual({ text: 'eu_del…6789', isId: true });
     expect(customerLabel(actors, 'eu_never_listed')).toEqual({ text: 'eu_nev…sted', isId: true });
     expect(customerLabel(NO_LOG_ACTORS, 'eu_known')).toEqual({ text: 'eu_known', isId: true });

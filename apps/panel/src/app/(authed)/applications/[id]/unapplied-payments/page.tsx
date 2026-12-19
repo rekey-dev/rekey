@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { redirect } from 'next/navigation';
 import {
   api,
@@ -232,13 +233,14 @@ export default async function UnappliedPaymentsPage({
             href={basePath}
             className="px-1 py-2 text-sm text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]"
           >
-            filtered (clear)
+            Clear filter
           </a>
         )}
       </form>
 
       {cases.length === 0 ? (
         <EmptyState
+          icon={<Icon name="inbox" size={24} />}
           title={filtered ? 'No payments match this filter' : 'Nothing unapplied'}
           description={
             filtered
@@ -371,7 +373,7 @@ function DecideModal({
       title={`${formatMoney(row.amount, row.currency)} from ${row.endUserEmail ?? 'an unknown customer'}`}
       description={`Captured at ${row.provider} ${row.ageDays} days ago${
         row.providerPaymentId ? ` as ${row.providerPaymentId}` : ''
-      }. Rekey could not match it to a subscription, so nothing was provisioned and nothing was refunded.`}
+      }. Rekey could not match it to a subscription, so the customer was given nothing and nothing was refunded.`}
     >
       <div className="space-y-5 text-sm">
         {/* Refund. Hidden rather than disabled when the provider cannot do it:
@@ -399,7 +401,7 @@ function DecideModal({
                 />
               </label>
               <label className="block flex-1 space-y-1">
-                <span className="block text-xs font-medium">Reason (shown to the buyer)</span>
+                <span className="block text-xs font-medium">Reason (sent to the provider, and PayPal shows it to the buyer)</span>
                 <input name="note" type="text" maxLength={500} className={`${inputCls} w-full`} />
               </label>
               <SubmitButton>Refund</SubmitButton>
@@ -422,7 +424,7 @@ function DecideModal({
           >
             <div className="font-medium text-[var(--color-fg)]">Keep it and extend their access</div>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Adds days to their current subscription period and re-provisions entitlements. Use
+              Adds days to their current subscription period and gives back what their plan includes. Use
               this when they still want what they paid for. It also marks the payment as verified
               and links it to that subscription, so it counts as revenue from then on. A closed or
               refunded case leaves the payment unverified.
@@ -450,7 +452,7 @@ function DecideModal({
         ) : (
           <div className="rounded-lg border border-[var(--color-border)] p-3 text-xs text-[var(--color-muted-fg)]">
             Rekey does not know which customer this came from, so it cannot extend anyone. Find them
-            in the {row.provider} dashboard using the charge id, then extend from their end-user
+            in the {row.provider} dashboard using the charge id, then extend from their customer
             page.
           </div>
         )}

@@ -83,6 +83,103 @@ describe('route access declarations', () => {
     expect(violations).toEqual([]);
   });
 
+  it('a support membership reaches exactly these routes outside one Application', () => {
+    // The whole of what `supportSurface: 'self'` opens to a membership of kind
+    // SUPPORT (lib/support-membership.ts): its own account, and finding its
+    // portal. Written out, so that tagging one more route is a change someone
+    // has to make here too, and a route added anywhere else stays closed to
+    // support memberships without anyone deciding so.
+    const pinned = [
+      'DELETE /api/v1/tenant/auth/passkeys/:id',
+      'DELETE /api/v1/tenant/auth/sessions/:id',
+      'GET /api/v1/tenant/auth/me',
+      'GET /api/v1/tenant/auth/mfa/status',
+      'GET /api/v1/tenant/auth/passkeys',
+      'GET /api/v1/tenant/auth/sessions',
+      'GET /api/v1/tenant/support-portal/mine',
+      'GET /api/v1/tenant/support-portal/resolve',
+      'POST /api/v1/tenant/auth/change-password',
+      'POST /api/v1/tenant/auth/mfa/disable',
+      'POST /api/v1/tenant/auth/mfa/setup',
+      'POST /api/v1/tenant/auth/mfa/setup-confirm',
+      'POST /api/v1/tenant/auth/passkeys/register/complete',
+      'POST /api/v1/tenant/auth/passkeys/register/start',
+      'POST /api/v1/tenant/auth/resend-verification',
+      'POST /api/v1/tenant/auth/sign-out-everywhere',
+      'POST /api/v1/tenant/auth/switch-workspace',
+      'POST /api/v1/tenant/auth/verify-email',
+      'POST /api/v1/tenant/invitations/accept',
+      'POST /api/v1/tenant/support-portal/handoff',
+    ];
+    // Fastify registers a HEAD beside every GET, carrying the same config.
+    const tagged = app.routeAccess.filter((r) => r.supportSurface === 'self' && r.method !== 'HEAD');
+    expect(tagged.map((r) => label(r.method, r.url)).sort()).toEqual(pinned);
+
+    // Whatever the list says, never these: the workspace and its people, the
+    // audit log, tokens and MCP, and the Application collection. Routes under
+    // one Application need no tag, `lib/support-access.ts` decides there.
+    const neverOpen = [
+      '/api/v1/tenant/workspace',
+      '/api/v1/tenant/security-events',
+      '/api/v1/tenant/operator',
+      '/api/v1/tenant/mcp',
+      '/api/v1/tenant/applications',
+    ];
+    const misplaced = tagged
+      .filter((r) => neverOpen.some((p) => r.url === p || r.url.startsWith(p + '/')))
+      .map((r) => label(r.method, r.url));
+    expect(misplaced).toEqual([]);
+
+    // The other way in is a route pattern under one Application. That rests
+    // on the first segment after the prefix always being the Application id.
+    const notByApplicationId = app.routeAccess
+      .filter((r) => r.url.startsWith('/api/v1/tenant/applications/:'))
+      .filter((r) => !/^\/api\/v1\/tenant\/applications\/:id(\/|$)/.test(r.url))
+      .map((r) => label(r.method, r.url));
+    expect(notByApplicationId).toEqual([]);
+
+    // And on every one of those routes reaching `ensureAppAccess`, which is
+    // where a support level is held to its tagged actions. `{ open: true }`
+    // means "no application, or the handler scopes its own result": a route
+    // under one Application that said so would be a route a support
+    // membership's session reaches with nothing deciding what it may do there.
+    const openUnderOneApplication = app.routeAccess
+      .filter((r) => r.url.startsWith('/api/v1/tenant/applications/:'))
+      .filter((r) => r.access !== undefined && 'open' in r.access)
+      .map((r) => label(r.method, r.url));
+    expect(openUnderOneApplication).toEqual([]);
+  });
+
+  it('only a note on a support case is a support action that needs no reason', () => {
+    // `supportReason: 'exempt'` switches off an Application's "require a
+    // reason" for the route. Written out, so that exempting another route is a
+    // change someone has to make here too.
+    const exempt = app.routeAccess.filter((r) => r.supportReason === 'exempt' && r.method !== 'HEAD');
+    expect(exempt.map((r) => label(r.method, r.url))).toEqual([
+      'POST /api/v1/tenant/applications/:id/end-users/:euid/support/notes',
+    ]);
+  });
+
+  it('documents SUPPORT_PORTAL_ONLY on the operations that can answer it, and on no other', () => {
+    const paths = (app.swagger() as { paths: Record<string, Record<string, { responses?: Record<string, { description?: string }> }>> }).paths;
+    const forbidden = (path: string, method: string): string => paths[path]?.[method]?.responses?.['403']?.description ?? '';
+
+    // Session-only, closed to a support membership.
+    expect(forbidden('/api/v1/tenant/workspace/members', 'get')).toContain('SUPPORT_PORTAL_ONLY');
+    expect(forbidden('/api/v1/tenant/workspace/limits', 'get')).toContain('SUPPORT_PORTAL_ONLY');
+    // Its own 403 text is kept in front of it.
+    expect(forbidden('/api/v1/tenant/workspace/members', 'get')).toContain('TENANT_MEMBERSHIP_REVOKED');
+    // Session-only, and a support membership may call it: it cannot answer the code.
+    expect(forbidden('/api/v1/tenant/auth/me', 'get')).not.toContain('SUPPORT_PORTAL_ONLY');
+    expect(forbidden('/api/v1/tenant/applications/{id}/end-users/', 'get')).not.toContain('SUPPORT_PORTAL_ONLY');
+    // Under one Application but also open to a personal access token, which a support agent's never is.
+    expect(forbidden('/api/v1/tenant/applications/{id}/coupons', 'get')).toContain('personal access token');
+    // Not an operator route at all.
+    expect(forbidden('/api/v1/auth/sign-in', 'post')).not.toContain('SUPPORT_PORTAL_ONLY');
+    // Said once where the route says it itself.
+    expect(forbidden('/api/v1/tenant/workspace', 'post').match(/SUPPORT_PORTAL_ONLY/g)).toHaveLength(1);
+  });
+
   it('the registry is internally consistent', () => {
     expect(ALL_SCOPES.length).toBe(16);
     for (const s of ALL_SCOPES) expect(isScope(s)).toBe(true);

@@ -143,7 +143,7 @@ export async function requestEmailChange(input: {
       statusCode: 503,
       code: 'EMAIL_CHANGE_NOT_SENT',
       message: 'The confirmation email could not be sent, so nothing was requested.',
-      fix: 'The Application has no working email delivery: check its email settings in the panel (Email), then ask again.',
+      fix: 'The Application has no working email delivery: check its email settings in the panel (Settings → Email sending), then ask again.',
     });
   }
   void emailService

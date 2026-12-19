@@ -15,6 +15,7 @@
  *      nothing, 5s is long enough to read a one-liner.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 import { stripAfterNextRender, withoutParams } from '@/lib/flag-strip';
 import { committedRender, subscribeCommittedRender } from '@/lib/render-stamp';
@@ -93,10 +94,7 @@ export function SavedBanner({
         onClick={() => setVisible(false)}
         className="shrink-0 rounded p-0.5 leading-none text-emerald-700/70 dark:text-emerald-300/70 hover:text-emerald-800 dark:hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
       >
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
+        <Icon name="x" size={14} />
       </button>
     </div>
   );

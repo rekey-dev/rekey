@@ -12,6 +12,7 @@
 
 import { z } from 'zod';
 import { billingTools } from './billing-tools.js';
+import { releaseTools } from './release-tools.js';
 import { MINOR_UNITS, PagingArgs, query, type ToolDefinition } from './tool-types.js';
 
 export type { ToolDefinition } from './tool-types.js';
@@ -213,4 +214,5 @@ export const tools: Array<ToolDefinition<z.ZodRawShape>> = [
       ),
   },
   ...billingTools,
+  ...releaseTools,
 ];

@@ -42,6 +42,7 @@ const PLAN: PublicPlanDto = {
   licenseDurationDays: null,
   meterSlug: null,
   creditsAmount: null,
+  requiresPlan: null,
   price: { id: 'pp_inr', currency: 'INR', amount: 149900, formatted: '₹1,499.00', isDefault: false, reason: 'country', requestedCurrency: null },
   prices: [
     { id: 'pp_usd', currency: 'USD', amount: 1900, countries: [], isDefault: true, archived: false },

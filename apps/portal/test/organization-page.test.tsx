@@ -233,8 +233,8 @@ describe('the organization page', () => {
     ORGS = [];
     api();
     const html = await render();
-    expect(html).toContain('An organization lets a team share Acme and its plan.');
-    expect(html).toContain('Create organization');
+    expect(html).toContain('A team lets several people share Acme and its plan.');
+    expect(html).toContain('Create team');
   });
 
   it('as an owner: invite, change role and remove for others, never for themselves, and no leave button', async () => {
@@ -246,7 +246,7 @@ describe('the organization page', () => {
     expect(memberRow(html, 'boss@example.com')).toContain('aria-label="Remove boss@example.com"');
     expect(memberRow(html, 'me@example.com')).not.toContain('Remove');
     expect(html).toContain('Owners cannot leave.');
-    expect(html).not.toContain('>Leave organization<');
+    expect(html).not.toContain('>Leave team<');
     expect(html).not.toContain('value="retired"');
   });
 
@@ -258,7 +258,7 @@ describe('the organization page', () => {
     expect(memberRow(html, 'ed@example.com')).toContain('aria-label="Remove ed@example.com"');
     expect(html).not.toContain('<option value="OWNER">');
     expect(html).toContain('<option value="editor">editor</option>');
-    expect(html).toContain('>Leave organization<');
+    expect(html).toContain('>Leave team<');
   });
 
   it('as a member, by tier and not by role name: no invite, change or remove, only leave', async () => {
@@ -268,7 +268,7 @@ describe('the organization page', () => {
     expect(html).not.toContain('Invite someone');
     expect(html).not.toContain('aria-label="Remove');
     expect(html).not.toContain('Role for');
-    expect(html).toContain('>Leave organization<');
+    expect(html).toContain('>Leave team<');
   });
 
   it('lists pending invitations for an owner, with revoke behind a confirm and resend', async () => {
@@ -298,10 +298,10 @@ describe('the organization page', () => {
   it("explains the API's refusals", async () => {
     api();
     expect(await render({ error: 'ORGANIZATION_LAST_OWNER' })).toContain(
-      'An organization needs an owner. Make another member an owner first.',
+      'A team needs an owner. Make another member an owner first.',
     );
     expect(await render({ error: 'ORGANIZATION_ROLE_INSUFFICIENT' })).toContain(
-      'Your role in this organization does not allow that.',
+      'Your role in this team does not allow that.',
     );
   });
 });
@@ -351,7 +351,7 @@ describe('managing members', () => {
       '/acme/organization?error=ORGANIZATIONS_NOT_ENABLED',
     );
     api();
-    expect(await render({ error: 'ORGANIZATIONS_NOT_ENABLED' })).toContain('This app does not let you create organizations.');
+    expect(await render({ error: 'ORGANIZATIONS_NOT_ENABLED' })).toContain('This app does not let you create teams.');
   });
 
   it('invites by email, asks the API to mail a portal link, and hands the link back in the response, not a redirect', async () => {
@@ -505,7 +505,7 @@ describe('accepting an invitation', () => {
     state.invitationCookie = 'tok_secret';
     api({ 'POST /api/v1/auth/organizations/invitation-preview': () => refusal(503, 'SERVICE_UNAVAILABLE') });
     const html = await renderInvitation();
-    expect(html).toContain('You were invited to join an organization on Acme.');
+    expect(html).toContain('You were invited to join a team on Acme.');
     expect(html).toContain('Accept invitation');
   });
 
@@ -571,7 +571,7 @@ describe('organization billing on the dashboard', () => {
     api();
     const html = await dashboard();
     expect(html).toContain('Team: Beta');
-    expect(html).toContain('only an owner or');
+    expect(html).toContain('Only a team owner or admin can change the plan');
     expect(html).toContain('href="/acme/organization"');
     expect(html).not.toContain('href="/acme/plans/team"');
     expect(client.getSubscription).toHaveBeenLastCalledWith('at', { organizationId: 'org_b' });
@@ -582,7 +582,7 @@ describe('organization billing on the dashboard', () => {
     client.listOrganizations.mockResolvedValue({ items: [] });
     api();
     expect(await dashboard({ error: 'BILLING_ORGANIZATION_REQUIRED' })).toMatch(
-      /<a href="\/acme\/organization"[^>]*>Choose or create an organization<\/a>/,
+      /<a href="\/acme\/organization"[^>]*>Choose or create a team<\/a>/,
     );
   });
 
@@ -591,9 +591,9 @@ describe('organization billing on the dashboard', () => {
       ({ billingSubject, auth: { devices: false, organizations } }) as never;
     const labels = (c: never, active: string | null) =>
       portalNav('acme', c, { user: { email: 'a@example.com', activeOrganizationId: active } }).map((i) => i.label);
-    expect(labels(config('user', false), null)).not.toContain('Organization');
-    expect(labels(config('user', true), null)).toContain('Organization');
-    expect(labels(config('user', false), 'org_a')).toContain('Organization');
-    expect(labels(config('org', false), null)).toContain('Organization');
+    expect(labels(config('user', false), null)).not.toContain('Team');
+    expect(labels(config('user', true), null)).toContain('Team');
+    expect(labels(config('user', false), 'org_a')).toContain('Team');
+    expect(labels(config('org', false), null)).toContain('Team');
   });
 });

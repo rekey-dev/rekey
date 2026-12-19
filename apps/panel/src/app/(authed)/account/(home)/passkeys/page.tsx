@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { Card, SectionHeader } from '@/components/Card';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { formatDate } from '@/lib/date';
 import { consumeFlash, setFlash } from '@/lib/flash';
 
@@ -111,7 +112,7 @@ const ERRORS: Record<string, string> = {
     'That authenticator is already registered on this account.',
   PASSKEY_NOT_FOUND: 'That passkey is no longer registered.',
   EMAIL_NOT_VERIFIED: EMAIL_NOT_VERIFIED_COPY,
-  invalid_response: 'Browser returned an invalid registration response. Retry.',
+  invalid_response: 'Your browser sent back a response Rekey could not read. Try again.',
 };
 
 export default async function PasskeysPage({
@@ -133,7 +134,7 @@ export default async function PasskeysPage({
       <PageHeader
         level={2}
         title="Passkeys"
-        description="Sign into the panel without a password using your device's biometric (Touch ID, Windows Hello) or a hardware key. Stronger than TOTP and phishing-resistant."
+        description="A passkey lets you sign in to the panel without a password, with your device's fingerprint or face unlock (Touch ID, Windows Hello) or a hardware security key. It is phishing-resistant, so it is safer than a password plus an authenticator code."
       />
 
       {flash && <FlashBanner flash={flash} />}
@@ -147,8 +148,8 @@ export default async function PasskeysPage({
         <div>
           <h3 className="text-sm font-semibold text-[var(--color-fg)]">Register a new passkey</h3>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            Your browser will prompt you to confirm with the authenticator. The label is
-            optional, and handy when you have more than one device.
+            Your browser asks you to confirm with your fingerprint, face, device PIN or security key.
+            The device label is optional and helps you tell devices apart.
           </p>
         </div>
         <PasskeyRegisterButton start={startRegistration} complete={completeRegistration} />
@@ -159,6 +160,7 @@ export default async function PasskeysPage({
         {passkeys.length === 0 ? (
           <EmptyState
             variant="inline"
+            icon={<Icon name="fingerprint" size={24} />}
             title="No passkeys yet"
             description="Add one above and you can sign in with it next time."
           />

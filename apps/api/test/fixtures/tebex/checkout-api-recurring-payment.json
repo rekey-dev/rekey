@@ -1,0 +1,29 @@
+{
+  "id": 5000,
+  "created_at": "2022-12-16T16:43:06.000000Z",
+  "updated_at": "2022-12-16T16:43:06.000000Z",
+  "paused_at": null,
+  "paused_until": null,
+  "next_payment_date": "2022-12-30T16:43:06",
+  "reference": "88",
+  "account_id": 1,
+  "interval": "P2W",
+  "cancelled_at": null,
+  "cancellation_requested_at": "2024-07-25 14:01:03",
+  "status": {
+    "id": 2,
+    "class": "success",
+    "description": "Active",
+    "active": 1
+  },
+  "amount": {
+    "amount": 7,
+    "tax": 1.4,
+    "period": "P2W"
+  },
+  "cancel_reason": null,
+  "links": {
+    "initial_payment": "https://checkout.tebex.io/api/payments/tbx-123123aabccd123-bf71ad?type=txn_id",
+    "payment_history": ["https://checkout.tebex.io/api/payments/tbx-123123aabccd123-bf71ad?type=txn_id"]
+  }
+}

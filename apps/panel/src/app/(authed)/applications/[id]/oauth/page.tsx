@@ -12,6 +12,8 @@ import { Card } from '@/components/Card';
 import { Badge } from '@/components/Badge';
 import { CopyButton } from '@/components/CopyButton';
 import { OAuthPortalOption } from '@/components/OAuthPortalOption';
+import { MoreOptions } from '@/components/MoreOptions';
+import { Icon } from '@/components/Icon';
 import { SINGLE_CALLBACK_HOST_PROVIDERS, portalSignInUrls } from '@/lib/oauth-portal';
 
 type ProviderName =
@@ -72,7 +74,7 @@ const PROVIDERS: ProviderInfo[] = [
   {
     name: 'oidc',
     label: 'Generic OIDC',
-    hint: 'Any OIDC-compliant issuer (Okta, Auth0, Keycloak, Authentik, Cognito, …). We auto-discover endpoints from /.well-known/openid-configuration.',
+    hint: 'Any OpenID Connect issuer (Okta, Auth0, Keycloak, Authentik, Cognito, …). Rekey finds its endpoints from /.well-known/openid-configuration.',
     consoleUrl: '',
     needsIssuerUrl: true,
   },
@@ -100,6 +102,13 @@ async function setOauth(applicationId: string, formData: FormData): Promise<void
       redirect(`/applications/${applicationId}/oauth?error=missing_issuer&newOauth_oidc=1`);
     }
     body.issuerUrl = issuerUrl;
+    // Always sent for OIDC, so emptying the box turns the exchange off.
+    body.tokenExchangeAudiences = String(formData.get('tokenExchangeAudiences') ?? '')
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    // Always sent for OIDC, so unticking turns it off.
+    body.trustIssuerEmails = formData.get('trustIssuerEmails') === 'on';
   }
   try {
     await api({
@@ -128,8 +137,8 @@ async function removeOauth(applicationId: string, provider: string): Promise<voi
 const ERR: Record<string, string> = {
   missing: 'All fields are required.',
   missing_issuer: 'The OIDC provider requires an issuer URL.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can configure OAuth providers.',
-  APPLICATION_NOT_FOUND: 'Application not found.',
+  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins, or members with Full access to this product, can change sign-in providers.',
+  APPLICATION_NOT_FOUND: 'Product not found.',
   FST_ERR_VALIDATION: 'One or more fields are invalid. Check the values and try again.',
 };
 
@@ -202,7 +211,7 @@ export default async function OAuthPage({
       <PageHeader
         level={2}
         title="Sign-in providers"
-        description="Optional: let end-users sign in with their existing accounts. Each provider needs a client ID + secret from the provider's developer console plus a matching redirect URI. Secrets are stored encrypted and never shown again, in the panel or by the API."
+        description="Optional: let customers sign in with an account they already have, such as Google or GitHub. Each provider needs a client ID and secret from its developer console, and a matching redirect URI. Secrets are stored encrypted and never shown again, in the panel or by the API."
       />
 
       {saved && <SavedBanner message={`${saved} configuration saved.`} />}
@@ -256,8 +265,8 @@ export default async function OAuthPage({
 
       {Object.keys(configured).length === 0 && (
         <p className="text-sm text-[var(--color-muted-fg)]">
-          No social logins yet. Add Google, GitHub, and others below so users can sign in with one
-          click. Optional; password sign-in works on its own.
+          No providers yet. Add one below to let customers sign in with Google, GitHub or another
+          account. Password sign-in works without any.
         </p>
       )}
 
@@ -284,7 +293,13 @@ export default async function OAuthPage({
                       <p>clientId: {cfg.clientId}</p>
                       <p>redirect: {cfg.redirectUri}</p>
                       {cfg.issuerUrl && <p>issuer: {cfg.issuerUrl}</p>}
+                      {(cfg.tokenExchangeAudiences?.length ?? 0) > 0 && (
+                        <p>token exchange for: {cfg.tokenExchangeAudiences!.join(', ')}</p>
+                      )}
                       {cfg.hostedPortal === true && <p>offered in the hosted portal</p>}
+                      {cfg.trustIssuerEmails === true && (
+                        <p className="text-amber-700 dark:text-amber-400">trusts every email from this issuer</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -317,7 +332,7 @@ export default async function OAuthPage({
                     rel="noopener noreferrer"
                     className="rounded text-xs text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   >
-                    Provider console ↗
+                    Provider console <Icon name="external-link" size={14} className="inline align-[-2px]" />
                   </a>
                 )}
                 {isConfigured && (
@@ -325,7 +340,7 @@ export default async function OAuthPage({
                     <TypedConfirmButton
                       expected={p.name}
                       title={`Remove ${p.label}?`}
-                      description={`New sign-ins through ${p.label} will immediately fail for every end-user (existing linked accounts keep working). You'll need to re-paste the client ID + secret to restore.`}
+                      description={`Customers can no longer sign in with ${p.label}. Anyone already signed in stays signed in, and their accounts are kept. To restore it, paste the client ID and secret again.`}
                       triggerLabel="Remove"
                       confirmLabel={`Remove ${p.label}`}
                     />
@@ -358,6 +373,20 @@ function ConfigForm({
   errorDetail?: string;
   errorFix?: string;
 }): React.JSX.Element {
+  const isOidc = provider.name === 'oidc';
+  const hasPortal = portalUrls.length > 0;
+  const hasMoreOptions = isOidc || hasPortal;
+  const moreSummary = isOidc
+    ? `Token exchange, trusted emails${hasPortal ? ', hosted portal' : ''}`
+    : 'Hosted portal';
+  const portalOption = (
+    <OAuthPortalOption
+      providerLabel={provider.label}
+      portalUrls={portalUrls}
+      offered={existing?.hostedPortal === true}
+      singleCallbackHost={SINGLE_CALLBACK_HOST_PROVIDERS.has(provider.name)}
+    />
+  );
   return (
     <ActionForm action={setOauth.bind(null, applicationId)} className="space-y-3">
       <input type="hidden" name="provider" value={provider.name} />
@@ -379,13 +408,13 @@ function ConfigForm({
         />
       </Field>
 
-      <Field label="Client secret" hint="Encrypted at rest. Re-enter on every rotation, because we don't show old secrets.">
+      <Field label="Client secret" hint="Stored encrypted and never shown again, so paste it each time you save.">
         <input
           type="password"
           name="clientSecret"
           required
           autoComplete="off"
-          placeholder={existing ? '(unchanged unless you enter a new one)' : ''}
+          placeholder={existing ? 'Paste the secret again to save' : ''}
           className={inputCls}
         />
       </Field>
@@ -437,7 +466,7 @@ function ConfigForm({
       {provider.needsIssuerUrl && (
         <Field
           label="Issuer URL"
-          hint="The base URL of your OIDC issuer. We fetch /.well-known/openid-configuration from here to discover the auth + token endpoints."
+          hint="The base URL of your OpenID Connect issuer. Rekey reads /.well-known/openid-configuration from here to find its sign-in and token endpoints."
         >
           <input
             type="url"
@@ -450,12 +479,57 @@ function ConfigForm({
         </Field>
       )}
 
-      <OAuthPortalOption
-        providerLabel={provider.label}
-        portalUrls={portalUrls}
-        offered={existing?.hostedPortal === true}
-        singleCallbackHost={SINGLE_CALLBACK_HOST_PROVIDERS.has(provider.name)}
-      />
+      {hasMoreOptions ? (
+        <MoreOptions
+          form="oauth-provider"
+          summary={moreSummary}
+          mustOpen={
+            (existing?.tokenExchangeAudiences?.length ?? 0) > 0 ||
+            existing?.trustIssuerEmails === true ||
+            (hasPortal && existing?.hostedPortal === true)
+          }
+        >
+          {isOidc && (
+            <Field
+              label="Token exchange audiences"
+              hint="Optional. Lets an app that signs its own users in against this issuer directly trade the issuer's access token for a Rekey session. List the client IDs the issuer issues those tokens to, one per line: its UserInfo answer must name one of them. Empty keeps the exchange off."
+            >
+              <textarea
+                name="tokenExchangeAudiences"
+                rows={2}
+                defaultValue={(existing?.tokenExchangeAudiences ?? []).join('\n')}
+                placeholder="my-desktop-app"
+                className={inputCls}
+              />
+            </Field>
+          )}
+
+          {isOidc && (
+            <div className="space-y-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-[var(--color-fg)]">
+                <input type="checkbox" name="trustIssuerEmails" defaultChecked={existing?.trustIssuerEmails === true} />
+                Trust every email address from this issuer
+              </label>
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                For an issuer you run yourself, such as your own website, that does not send{' '}
+                <code className="font-mono text-[0.7rem]">email_verified: true</code>. Without this, its customers get{' '}
+                <code className="font-mono text-[0.7rem]">OAUTH_EMAIL_NOT_VERIFIED</code>. An explicit{' '}
+                <code className="font-mono text-[0.7rem]">email_verified: false</code> is still refused.{' '}
+                <strong>Security risk:</strong> anyone who can put an address on an account at this issuer, without
+                proving they own it, can sign in to and take over the customer with that address here, including
+                password accounts, which lose their password when claimed. Those customers are marked verified, pass{' '}
+                <code className="font-mono text-[0.7rem]">requireEmailVerification</code>, and are reported as verified
+                to apps that sign in through Rekey. Turn on only if the issuer never lets that happen. Saving a new
+                issuer URL turns this off; save again with it ticked to trust the new issuer.
+              </p>
+            </div>
+          )}
+
+          {portalOption}
+        </MoreOptions>
+      ) : (
+        portalOption
+      )}
 
       <div className="flex items-center gap-2 pt-2">
         <SubmitButton pendingLabel="Saving…">{existing ? 'Save changes' : 'Add provider'}</SubmitButton>
@@ -464,7 +538,14 @@ function ConfigForm({
   );
 }
 
-type ProviderConfig = { clientId: string; redirectUri: string; issuerUrl?: string; hostedPortal?: boolean };
+type ProviderConfig = {
+  clientId: string;
+  redirectUri: string;
+  issuerUrl?: string;
+  hostedPortal?: boolean;
+  tokenExchangeAudiences?: string[];
+  trustIssuerEmails?: boolean;
+};
 
 const inputCls =
   'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-mono text-[var(--color-fg)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]';

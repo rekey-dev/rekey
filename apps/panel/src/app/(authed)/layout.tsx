@@ -7,16 +7,24 @@ import { landedFromServerAction } from '@/lib/action-landing';
 import { RefreshAfterAction } from '@/components/RefreshAfterAction';
 import { RenderStamp } from '@/components/RenderStamp';
 import { ACCESS_COOKIE, REFRESH_COOKIE, api, clearSessionCookies, setSessionCookies, publicPost, PanelApiError, type AuthResponse, getMe, getWorkspaceCreationOpen } from '@/lib/api';
+import { switchWorkspace } from '../workspace-actions';
 import { Sidebar } from '@/components/Sidebar';
 import { MobileSidebar } from '@/components/MobileSidebar';
 import { CommandPalette } from '@/components/CommandPalette';
 import { DependencyBanner } from '@/components/DependencyBanner';
 import { ConfirmEmailNotice } from '@/components/ConfirmEmailNotice';
-import { normalizeErrorCode } from '@/lib/error-code';
-import { CONFIRM_SEND_ERRORS } from '@/lib/confirm-email-errors';
+import { sendConfirmationEmail } from '@/lib/send-confirmation-email';
 import { TrackView } from '@/components/analytics/track-view';
 import { AnalyticsEvent } from '@/lib/analytics';
 import { BuildVersion, BuildVersionPlaceholder } from '@/components/BuildVersion';
+import Link from '@/components/Link';
+import { ActionForm } from '@/components/ActionForm';
+import { SubmitButton } from '@/components/SubmitButton';
+import { SUPPORT_AGENT_HOME, isSupportAgent } from '@/lib/workspace-member';
+import { safeNext } from '@/lib/safe-next';
+import { RETURN_TO_HEADER } from '@/lib/session-refresh';
+import { MoreOptionsMemory } from '@/components/MoreOptions';
+import { MORE_OPTIONS_COOKIE, readOpenForms } from '@/lib/more-options';
 
 // ─── Why a server action that redirects never calls revalidatePath ───────
 //
@@ -98,19 +106,6 @@ async function signOut(): Promise<void> {
   redirect('/login?e=logout');
 }
 
-async function switchWorkspace(formData: FormData): Promise<void> {
-  'use server';
-  const tenantId = String(formData.get('tenantId') ?? '');
-  if (!tenantId) return;
-  const result = await api<AuthResponse>({
-    method: 'POST',
-    path: '/api/v1/tenant/auth/switch-workspace',
-    body: { tenantId },
-  });
-  await setSessionCookies(result);
-  redirect('/applications?e=ws_switched');
-}
-
 async function createWorkspace(formData: FormData): Promise<void> {
   'use server';
   const name = String(formData.get('name') ?? '').trim();
@@ -145,32 +140,22 @@ async function createWorkspace(formData: FormData): Promise<void> {
   redirect('/applications?e=ws_created');
 }
 
-/**
- * "Send confirmation email" in the notice below. Lands on a page that says
- * what was sent and where, or why nothing was. Redirects and never
- * revalidates, like every action here.
- */
-async function sendConfirmationEmail(): Promise<void> {
-  'use server';
-  try {
-    await api<{ emailSent: boolean }>({ method: 'POST', path: '/api/v1/tenant/auth/resend-verification', body: {} });
-  } catch (err) {
-    if (err instanceof PanelApiError) {
-      redirect(`/account/confirm-email?error=${encodeURIComponent(normalizeErrorCode(err.code, CONFIRM_SEND_ERRORS))}`);
-    }
-    throw err;
-  }
-  redirect('/account/confirm-email');
-}
-
 export default async function AuthedLayout({
   children,
 }: {
   children: React.ReactNode;
 }): Promise<React.JSX.Element> {
   const jar = await cookies();
-  if (!jar.get(ACCESS_COOKIE)?.value) redirect('/login');
-  const actionId = landedFromServerAction(await headers()) ? randomUUID() : null;
+  const requestHeaders = await headers();
+  if (!jar.get(ACCESS_COOKIE)?.value) {
+    // Back to the page that was asked for once signed in: the support portal
+    // links an agent straight to `/account/security`, for one. The path is
+    // the middleware's (it overwrites any the client sent) and is checked
+    // again by the login page before it is followed.
+    const back = safeNext(requestHeaders.get(RETURN_TO_HEADER));
+    redirect(back && back !== '/' ? `/login?next=${encodeURIComponent(back)}` : '/login');
+  }
+  const actionId = landedFromServerAction(requestHeaders) ? randomUUID() : null;
 
   // Operator MCP consent resumes here. The /mcp-consent page (outside this
   // group) bounces an unauthenticated operator to /login after stashing the
@@ -191,6 +176,82 @@ export default async function AuthedLayout({
   // `getWorkspaceCreationOpen` for why.
   const [me, canCreateWorkspace] = await Promise.all([getMe(), getWorkspaceCreationOpen()]);
   const active = me.memberships.find((m) => m.tenantId === me.activeTenantId);
+
+  // On every page until the address is confirmed, where this deployment can
+  // confirm one: the API refuses a list of actions until then.
+  const confirmEmailNotice = (unlocks?: string): React.ReactNode =>
+    !me.user.emailVerified && me.emailConfirmation?.required && (
+      <ConfirmEmailNotice
+        email={me.user.email}
+        {...(me.emailConfirmation.byEmail && { sendAction: sendConfirmationEmail })}
+        {...(unlocks !== undefined && { unlocks })}
+      />
+    );
+
+  // Only on the render a server action redirected to; see the comment at the
+  // top of this file. Last in the tree so its effect runs after the page's
+  // own. The id is per action: the component refreshes at most once per id,
+  // and the key remounts it even when two actions land on the same URL back to
+  // back. The stamp is a fresh id per server render, recorded when it commits.
+  // It is how an action knows its result actually reached the screen; see
+  // `lib/commit-nudge.ts`.
+  const afterAction = (
+    <>
+      <RenderStamp stamp={randomUUID()} />
+      {actionId !== null && (
+        <Suspense key={actionId} fallback={null}>
+          <RefreshAfterAction actionId={actionId} />
+        </Suspense>
+      )}
+    </>
+  );
+
+  // A support agent works in the support portal. What it has in this panel is
+  // its own account: two-factor, passkeys, password, sessions and confirming
+  // its address, which the portal can require and has no pages for. So it gets
+  // those pages under a header of their own, with no sidebar, no workspace
+  // switcher and no command palette: every destination those offer is one the
+  // API refuses to it. The workspace sections send an agent to
+  // `/support-agent` themselves, from their own layouts, before they ask the
+  // API for anything (`lib/workspace-member.ts`). `/me` already says what the
+  // membership is, so telling the two apart costs no request.
+  if (isSupportAgent(me)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[var(--color-bg)]">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-3 lg:px-8">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[var(--color-fg)]">Your account</p>
+            <p className="truncate text-xs text-[var(--color-muted-fg)]">
+              {me.user.email} · support agent in {active?.tenantName ?? 'this workspace'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href={SUPPORT_AGENT_HOME}
+              className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)]"
+            >
+              Back to the support portal
+            </Link>
+            <ActionForm action={signOut}>
+              <SubmitButton
+                pendingLabel="Signing out…"
+                className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] disabled:opacity-60"
+              >
+                Sign out
+              </SubmitButton>
+            </ActionForm>
+          </div>
+        </header>
+        <main id="main" tabIndex={-1} className="flex-1 min-w-0 overflow-x-clip outline-none">
+          {confirmEmailNotice(
+            'Adding two-factor authentication or a passkey unlocks once your email is confirmed.',
+          )}
+          {children}
+        </main>
+        {afterAction}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--color-bg)]">
@@ -241,32 +302,12 @@ export default async function AuthedLayout({
         <Suspense fallback={null}>
           <DependencyBanner />
         </Suspense>
-        {/* On every page until the address is confirmed, where this deployment
-            can confirm one: the API refuses a list of actions until then. */}
-        {!me.user.emailVerified && me.emailConfirmation?.required && (
-          <ConfirmEmailNotice
-            email={me.user.email}
-            {...(me.emailConfirmation.byEmail && { sendAction: sendConfirmationEmail })}
-          />
-        )}
-        {children}
+        {confirmEmailNotice()}
+        <MoreOptionsMemory open={readOpenForms(jar.get(MORE_OPTIONS_COOKIE)?.value)}>{children}</MoreOptionsMemory>
       </main>
       {/* Cmd+K palette, a client island; available on every authed page. */}
       <CommandPalette />
-      {/* Only on the render a server action redirected to; see the comment at
-          the top of this file. Last in the tree so its effect runs after the
-          page's own. The id is per action: the component refreshes at most
-          once per id, and the key remounts it even when two actions land on
-          the same URL back to back. */}
-      {/* A fresh id per server render, recorded when it commits. It is how an
-          action knows its result actually reached the screen; see
-          `lib/commit-nudge.ts`. */}
-      <RenderStamp stamp={randomUUID()} />
-      {actionId !== null && (
-        <Suspense key={actionId} fallback={null}>
-          <RefreshAfterAction actionId={actionId} />
-        </Suspense>
-      )}
+      {afterAction}
     </div>
   );
 }

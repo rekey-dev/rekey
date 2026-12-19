@@ -112,7 +112,7 @@ export async function refundsRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/:id/payments/:paymentId/refunds',
     {
-      config: { access: { scope: 'billing:write' }, operatorToken: false },
+      config: { supportAction: 'billing.refund', access: { scope: 'billing:write' }, operatorToken: false },
       schema: {
         tags: ['Tenant · Billing'],
         security: [{ tenantSession: [] }],
@@ -124,7 +124,9 @@ export async function refundsRoutes(app: FastifyInstance): Promise<void> {
           'amount.\n\n' +
           'Repeating a request is safe: without `idempotencyKey`, the key sent to the provider is derived from ' +
           'the payment, what was already refunded and the amount, so the same request made twice is one refund. ' +
-          'Refunding does not cancel a subscription or take back credits or licences.\n\n' +
+          'A refund that settles a one-time purchase in full ends it: the plan is canceled, its licences are revoked and its ' +
+          'credits are taken back, even below zero. A partial refund, a chargeback and a refund of a renewing ' +
+          "subscription's payment end nothing. The payment read's `fullRefundEnds` says which, before you send it.\n\n" +
           'Whether a payment can be refunded is judged before any provider is asked. ' +
           '`GET /tenant/applications/{id}/payments/{paymentId}` reports the same judgement as `refundable` and `refundBlockedReason`.',
         params: PARAMS_SCHEMA,

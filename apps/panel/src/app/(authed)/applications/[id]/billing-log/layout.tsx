@@ -7,7 +7,7 @@
  *                       because their currency could not be charged
  *   Reconciliation      where the log and the money records disagree
  *
- * This is not the provider webhooks list under Billing, Setup: that shows what
+ * This is not the provider webhooks list under Billing setup: that shows what
  * providers posted. This shows what Rekey did about it, and why.
  */
 
@@ -31,7 +31,7 @@ export default async function BillingLogLayout({
         <PageHeader
           level={2}
           title="Billing log"
-          description="Every money change and pricing decision for this Application, with why it happened. Payments, refunds and subscriptions stay the record of what is owed; this is the trail of how they got there."
+          description="Every money change and pricing decision for this product, with why it happened. Payments, refunds and subscriptions stay the record of what is owed. This is the trail of how they got there."
         />
         <SegmentedNav
           label="Billing log views"

@@ -146,7 +146,7 @@ describe('portal dashboard, several live subscriptions', () => {
 
     const html = await render({ e: 'canceled', sub: 's_someone_else' });
     const banner = html.slice(0, html.indexOf('>Subscription<'));
-    expect(banner).toContain('Your subscription has been canceled.');
+    expect(banner).toContain('Your subscription has been cancelled.');
     expect(banner).not.toContain('Oct 20, 2026');
   });
 

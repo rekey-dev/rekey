@@ -2,7 +2,7 @@
  * Guard: an add-on typed into the plan form is never silently dropped.
  *
  * The Add-ons fieldset is a bundle builder. What the operator types lives in
- * local state until "+ Add add-on" pushes it into the list, and only that list
+ * local state until "+ Add item" pushes it into the list, and only that list
  * is serialised into the hidden `entitlements` field. So an operator who
  * filled the add-on fields and then pressed "Create plan" got a plan with no
  * entitlements at all and no warning. Measured on a production build: the plan
@@ -50,7 +50,7 @@ describe('an unadded add-on blocks the submit', () => {
     expect(pendingAddOn({ ...empty, kind: 'FEATURE', value: 'true' })).toBe('feature flag');
     expect(pendingAddOn({ ...empty, kind: 'USAGE', key: 'api_calls' })).toBe('usage allowance');
     expect(pendingAddOn({ ...empty, kind: 'USAGE', quantity: '10000' })).toBe('usage allowance');
-    expect(pendingAddOn({ ...empty, kind: 'LICENSE', quantity: '5' })).toBe('seat license');
+    expect(pendingAddOn({ ...empty, kind: 'LICENSE', quantity: '5' })).toBe('seat licence');
   });
 
   it('ignores fields the chosen kind does not render', () => {

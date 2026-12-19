@@ -27,8 +27,8 @@ export function NavLink({
       aria-current={active ? 'page' : undefined}
       className={
         active
-          ? 'inline-flex min-h-11 items-center whitespace-nowrap rounded-md bg-[var(--color-primary-soft)] px-3 text-sm font-medium text-[var(--color-primary-soft-fg)]'
-          : 'inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-3 text-sm text-[var(--color-muted-fg)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-fg)]'
+          ? 'inline-flex min-h-11 items-center whitespace-nowrap border-b-2 border-[var(--color-primary)] px-3 text-sm font-medium text-[var(--color-fg)]'
+          : 'inline-flex min-h-11 items-center whitespace-nowrap border-b-2 border-transparent px-3 text-sm text-[var(--color-muted-fg)] hover:border-[var(--color-border)] hover:text-[var(--color-fg)]'
       }
     >
       {children}

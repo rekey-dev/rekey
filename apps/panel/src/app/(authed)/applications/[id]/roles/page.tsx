@@ -190,18 +190,18 @@ const ERR: Record<string, string> = {
   missing: 'Name is required.',
   END_USER_ROLE_NAME_INVALID:
     'Role name must be 2–40 lowercase letters, digits, hyphens or underscores, starting and ending alphanumeric.',
-  END_USER_ROLE_NAME_TAKEN: 'An application role with that name already exists.',
+  END_USER_ROLE_NAME_TAKEN: 'A customer role with that name already exists.',
   END_USER_ROLE_NOT_FOUND: 'Role not found. It may have already been deleted.',
   END_USER_ROLE_IS_DEFAULT: 'Mark another role as the default before deleting this one.',
   END_USER_ROLE_IN_USE:
-    'End-users still hold this role. Pick a role to move them to, then delete.',
+    'Customers still hold this role. Pick a role to move them to, then delete.',
   END_USER_ROLE_REASSIGN_SELF: 'Pick a different role to move holders to.',
-  END_USER_ROLE_REASSIGN_TARGET_UNKNOWN: 'That target role does not exist in this application.',
+  END_USER_ROLE_REASSIGN_TARGET_UNKNOWN: 'That target role does not exist in this product.',
   ORGANIZATIONS_NOT_ENABLED:
-    'Enable organizations for this application before defining organization roles.',
+    'Turn on team accounts for this product before defining team account roles.',
   ORGANIZATION_ROLE_NAME_INVALID:
     'Role name must be 2–40 lowercase letters, digits, hyphens or underscores, starting and ending alphanumeric.',
-  ORGANIZATION_ROLE_NAME_TAKEN: 'An organization role with that name already exists.',
+  ORGANIZATION_ROLE_NAME_TAKEN: 'A team account role with that name already exists.',
   ORGANIZATION_ROLE_NAME_RESERVED: 'OWNER, ADMIN and MEMBER are built in. Pick a different name.',
   ORGANIZATION_ROLE_NOT_FOUND: 'Role not found. It may have already been deleted.',
   ORGANIZATION_ROLE_IS_DEFAULT: 'Mark another role as the default before deleting this one.',
@@ -210,12 +210,12 @@ const ERR: Record<string, string> = {
     'Members or pending invitations still hold this role. Choose a role to move them to.',
   ORGANIZATION_ROLE_REASSIGN_SELF: 'Pick a different role to move holders to.',
   ORGANIZATION_ROLE_REASSIGN_TARGET_UNKNOWN:
-    'That target role does not exist in this application.',
+    'That target role does not exist in this product.',
   ORGANIZATION_ROLE_REASSIGN_DEMOTES_OWNER:
-    'This role carries OWNER authority and the target does not, so organizations would be left without an owner.',
+    'This role carries OWNER authority and the target does not, so team accounts would be left without an owner.',
   ORGANIZATION_ROLE_RETIER_ORPHANS_OWNERS:
-    'Some organization’s only owner holds this role, so disabling it or lowering its tier would leave them without one.',
-  ORGANIZATION_ROLE_DISABLED: 'That role is disabled. Re-enable it, or pick another.',
+    'Some team account’s only owner holds this role, so turning it off or lowering its tier would leave them without one.',
+  ORGANIZATION_ROLE_DISABLED: 'That role is off. Turn it back on, or pick another.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage roles.',
 };
 
@@ -262,8 +262,8 @@ export default async function RolesPage({
           title="Roles"
           description={
             <>
-              Two independent role systems. Pick the one that matches the question you are
-              answering, because they are not interchangeable.
+              Rekey has two separate kinds of role. They answer different questions and cannot
+              stand in for each other.
             </>
           }
         />
@@ -272,23 +272,23 @@ export default async function RolesPage({
             <THead>
               <TR>
                 <TH> </TH>
-                <TH>Application role</TH>
-                <TH>Organization role</TH>
+                <TH>Customer role</TH>
+                <TH>Team account role</TH>
               </TR>
             </THead>
             <TBody>
               <TR>
                 <TD muted className="text-xs">Answers</TD>
-                <TD className="text-xs">Is this person staff of your whole app?</TD>
-                <TD className="text-xs">What are they inside <em>this</em> organization?</TD>
+                <TD className="text-xs">What is this person across your whole app, such as admin or user?</TD>
+                <TD className="text-xs">What are they inside <em>this</em> team account?</TD>
               </TR>
               <TR>
                 <TD muted className="text-xs">Scope</TD>
-                <TD className="text-xs">One value per end-user, app-wide</TD>
-                <TD className="text-xs">One value per (organization, end-user)</TD>
+                <TD className="text-xs">One value per customer, across the product</TD>
+                <TD className="text-xs">One value per (team account, customer)</TD>
               </TR>
               <TR>
-                <TD muted className="text-xs">Someone in two orgs</TD>
+                <TD muted className="text-xs">Someone in two team accounts</TD>
                 <TD className="text-xs">Holds one value</TD>
                 <TD className="text-xs">Holds two independent values</TD>
               </TR>
@@ -300,7 +300,7 @@ export default async function RolesPage({
               <TR>
                 <TD muted className="text-xs">Assigned by</TD>
                 <TD className="text-xs">Operators only, here or via the API</TD>
-                <TD className="text-xs">Org owners and admins, from your app</TD>
+                <TD className="text-xs">Team account owners and admins, from your app</TD>
               </TR>
             </TBody>
           </Table>
@@ -310,17 +310,17 @@ export default async function RolesPage({
       {/* ─── Application roles ─────────────────────── */}
       <section className="space-y-3">
         <SectionHeader
-          title="Application roles"
+          title="Customer roles"
           count={`(${appRoles.length})`}
           description={
             <>
-              The catalog <code className="font-mono text-xs">EndUser.role</code> is validated
-              against. New sign-ups get the{' '}
+              The roles a customer can hold. Your code reads a customer's role as{' '}
+              <code className="font-mono text-xs">user.role</code>. New sign-ups get the{' '}
               <strong className="text-[var(--color-fg)]">default</strong> role automatically.
-              End-users cannot change their own role, and Rekey never acts on the value: it is
-              stored for your app to interpret. Assign one per user on{' '}
+              Customers cannot change their own role, and Rekey never acts on the value: it is
+              stored for your app to interpret. Assign one per customer on{' '}
               <Link href={`/applications/${id}/end-users`} className="underline hover:no-underline">
-                End-users
+                Customers
               </Link>
               .
             </>
@@ -338,13 +338,13 @@ export default async function RolesPage({
         {str('appRoleCreated') && (
           <SavedBanner
             params={['appRoleCreated']}
-            message={`Application role ${str('appRoleCreated')} created.`}
+            message={`Customer role ${str('appRoleCreated')} created.`}
           />
         )}
         {str('appRoleDeleted') && (
           <SavedBanner
             params={['appRoleDeleted']}
-            message={`Application role ${str('appRoleDeleted')} deleted.`}
+            message={`Customer role ${str('appRoleDeleted')} deleted.`}
           />
         )}
         {str('appRoleDefault') && (
@@ -406,18 +406,18 @@ export default async function RolesPage({
       {/* ─── Organization roles ────────────────────── */}
       <section className="space-y-3">
         <SectionHeader
-          title="Organization roles"
+          title="Team account roles"
           count={`(${orgRoles.length})`}
           description={
             <>
-              The roles a member can hold <em>inside</em> an organization. Every role maps to a
+              The roles a member can hold <em>inside</em> a team account. Every role maps to a
               tier (OWNER / ADMIN / MEMBER) that Rekey enforces on; the name is yours to
               interpret, so a <code className="font-mono text-xs">content-manager</code> on the
-              MEMBER tier can do exactly what MEMBER can. Your org owners assign these from your
+              MEMBER tier can do exactly what MEMBER can. Team account owners assign these from your
               app with their own session, with no operator action needed.{' '}
-              <strong className="text-[var(--color-fg)]">Disable</strong> is the revoke switch:
+              <strong className="text-[var(--color-fg)]">Turn off</strong> is the revoke switch:
               holders are refused immediately and the role cannot be assigned, but memberships
-              are kept so enabling it again restores everyone.
+              are kept so turning it on again restores everyone.
             </>
           }
           action={
@@ -434,10 +434,10 @@ export default async function RolesPage({
 
         {!orgsEnabled && (
           <Banner tone="warning">
-            Custom organization roles need organizations turned on for this application. The three
-            built-ins below exist already and apply the moment you enable it under{' '}
+            Custom team account roles need team accounts turned on for this product. The three
+            built-ins below exist already and apply the moment you turn on team accounts under{' '}
             <Link href={`/applications/${id}/auth`} className="underline hover:no-underline">
-              Authentication
+              Settings, Sign-in methods
             </Link>
             .
           </Banner>
@@ -446,31 +446,31 @@ export default async function RolesPage({
         {str('orgRoleCreated') && (
           <SavedBanner
             params={['orgRoleCreated']}
-            message={`Organization role ${str('orgRoleCreated')} created.`}
+            message={`Team account role ${str('orgRoleCreated')} created.`}
           />
         )}
         {str('orgRoleDeleted') && (
           <SavedBanner
             params={['orgRoleDeleted']}
-            message={`Organization role ${str('orgRoleDeleted')} deleted.`}
+            message={`Team account role ${str('orgRoleDeleted')} deleted.`}
           />
         )}
         {str('orgRoleDefault') && (
           <SavedBanner
             params={['orgRoleDefault']}
-            message={`${str('orgRoleDefault')} is now the default organization role.`}
+            message={`${str('orgRoleDefault')} is now the default team account role.`}
           />
         )}
         {str('orgRoleDisabled') && (
           <SavedBanner
             params={['orgRoleDisabled']}
-            message={`${str('orgRoleDisabled')} is disabled. Everyone holding it is refused until you re-enable it.`}
+            message={`${str('orgRoleDisabled')} is off. Everyone holding it is refused until you turn it back on.`}
           />
         )}
         {str('orgRoleEnabled') && (
           <SavedBanner
             params={['orgRoleEnabled']}
-            message={`${str('orgRoleEnabled')} is enabled again.`}
+            message={`${str('orgRoleEnabled')} is on again.`}
           />
         )}
 
@@ -490,7 +490,7 @@ export default async function RolesPage({
                   {r.name}
                   {r.isBuiltIn && <Badge tone="neutral">built-in</Badge>}
                   {r.isDefault && <Badge tone="brand">default</Badge>}
-                  {r.disabled && <Badge tone="warning">disabled</Badge>}
+                  {r.disabled && <Badge tone="warning">off</Badge>}
                 </TD>
                 <TD mono className="text-xs">{r.baseRole}</TD>
                 <TD muted className="text-xs">{r.description ?? '—'}</TD>
@@ -512,7 +512,7 @@ export default async function RolesPage({
                           pendingLabel="Saving…"
                           className={r.disabled ? rowAction : rowDanger}
                         >
-                          {r.disabled ? 'Enable' : 'Disable'}
+                          {r.disabled ? 'Turn on' : 'Turn off'}
                         </SubmitButton>
                       </ActionForm>
                     )}
@@ -540,10 +540,10 @@ export default async function RolesPage({
 
         {orgsEnabled && customOrgRoles.length === 0 && (
           <EmptyState
-            title="No custom organization roles yet"
+            title="No custom team account roles yet"
             description={
               <>
-                The three built-ins cover most apps. Add your own when your product has vocabulary
+                The three built-ins cover most products. Add your own when your product has vocabulary
                 they do not: an agency CMS might want{' '}
                 <code className="font-mono text-xs">editor</code> and{' '}
                 <code className="font-mono text-xs">reviewer</code>, both on the MEMBER tier.
@@ -574,13 +574,13 @@ function DeleteRoleModal({
   others: Array<{ name: string; note: string }>;
 }): React.JSX.Element {
   const action = kind === 'app' ? deleteAppRole : deleteOrgRole;
-  const holders = kind === 'app' ? 'end-users' : 'members or pending invitations';
+  const holders = kind === 'app' ? 'customers' : 'members or pending invitations';
   return (
     <Modal
       modalKey={`del-${kind}-role`}
       modalValue={name}
       title={`Delete ${name}`}
-      description={`If any ${holders} still hold this role, pick where they should land. They are moved and the role dropped in one transaction.`}
+      description={`If any ${holders} still hold this role, pick the role to move them to. They are moved and the role is deleted in one step.`}
       trigger="Delete"
       triggerClassName={rowDanger}
     >
@@ -597,8 +597,8 @@ function DeleteRoleModal({
             ))}
           </select>
           <span className="block text-xs text-[var(--color-muted-fg)]">
-            Leave as is if the role is unused. If anyone still holds it the delete is refused
-            rather than silently orphaning them.
+            Leave as is if the role is unused. If anyone still holds it, the delete is refused
+            so nobody is left without a role.
           </span>
         </label>
         <SubmitButton
@@ -624,9 +624,9 @@ function NewAppRoleModal({
   return (
     <Modal
       modalKey="newAppRole"
-      title="Add an application role"
-      description="A role an end-user can hold across your whole app. One value per user, the same in every organization they belong to."
-      trigger="+ New application role"
+      title="Add a customer role"
+      description="A role a customer can hold across your whole product. One value per customer, the same in every team account they belong to."
+      trigger="+ New customer role"
       triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)] whitespace-nowrap"
     >
       <ActionForm action={createAppRole.bind(null, applicationId)} className="space-y-3">
@@ -688,9 +688,9 @@ function NewOrgRoleModal({
   return (
     <Modal
       modalKey="newOrgRole"
-      title="Add an organization role"
-      description="A name your app understands, mapped to a tier Rekey enforces. Members hold this per organization, so the same person can be an editor in one and an owner in another."
-      trigger="+ New organization role"
+      title="Add a team account role"
+      description="A name your app understands, mapped to a tier Rekey enforces. Members hold this per team account, so the same person can be an editor in one and an owner in another."
+      trigger="+ New team account role"
       triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)] whitespace-nowrap"
     >
       <ActionForm action={createOrgRole.bind(null, applicationId)} className="space-y-3">

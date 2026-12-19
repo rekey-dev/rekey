@@ -23,6 +23,8 @@ const PLAN = {
   interval: 'MONTH',
   isFree: false,
   trialDays: null,
+  priority: null,
+  requiresPlan: null,
   licenseKind: null,
   licenseSeatsAllowed: null,
   licenseDurationDays: null,

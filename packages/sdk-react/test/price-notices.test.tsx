@@ -32,6 +32,7 @@ const QUOTE = ValidateCouponResultDtoSchema.parse({
   discountAmount: 75000,
   amountAfterDiscount: 74900,
   formatted: { discount: '₹750.00', total: '₹749.00' },
+  requirement: null,
 });
 
 const PLANS = PagedSchema(PublicPlanDtoSchema).parse({
@@ -49,6 +50,7 @@ const PLANS = PagedSchema(PublicPlanDtoSchema).parse({
       licenseDurationDays: null,
       meterSlug: null,
       creditsAmount: null,
+      requiresPlan: null,
       price: USD,
       prices: [
         { id: 'pp_usd', currency: 'USD', amount: 1900, countries: [], isDefault: true, archived: false },

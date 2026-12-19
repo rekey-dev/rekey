@@ -50,6 +50,10 @@ const PortalConfig: JsonSchema = {
       description: "'user' = individuals self-serve; 'org' = billing is per-team.",
     },
     branding: { type: 'object', additionalProperties: true },
+    referrals: {
+      type: 'boolean',
+      description: 'The Application has a referral program that is not archived, so the portal offers its affiliate page.',
+    },
     auth: {
       type: 'object',
       description: 'Which sign-in paths the portal may offer. Booleans only: this endpoint is anonymous.',
@@ -72,7 +76,7 @@ const PortalConfig: JsonSchema = {
       required: ['password', 'magicLink', 'signup', 'emailVerificationRequired', 'mfaRequired', 'devices', 'organizations'],
     },
   },
-  required: ['slug', 'name', 'publishableKey', 'billingEnabled', 'billingSubject', 'branding', 'auth'],
+  required: ['slug', 'name', 'publishableKey', 'billingEnabled', 'billingSubject', 'branding', 'referrals', 'auth'],
 };
 
 const SlugParam = z.object({ slug: z.string().min(1).max(120) });
@@ -121,7 +125,7 @@ export async function portalConfigRoutes(app: FastifyInstance): Promise<void> {
         security: [],
         summary: 'Public config for the hosted customer portal of one Application',
         description:
-          'Returns { slug, name, publishableKey, billingEnabled, billingSubject, branding, auth } when the app has ' +
+          'Returns { slug, name, publishableKey, billingEnabled, billingSubject, branding, referrals, auth } when the app has ' +
           'opted into the hosted portal. 404 otherwise (existence-hiding).',
         params: { type: 'object', required: ['slug'], properties: { slug: { type: 'string' } } },
         response: {
@@ -198,7 +202,7 @@ export async function portalConfigRoutes(app: FastifyInstance): Promise<void> {
   );
 }
 
-function portalConfig(application: Application | null): { success: true; data: Record<string, unknown> } {
+async function portalConfig(application: Application | null): Promise<{ success: true; data: Record<string, unknown> }> {
   // `disabledAt` joins the existing non-disclosure: a disabled Application
   // serves no portal, and this endpoint is unauthenticated, so it must not
   // become an oracle for which slugs exist and are merely switched off.
@@ -207,11 +211,17 @@ function portalConfig(application: Application | null): { success: true; data: R
       statusCode: 404,
       code: 'PORTAL_NOT_FOUND',
       message: 'No hosted portal is available for this address.',
-      fix: 'Check the URL. If you are the operator, enable the portal in Panel → Application → Billing → Portal.',
+      fix:
+        'Check the URL. If you are the operator, turn the portal on in Panel → your product → Settings → Portal. ' +
+        'That page is hidden while billing is off, so turn billing on first (Settings → Billing setup → Status).',
     });
   }
   const billing = BillingConfigSchema.parse(application.billingConfig);
   const authConfig = AuthConfigSchema.parse(application.authConfig);
+  const program = await prisma.referralProgram.findFirst({
+    where: { applicationId: application.id, status: { not: 'ARCHIVED' } },
+    select: { id: true },
+  });
   return {
     success: true,
     data: {
@@ -223,6 +233,7 @@ function portalConfig(application: Application | null): { success: true; data: R
       // portal can't run an individual checkout without an organization.
       billingSubject: billing.billingSubject ?? 'user',
       branding: application.portalBranding ?? {},
+      referrals: program !== null,
       auth: {
         password: authMethodEnabled(authConfig, 'password'),
         magicLink: authMethodEnabled(authConfig, 'magic_link'),

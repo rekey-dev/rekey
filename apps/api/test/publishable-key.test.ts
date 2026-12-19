@@ -131,8 +131,13 @@ describe('Publishable-key auth', () => {
       expect(res.json().error.code).toBe('ORIGIN_NOT_ALLOWED');
     });
 
-    it('403 ORIGIN_NOT_ALLOWED: no Origin header at all', async () => {
+    it('allows a request with no Origin header, as a desktop or mobile app sends', async () => {
       const res = await signUp(publicKey, 'origin-none@example.com');
+      expect(res.statusCode).toBe(201);
+    });
+
+    it('403 ORIGIN_NOT_ALLOWED: Origin null, as a sandboxed frame or file:// page sends', async () => {
+      const res = await signUp(publicKey, 'origin-null@example.com', { origin: 'null' });
       expect(res.statusCode).toBe(403);
       expect(res.json().error.code).toBe('ORIGIN_NOT_ALLOWED');
     });

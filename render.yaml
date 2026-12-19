@@ -1,0 +1,342 @@
+# Render Blueprint for Rekey: the API, the operator panel and the hosted portal,
+# on Render Postgres and Render Key Value. See docs/deploy-render.md.
+#
+# Render reads this file from the repository root. Everything is in one region
+# because the services talk to each other, to Postgres and to Key Value over
+# Render's private network, which does not cross regions.
+#
+# The plans are the small end of what Render sells, sized for a few thousand
+# daily users who sign in rarely. The API scales out by itself under load and
+# stops at three instances, so the bill has a ceiling. Change any of it here
+# and sync, or in the dashboard.
+
+databases:
+  - name: rekey-db
+    databaseName: rekey
+    user: rekey
+    region: ohio
+    plan: 0.5c-1g
+    postgresMajorVersion: '16'
+    # Storage grows by itself instead of the database stopping when it fills.
+    storageAutoscalingEnabled: true
+    # No public address: only services in this workspace connect, over the
+    # private network.
+    ipAllowList: []
+    # Backups need nothing here: Render backs up a paid database continuously
+    # and can restore it to any moment in the last 3 days (7 on a Pro
+    # workspace). See docs/deploy-render.md.
+
+services:
+  # Sessions, rate-limit counters and the job queue. The queue is why nothing
+  # may be evicted and why the data is persisted.
+  - type: keyvalue
+    name: rekey-cache
+    region: ohio
+    plan: 256mb
+    maxmemoryPolicy: noeviction
+    persistenceMode: journal-snapshot
+    ipAllowList: []
+
+  # ── API ────────────────────────────────────────────────────────────────────
+  - type: web
+    name: rekey-api
+    runtime: docker
+    region: ohio
+    plan: 0.5c-512mb
+    # One instance normally; Render adds up to two more while CPU or memory
+    # stays above the target, and removes them after. Each extra instance is
+    # billed by the second at this plan's price. Autoscaling needs a Pro
+    # workspace: on Hobby, replace this block with `numInstances: 1`.
+    scaling:
+      minInstances: 1
+      maxInstances: 3
+      targetCPUPercent: 70
+      targetMemoryPercent: 80
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Migrations run once per deploy, before any new instance takes traffic,
+    # rather than from every instance as it starts.
+    preDeployCommand: pnpm --filter @rekey.dev/api exec prisma migrate deploy --schema ../../prisma/schema.prisma
+    # Render runs everything after `/bin/sh -c` as the script, as written: do
+    # not wrap it in quotes of its own, or the shell takes the whole line for
+    # one command name and exits 127.
+    # Blueprints cannot join two values, so the allowed origins are put
+    # together here from the panel and portal addresses below. Setting
+    # CORS_ALLOWED_ORIGINS yourself wins.
+    dockerCommand: '/bin/sh -c export CORS_ALLOWED_ORIGINS="${CORS_ALLOWED_ORIGINS:-$PANEL_URL,$PUBLIC_PORTAL_URL}"; exec node apps/api/dist/index.js'
+    healthCheckPath: /health/live
+    # Deploy when CI passes on the branch, not on every push.
+    autoDeployTrigger: checksPass
+    # Webhook deliveries and queued jobs in flight get time to finish.
+    maxShutdownDelaySeconds: 60
+    buildFilter:
+      paths:
+        - apps/api/**
+        - packages/shared-types/**
+        - prisma/**
+        - Dockerfile
+        - .dockerignore
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+      ignoredPaths:
+        - apps/api/test/**
+        - '**/*.md'
+    envVars:
+      # Read at build time: which runtime stage of the Dockerfile to produce.
+      - key: REKEY_SERVICE
+        value: api
+      - key: PORT
+        value: 10000
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rekey-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: rekey-cache
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SUPER_ADMIN_KEY
+        generateValue: true
+      # The panel and portal prove themselves to the API with this.
+      - key: INTERNAL_CALLER_SECRET
+        generateValue: true
+      # Exactly 64 hex characters, which Render cannot generate. Render asks
+      # for it when the Blueprint is created: openssl rand -hex 32
+      # Keep a copy. Without it the encrypted secrets in the database are lost.
+      - key: ENCRYPTION_KEY
+        sync: false
+      # Public addresses. These are the onrender.com ones; once you add custom
+      # domains, replace each with the custom address.
+      - key: API_URL
+        fromService:
+          type: web
+          name: rekey-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: PUBLIC_WEBHOOK_BASE_URL
+        fromService:
+          type: web
+          name: rekey-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: PANEL_URL
+        fromService:
+          type: web
+          name: rekey-panel
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: PUBLIC_PORTAL_URL
+        fromService:
+          type: web
+          name: rekey-portal
+          envVarKey: RENDER_EXTERNAL_URL
+      # Closed from the first boot: nobody can sign up as an operator without an
+      # invite, and the first one is minted with SUPER_ADMIN_KEY (see
+      # docs/deploy-render.md, "Deploy"). Operators cannot create further
+      # workspaces by themselves either.
+      - key: OPERATOR_SIGNUP_MODE
+        value: invite
+      - key: WORKSPACE_CREATION
+        value: disabled
+      # The operator MCP server, which lets AI clients act in a workspace. On
+      # here means it exists; each workspace still has its own switch, off
+      # until an owner turns it on. `false` removes it for everyone.
+      - key: OPERATOR_MCP_ENABLED
+        value: 'true'
+      # Whether a new AI client may register itself. It has to be `open` while
+      # you connect one. Set `disabled` once yours are connected: they keep
+      # working and nothing new can register.
+      - key: OPERATOR_MCP_DYNAMIC_REGISTRATION
+        value: open
+      # Whether an owner or admin may grant a subscription from the panel with
+      # no payment behind it. `disabled` leaves that to the admin key.
+      - key: TENANT_SUBSCRIPTION_GRANTS
+        value: enabled
+      # ADMIN_IP_ALLOWLIST is deliberately not set. Behind Render's load
+      # balancer the API cannot see a caller's real address, and a configured
+      # allowlist would then refuse every admin request. See
+      # docs/deploy-render.md, "Visitor addresses and per-IP limits".
+      # Transactional email. Optional; without it Rekey sends no email.
+      - key: RESEND_DEFAULT_API_KEY
+        sync: false
+      - key: RESEND_DEFAULT_FROM
+        sync: false
+
+  # ── Operator panel ─────────────────────────────────────────────────────────
+  - type: web
+    name: rekey-panel
+    runtime: docker
+    region: ohio
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # The panel calls the API over the private network. Render hands out its
+    # address as host:port, so the scheme is added here.
+    dockerCommand: '/bin/sh -c export REKEY_URL="${REKEY_URL:-http://$REKEY_API_HOSTPORT}"; exec node apps/panel/server.js'
+    healthCheckPath: /login
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - apps/panel/**
+        - packages/**
+        - prisma/**
+        - Dockerfile
+        - .dockerignore
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+      ignoredPaths:
+        - apps/panel/test/**
+        - '**/*.md'
+    envVars:
+      - key: REKEY_SERVICE
+        value: panel
+      - key: PORT
+        value: 10000
+      - key: HOSTNAME
+        value: 0.0.0.0
+      - key: REKEY_API_HOSTPORT
+        fromService:
+          type: web
+          name: rekey-api
+          property: hostport
+      - key: INTERNAL_CALLER_SECRET
+        fromService:
+          type: web
+          name: rekey-api
+          envVarKey: INTERNAL_CALLER_SECRET
+      - key: PANEL_URL
+        fromService:
+          type: web
+          name: rekey-panel
+          envVarKey: RENDER_EXTERNAL_URL
+      # Compiled into the panel's browser bundle, so a change needs a rebuild.
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: rekey-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_APP_URL
+        fromService:
+          type: web
+          name: rekey-panel
+          envVarKey: RENDER_EXTERNAL_URL
+
+  # ── Hosted customer portal ─────────────────────────────────────────────────
+  - type: web
+    name: rekey-portal
+    runtime: docker
+    region: ohio
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: '/bin/sh -c export REKEY_URL="${REKEY_URL:-http://$REKEY_API_HOSTPORT}"; exec node apps/portal/server.js'
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - apps/portal/**
+        - packages/**
+        - prisma/**
+        - Dockerfile
+        - .dockerignore
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+      ignoredPaths:
+        - apps/portal/test/**
+        - '**/*.md'
+    envVars:
+      - key: REKEY_SERVICE
+        value: portal
+      - key: PORT
+        value: 10000
+      - key: HOSTNAME
+        value: 0.0.0.0
+      - key: REKEY_API_HOSTPORT
+        fromService:
+          type: web
+          name: rekey-api
+          property: hostport
+      - key: INTERNAL_CALLER_SECRET
+        fromService:
+          type: web
+          name: rekey-api
+          envVarKey: INTERNAL_CALLER_SECRET
+      # Checkout sends a paying customer back here, so it must be this portal's
+      # public address.
+      - key: PORTAL_BASE_URL
+        fromService:
+          type: web
+          name: rekey-portal
+          envVarKey: RENDER_EXTERNAL_URL
+
+  # ── Support portal (optional, off) ─────────────────────────────────────────
+  # The support team's portal (docs/support-portal.md). Commented out so that
+  # syncing this Blueprint creates nothing new. To add it: uncomment this
+  # block and the SUPPORT_PORTAL_URL entry it names for rekey-panel, then sync.
+  # See docs/deploy-render.md, "Support portal".
+  #
+  # - type: web
+  #   name: rekey-support
+  #   runtime: docker
+  #   region: ohio
+  #   plan: 0.5c-512mb
+  #   dockerfilePath: ./Dockerfile
+  #   dockerContext: .
+  #   dockerCommand: '/bin/sh -c export REKEY_URL="${REKEY_URL:-http://$REKEY_API_HOSTPORT}"; exec node apps/support/server.js'
+  #   healthCheckPath: /healthz
+  #   autoDeployTrigger: checksPass
+  #   buildFilter:
+  #     paths:
+  #       - apps/support/**
+  #       - packages/**
+  #       - prisma/**
+  #       - Dockerfile
+  #       - .dockerignore
+  #       - package.json
+  #       - pnpm-lock.yaml
+  #       - pnpm-workspace.yaml
+  #     ignoredPaths:
+  #       - apps/support/test/**
+  #       - '**/*.md'
+  #   envVars:
+  #     - key: REKEY_SERVICE
+  #       value: support
+  #     - key: PORT
+  #       value: 10000
+  #     - key: HOSTNAME
+  #       value: 0.0.0.0
+  #     - key: REKEY_API_HOSTPORT
+  #       fromService:
+  #         type: web
+  #         name: rekey-api
+  #         property: hostport
+  #     - key: INTERNAL_CALLER_SECRET
+  #       fromService:
+  #         type: web
+  #         name: rekey-api
+  #         envVarKey: INTERNAL_CALLER_SECRET
+  #     # SUPPORT_TRUSTED_PROXIES and SUPPORT_PROXY_SECRET stay unset, like the
+  #     # panel's and portal's proxy settings: see docs/deploy-render.md,
+  #     # "Visitor addresses and per-IP limits".
+  #     # The panel's address. With it the portal offers "Sign in another
+  #     # way" (a passkey, a provider or an email link, through the panel) and
+  #     # links an agent to the panel's Account, Security page, where
+  #     # two-factor sign-in and passkeys are set up. Without it agents sign in
+  #     # with a password only. With a custom domain on the panel, set the
+  #     # panel's address here.
+  #     - key: PANEL_URL
+  #       fromService:
+  #         type: web
+  #         name: rekey-panel
+  #         envVarKey: RENDER_EXTERNAL_URL
+  #
+  # And under rekey-panel's envVars, so the panel shows each Application's
+  # support portal address:
+  #     - key: SUPPORT_PORTAL_URL
+  #       fromService:
+  #         type: web
+  #         name: rekey-support
+  #         envVarKey: RENDER_EXTERNAL_URL

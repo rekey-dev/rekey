@@ -15,7 +15,7 @@ A key pasted into a public repo, a log aggregator, a screenshot, an AI chat — 
 
 Revocation is instant and permanent (`revoked_at` soft-delete; the row is kept for audit). Every request using that key fails with `API_KEY_INVALID` (401) from the next request on.
 
-Via the panel: **Application → API Keys → Revoke** (requires workspace OWNER or ADMIN).
+Via the panel: **your product → Developers → API keys → Revoke** (requires workspace OWNER or ADMIN).
 
 Via the API:
 
@@ -128,7 +128,7 @@ The slug is preserved (`rp_pub_<slug>_<random>`) — only the random tail change
 
 ### Rotate via the panel
 
-**Application → API Keys → Publishable key → Rotate** (workspace OWNER/ADMIN, type the slug to confirm). The card then shows the grace-window deadline.
+**your product → Developers → API keys → Publishable key → Rotate** (workspace OWNER/ADMIN, type the product name to confirm). The card then shows the grace-window deadline.
 
 ### Rotate via the API
 
@@ -145,4 +145,4 @@ There is **one** previous-key slot. Rotating again while a previous key is still
 
 ### If a publishable key is abused
 
-A publishable key grants nothing on its own, so a leak is far lower-severity than a secret-key leak — the worst case is someone else's site driving sign-in/license-verify attempts against your app. Mitigate with the **origin allowlist** (Panel → Application → Access) first; rotate the key if you also want to invalidate the leaked value. Set a **short `graceDays`** if you control all clients (e.g. a single SPA you can redeploy immediately); keep it longer when native installs are in the field.
+A publishable key grants nothing on its own, so a leak is far lower-severity than a secret-key leak. The worst case is someone else's site driving sign-in/license-verify attempts against your app. Mitigate with the **origin allowlist** (Panel → your product → Settings → Allowed origins & IPs) first; rotate the key if you also want to invalidate the leaked value. Set a **short `graceDays`** if you control all clients (e.g. a single SPA you can redeploy immediately); keep it longer when native installs are in the field.

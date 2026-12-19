@@ -72,7 +72,7 @@ const UNCOVERED: ReadonlySet<string> = new Set<string>([
  * have no 2xx *content* schema to check.
  */
 const NON_JSON_SUCCESS: ReadonlySet<string> = new Set<string>([
-  // These three have no 2xx because they have no 2xx code path, not because
+  // These four have no 2xx because they have no 2xx code path, not because
   // nobody got round to modelling one. Each was read to confirm it.
   //
   // The two MCP GETs answer `reply.code(405)` unconditionally: the surface is
@@ -84,6 +84,9 @@ const NON_JSON_SUCCESS: ReadonlySet<string> = new Set<string>([
   // renders an HTML error page. It declares its 302, 400 and 503; there is no
   // JSON success to describe.
   'GET /api/v1/tenant/mcp/oauth/authorize',
+  // A release download only ever 302s to the artefact: electron-updater, or the browser, follows it.
+  'GET /api/v1/releases/feed/download/{token}/{fileName}',
+  'GET /api/v1/releases/download/{token}/{fileName}',
 ]);
 
 /**
@@ -402,8 +405,8 @@ describe('published OpenAPI document', () => {
     expect(operations.length).toBeGreaterThanOrEqual(276);
 
     // Measured over the operations that CAN have a JSON success body. The
-    // three in NON_JSON_SUCCESS have no 2xx code path at all, two answer 405
-    // unconditionally, one only ever redirects, so counting them as
+    // four in NON_JSON_SUCCESS have no 2xx code path at all, two answer 405
+    // unconditionally, two only ever redirect, so counting them as
     // "uncovered" measures the router's shape rather than the document's
     // completeness, and pinned the ratio just under any threshold worth
     // setting. Excluded from the denominator, not waved through: they are
@@ -417,6 +420,6 @@ describe('published OpenAPI document', () => {
 
     // The exemption list is part of the contract. If it grows, that is a
     // decision someone has to make deliberately rather than discover.
-    expect(NON_JSON_SUCCESS.size).toBe(3);
+    expect(NON_JSON_SUCCESS.size).toBe(5);
   });
 });

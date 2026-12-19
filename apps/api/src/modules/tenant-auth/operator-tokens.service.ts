@@ -16,6 +16,8 @@
 import type { TenantApiToken } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
+import { supportPortalOnly } from '../../lib/support-membership.js';
+import { lockMembershipOf } from '../tenant-workspaces/membership-lock.js';
 import {
   generateOperatorToken,
   DEFAULT_OPERATOR_TOKEN_SCOPES,
@@ -95,30 +97,43 @@ export const operatorTokensService = {
       });
     }
 
-    const activeCount = await prisma.tenantApiToken.count({
-      where: { tenantUserId: input.tenantUserId, revokedAt: null },
-    });
-    if (activeCount >= MAX_TOKENS_PER_OPERATOR) {
-      throw new RekeyError({
-        statusCode: 400,
-        code: 'OPERATOR_TOKEN_LIMIT_REACHED',
-        message: `You already have ${MAX_TOKENS_PER_OPERATOR} active personal-access-tokens.`,
-        fix: 'Revoke an unused token before minting a new one.',
-      });
-    }
-
     const { raw, hash, prefix } = generateOperatorToken();
 
-    const token = await prisma.tenantApiToken.create({
-      data: {
-        tenantUserId: input.tenantUserId,
-        tenantId: input.tenantId,
-        name: input.name,
-        tokenPrefix: prefix,
-        tokenHash: hash,
-        scopes,
-        ...(input.expiresAt !== undefined && { expiresAt: input.expiresAt }),
-      },
+    const token = await prisma.$transaction(async (tx) => {
+      // A portal-only account works from a browser session only. The one HTTP
+      // route that mints is already closed to a session whose active
+      // membership is portal-only, and it mints for the active workspace. It
+      // is checked here, where the token is bound to a workspace, so that it
+      // also holds for a caller that names the workspace itself, and under
+      // the membership's lock (`lockMembershipOf`): a conversion to SUPPORT
+      // revokes tokens under the same lock, so a mint either commits before
+      // it and is revoked by it, or waits for it and is refused here.
+      const membership = await lockMembershipOf(tx, input.tenantUserId, input.tenantId);
+      if (membership?.kind === 'SUPPORT') throw supportPortalOnly();
+
+      const activeCount = await tx.tenantApiToken.count({
+        where: { tenantUserId: input.tenantUserId, revokedAt: null },
+      });
+      if (activeCount >= MAX_TOKENS_PER_OPERATOR) {
+        throw new RekeyError({
+          statusCode: 400,
+          code: 'OPERATOR_TOKEN_LIMIT_REACHED',
+          message: `You already have ${MAX_TOKENS_PER_OPERATOR} active personal-access-tokens.`,
+          fix: 'Revoke an unused token before minting a new one.',
+        });
+      }
+
+      return tx.tenantApiToken.create({
+        data: {
+          tenantUserId: input.tenantUserId,
+          tenantId: input.tenantId,
+          name: input.name,
+          tokenPrefix: prefix,
+          tokenHash: hash,
+          scopes,
+          ...(input.expiresAt !== undefined && { expiresAt: input.expiresAt }),
+        },
+      });
     });
 
     return { token: redact(token), rawToken: raw };

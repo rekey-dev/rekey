@@ -31,6 +31,7 @@ import { intersectScopes, patTokenScopes, resolveMembershipScopes } from '../lib
 import type { TenantRole } from '@prisma/client';
 import { RekeyError } from '../lib/error.js';
 import { prisma } from '../lib/prisma.js';
+import { refuseSupportMembership } from '../lib/support-membership.js';
 import { hashOperatorToken, type OperatorTokenScope } from '../lib/operator-token.js';
 import { shouldWriteLastUsed } from '../lib/last-used-throttle.js';
 
@@ -91,9 +92,12 @@ export async function resolveOperatorToken(
       statusCode: 403,
       code: 'TENANT_MEMBERSHIP_REVOKED',
       message: 'The operator behind this token is no longer a member of its workspace.',
-      fix: 'Re-add the operator to the workspace, or mint a fresh token from a workspace they belong to.',
+      fix: 'Mint a fresh token from a workspace the operator belongs to. Removal from a workspace revokes its tokens for good.',
     });
   }
+
+  // A support membership works from a browser session only, never a token.
+  refuseSupportMembership(request, { kind: membership.kind, tenantUserId: user.id, tenantId: token.tenantId }, 'token');
 
   // Strip passwordHash before attaching (mirrors requireTenantSession).
   const { passwordHash, ...publicUser } = user;
@@ -102,6 +106,7 @@ export async function resolveOperatorToken(
   // Use the LIVE role from the DB, not whatever was true at mint time.
   request.tenantRole = membership.role as TenantRole;
   request.tenantMembershipId = membership.id;
+  request.tenantMembershipKind = membership.kind;
   request.operatorTokenScopes = token.scopes;
   // A token can only narrow what its holder may do. "Scopes bound what a
   // token may do. They cannot stand in for whether its holder is still

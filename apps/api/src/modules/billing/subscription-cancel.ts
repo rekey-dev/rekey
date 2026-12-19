@@ -301,7 +301,8 @@ export async function cancelSubscriptionById(
  * tombstone, otherwise the provider keeps charging a vanished user.
  *
  * Cancels immediately (`atPeriodEnd: false`) at the provider for each
- * ACTIVE/PAST_DUE subscription that has a provider-side id. Same
+ * ACTIVE, TRIALING, PAST_DUE or paused (PENDING) subscription that has a
+ * provider-side id. Same
  * `BillingProvider.cancelSubscription` path the portal cancel + dunning
  * exhaustion use. BEST-EFFORT: a provider error must NOT block the
  * delete/erase, we log and continue, so the user is always removed. The
@@ -321,8 +322,9 @@ export async function cancelActiveProviderSubscriptionsForEndUser(args: {
       applicationId: args.application.id,
       endUserId: args.endUserId,
       // TRIALING too: a trial converts into a charge, so leaving one
-      // running at the provider bills a user we have just erased.
-      status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] },
+      // running at the provider bills a user we have just erased. PENDING
+      // with a provider id is paused there, and bills again if resumed.
+      status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'PENDING'] },
       provider: { not: null },
       providerSubId: { not: null },
     },

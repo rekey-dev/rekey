@@ -65,8 +65,8 @@ export function portalCheck(probe: ProbeResult | null): Check {
       id: 'portal',
       provider: null,
       status: 'FAIL',
-      message: 'The portal has not been probed for this Application yet.',
-      fix: 'Run the checks in Panel → Application → Billing → Setup → Checkout page.',
+      message: 'Rekey has not checked the checkout page for this product yet.',
+      fix: 'Run the checks in Panel → your product → Settings → Billing setup → Checkout page.',
     };
   }
   return { id: 'portal', provider: null, status: probe.status, message: probe.message, fix: probe.fix };
@@ -90,7 +90,7 @@ export function providerCheck(
       provider,
       status: 'FAIL',
       message: `The Rekey checkout page cannot take ${what} through ${label(provider)} yet.`,
-      fix: `Keep the provider's page for this Application, or disable ${label(provider)} in Panel → Application → Billing → Setup → Providers so buyers are routed to a provider the page supports.`,
+      fix: `Keep the provider's page for this product, or disable ${label(provider)} in Panel → your product → Settings → Billing setup → Providers so buyers are routed to a provider the page supports.`,
     };
   }
   if (forPreflight && mode === 'test' && environment === 'PRODUCTION') {
@@ -98,8 +98,8 @@ export function providerCheck(
       id: 'provider',
       provider,
       status: 'WARN',
-      message: `This PRODUCTION Application holds sandbox ${label(provider)} credentials. Buyers will see the test-mode banner and no money moves.`,
-      fix: `Add live credentials in Panel → Application → Billing → Setup → Providers when you are ready to charge, and confirm the declared mode of the ${label(provider)} credentials is right.`,
+      message: `This live product has ${label(provider)} test keys. Buyers will see the test-mode banner and no money moves.`,
+      fix: `Add live credentials in Panel → your product → Settings → Billing setup → Providers when you are ready to charge, and confirm the declared mode of the ${label(provider)} credentials is right.`,
     };
   }
   if (forPreflight && mode === 'live' && environment !== 'PRODUCTION') {
@@ -107,8 +107,8 @@ export function providerCheck(
       id: 'provider',
       provider,
       status: 'WARN',
-      message: `This ${environment} Application holds live ${label(provider)} credentials, so its checkouts move real money.`,
-      fix: `Use sandbox credentials for a ${environment} Application, or confirm the declared mode of the ${label(provider)} credentials in Panel → Application → Billing → Setup → Providers.`,
+      message: `This ${environmentWord(environment)} product has live ${label(provider)} keys, so its checkouts move real money.`,
+      fix: `Use test keys for a ${environmentWord(environment)} product, or confirm the declared mode of the ${label(provider)} credentials in Panel → your product → Settings → Billing setup → Providers.`,
     };
   }
   if (forPreflight && !proven) {
@@ -121,11 +121,11 @@ export function providerCheck(
         ? `Rekey has not yet seen these ${modeWord(mode)} ${label(provider)} credentials work: no plan is registered with them, and no checkout, subscription, payment or verified webhook has been recorded since they were saved.`
         : `Rekey has not yet seen these ${modeWord(mode)} ${label(provider)} credentials work: no checkout, subscription, payment or verified webhook has been recorded since they were saved.`,
       fix: registers
-        ? `Register a plan (Panel → Application → Plans → Register) or complete one ${modeWord(mode)} checkout on the provider's page. If either is refused, correct the credentials in Panel → Application → Billing → Setup → Providers.`
-        : `Complete one ${modeWord(mode)} checkout on the provider's page. If it is refused, correct the credentials in Panel → Application → Billing → Setup → Providers.`,
+        ? `Register a plan (Panel → your product → Products and pricing → Plans → Register) or complete one ${modeWord(mode)} checkout on the provider's page. If either is refused, correct the credentials in Panel → your product → Settings → Billing setup → Providers.`
+        : `Complete one ${modeWord(mode)} checkout on the provider's page. If it is refused, correct the credentials in Panel → your product → Settings → Billing setup → Providers.`,
     };
   }
-  return pass('provider', provider, `${label(provider)} can take this Application's checkouts on the Rekey page.`);
+  return pass('provider', provider, `${label(provider)} can take this product's checkouts on the Rekey page.`);
 }
 
 /**
@@ -188,8 +188,8 @@ export async function plansCheck(
       id: 'plans',
       provider,
       status: 'WARN',
-      message: 'There are no plans to sell: this Application has no active plan with a price.',
-      fix: 'Create a plan with a price in Panel → Application → Plans, or reactivate one.',
+      message: 'There are no plans to sell: this product has no active plan with a price.',
+      fix: 'Create a plan with a price in Panel → your product → Products and pricing → Plans, or reactivate one.',
     };
   }
   const readiness = await planCheckoutReadiness(applicationId, plans);
@@ -232,11 +232,11 @@ export function returnOriginsCheck(app: Pick<Application, 'authConfig'>): Check 
       id: 'return_urls',
       provider: null,
       status: 'FAIL',
-      message: 'This Application has no registered origin, so the checkout page cannot send buyers back.',
-      fix: "Set the Application URL (Panel → Application → Auth → Application URL) to your app's origin.",
+      message: 'This product has no Product URL or redirect URL, so the checkout page cannot send buyers back.',
+      fix: "Set the Product URL (Panel → your product → Settings → Sign-in methods → Product URL) to your app's origin.",
     };
   }
-  return pass('return_urls', null, 'The Application has a registered origin for return URLs.');
+  return pass('return_urls', null, 'The product has a Product URL or redirect URL to send buyers back to.');
 }
 
 /** Check 5 (guard): this checkout's own return URLs are on registered origins. */
@@ -260,8 +260,8 @@ export function browserCredentialCheck(provider: BillingProviderName, creds: unk
       id: 'browser_credential',
       provider,
       status: 'FAIL',
-      message: 'The PayPal client ID is missing. It is a public value, sent only to the checkout page for this Application\'s sessions.',
-      fix: 'Enter the Client ID in Panel → Application → Billing → Setup → Providers → PayPal → Edit.',
+      message: 'The PayPal client ID is missing. It is a public value, sent only to the checkout page for this product\'s sessions.',
+      fix: 'Enter the Client ID in Panel → your product → Settings → Billing setup → Providers → PayPal → Edit.',
     };
   }
   if (provider === 'stripe') {
@@ -283,7 +283,7 @@ export function brandingCheck(app: Pick<Application, 'name' | 'portalBranding'>)
       provider: null,
       status: 'WARN',
       message: `Buyers will see "${named ? String(branding.displayName) : app.name}"${logo ? '' : ' and no logo'}.`,
-      fix: 'Set a Display name and Logo URL in Panel → Application → Billing → Portal → Branding.',
+      fix: 'Set a Display name and Logo URL in Panel → your product → Settings → Portal → Branding.',
     };
   }
   return pass('branding', null, 'The checkout page shows your display name and logo.');
@@ -303,15 +303,20 @@ export function cspReportsCheck(probe: ProbeResult | null): Check {
   return pass('csp_reports', null, 'The portal receives CSP reports from the checkout page.');
 }
 
+/** How the panel names a product's environment. */
+function environmentWord(environment: Application['environment']): string {
+  return environment === 'PRODUCTION' ? 'live' : environment.toLowerCase();
+}
+
 function notApplicable(mode: BillingMode): Check[] {
-  const elsewhere = mode === 'live' ? 'PRODUCTION' : 'DEVELOPMENT or STAGING';
+  const elsewhere = mode === 'live' ? 'live' : 'development or staging';
   return [
     {
       id: 'provider',
       provider: null,
       status: 'N/A',
-      message: `This Application holds no ${modeWord(mode)} credentials.`,
-      fix: `Add ${modeWord(mode)} credentials for a provider in Panel → Application → Billing → Setup → Providers, or use your ${elsewhere} Application.`,
+      message: `This product has no ${modeWord(mode)} keys.`,
+      fix: `Add ${modeWord(mode)} keys for a provider in Panel → your product → Settings → Billing setup → Providers, or use your ${elsewhere} product.`,
     },
   ];
 }

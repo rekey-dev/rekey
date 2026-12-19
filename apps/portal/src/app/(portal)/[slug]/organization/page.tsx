@@ -36,10 +36,10 @@ import { SubmitButton } from '@/components/submit-button';
 
 export const dynamic = 'force-dynamic';
 
-const headingCls = 'mb-3 text-sm font-semibold text-[var(--color-fg)]';
+const headingCls = 'mb-3 portal-section-title';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 const inputCls =
-  'w-full min-h-11 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]';
+  'portal-input';
 
 export default async function OrganizationPage({
   params,
@@ -79,18 +79,17 @@ export default async function OrganizationPage({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Organization</h1>
+      <h1 className="portal-title">Team</h1>
       {done && <Banner tone="success">{done}</Banner>}
       {error && <Banner tone="error">{organizationErrorCopy(error)}</Banner>}
 
       <Card>
-        <h2 className={headingCls}>Your organizations</h2>
+        <h2 className={headingCls}>Your teams</h2>
         {organizations === null ? (
-          <p className={mutedCls}>Your organizations could not be loaded right now. Reload the page to try again.</p>
+          <p className={mutedCls}>Your teams could not be loaded right now. Reload the page to try again.</p>
         ) : organizations.length === 0 ? (
           <p className={mutedCls}>
-            An organization lets a team share {appName} and its plan. Create one below, or open an invitation link
-            someone sent you to join theirs.
+            A team lets several people share {appName} and its plan. To join one, open the invitation link you were sent.
           </p>
         ) : (
           <div className="space-y-3">
@@ -102,7 +101,7 @@ export default async function OrganizationPage({
                     <span className="block text-xs text-[var(--color-muted-fg)]">{roleLabel(org.role)}</span>
                   </span>
                   {org.id === activeId ? (
-                    <span className="text-xs font-medium text-[var(--color-fg)]">Active</span>
+                    <span className="rounded-full bg-[var(--color-primary-soft)] px-2 py-0.5 text-xs font-medium text-[var(--color-primary-soft-fg)]">Active</span>
                   ) : (
                     <form action={switchOrganizationAction.bind(null, slug, org.id)}>
                       <SubmitButton variant="secondary" pendingLabel="Switching…" className="text-xs">
@@ -192,7 +191,7 @@ export default async function OrganizationPage({
               <form action={leaveOrganizationAction.bind(null, slug, shown.id)}>
                 <ConfirmSubmit
                   variant="danger"
-                  label="Leave organization"
+                  label="Leave team"
                   triggerName={`Leave ${shown.name}`}
                   title={`Leave ${shown.name}?`}
                   message={`You will lose access to ${shown.name} and anything its plan gives you. To come back you need a new invitation.`}
@@ -266,14 +265,16 @@ export default async function OrganizationPage({
       )}
 
       <Card>
-        <h2 className={headingCls}>Create an organization</h2>
-        <form action={createOrganizationAction.bind(null, slug)} className="space-y-3">
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">Organization name</span>
-            <input name="name" type="text" required maxLength={120} autoComplete="organization" className={inputCls} />
-          </label>
-          <SubmitButton pendingLabel="Creating…">Create organization</SubmitButton>
-        </form>
+        <details open={!organizations || organizations.length === 0}>
+          <summary className="cursor-pointer portal-section-title">Create a team</summary>
+          <form action={createOrganizationAction.bind(null, slug)} className="mt-3 space-y-3">
+            <label className="block space-y-1.5">
+              <span className="portal-label">Team name</span>
+              <input name="name" type="text" required maxLength={120} autoComplete="organization" className={inputCls} />
+            </label>
+            <SubmitButton pendingLabel="Creating…">Create team</SubmitButton>
+          </form>
+        </details>
       </Card>
     </div>
   );

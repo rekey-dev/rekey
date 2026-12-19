@@ -58,6 +58,8 @@ function PreviewItem({ item, label }: { item: RoutingPreviewItem; label: (name: 
         <Badge tone="neutral" mono>{item.plan.slug}</Badge>
         {item.refusal ? (
           <Badge tone="danger" dot>checkout refused</Badge>
+        ) : item.requirement?.met === false ? (
+          <Badge tone="danger" dot>needs {item.requirement.plan.name} first</Badge>
         ) : item.priceFallback ? (
           <Badge tone="warning" dot>default price used</Badge>
         ) : (
@@ -89,7 +91,7 @@ function PreviewItem({ item, label }: { item: RoutingPreviewItem; label: (name: 
               <dt className="text-xs text-[var(--color-muted-fg)]">Price selected first</dt>
               <dd className="text-xs">
                 <span className="font-mono">{item.priceFallback.requested.formatted}</span> in{' '}
-                {item.priceFallback.requested.currency}, which no enabled provider can charge. The buyer is
+                {item.priceFallback.requested.currency}, which no provider that is on can charge. The buyer is
                 told before paying that they will be charged {item.priceFallback.charged.formatted}, and the
                 billing log records it.
               </dd>
@@ -181,7 +183,7 @@ export default async function RoutingPreviewPage({
               A buyer in {countryName(outcome.data.country) ?? outcome.data.country} ({outcome.data.country})
             </h2>
             <p className="max-w-prose text-xs text-[var(--color-muted-fg)]">
-              Local prices on this Application are open to{' '}
+              Local prices on this product are open to{' '}
               {outcome.data.localPrices === 'any' ? 'any country a buyer states' : 'a verified country only'}.{' '}
               <Link href={`/applications/${id}/billing/settings`} className="underline hover:text-[var(--color-fg)]">
                 Change it in Defaults
@@ -192,7 +194,7 @@ export default async function RoutingPreviewPage({
                   {' '}
                   For a named currency nobody can charge, this preview applied:{' '}
                   {UNAVAILABLE_CURRENCY[outcome.data.onUnavailableCurrency].label.toLowerCase()} (
-                  {request.body.onUnavailableCurrency === undefined ? 'this Application’s default' : 'what the request says'}).
+                  {request.body.onUnavailableCurrency === undefined ? 'this product’s default' : 'what the request says'}).
                 </>
               )}
             </p>

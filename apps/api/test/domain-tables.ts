@@ -29,14 +29,22 @@ export const DOMAIN_TABLES = [
   'contact_list_consent_versions',
   'contacts',
   'contact_lists',
+  'app_data_documents',
+  'app_data_collections',
   'webhook_events',
   'coupon_redemptions',
   'coupons',
   'organization_free_tier_claims',
   'usage_records',
   'usage_meters',
+  'lemon_squeezy_import_items',
+  'lemon_squeezy_import_runs',
   'license_activations',
   'licenses',
+  'releases',
+  'release_storage',
+  'release_uploads',
+  'release_manifest_mirrors',
   // Listed BEFORE refresh_tokens and end_users: sessions and activations point
   // at devices (SET NULL), and devices point at end_users (CASCADE).
   'devices',
@@ -93,6 +101,7 @@ export const DOMAIN_TABLES = [
  *                      on a 30s TTL.
  *   signing-keys       active JWT signing key + JWKS snapshot, on a 60s TTL,
  *                      against `signing_keys` rows the TRUNCATE removes.
+ *   license-file-keys  the licence file key sets, on a 60s TTL.
  *   request-log        buffered api_request_logs rows, flushed by a TIMER,
  *                      the in-flight INSERT the TRUNCATE deadlock retry exists
  *                      to survive.
@@ -111,6 +120,7 @@ const RESET_MODULES = [
   '../src/lib/mfa-replay.js',
   '../src/lib/cors-origins.js',
   '../src/lib/signing-keys.js',
+  '../src/lib/license-file-keys.js',
   '../src/lib/request-log.js',
   '../src/lib/dependency-outage.js',
   '../src/modules/oauth/providers/oidc.js',

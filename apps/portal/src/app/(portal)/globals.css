@@ -4,37 +4,37 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Design tokens: same vocabulary as apps/panel (see /design.md), but a
-   NEUTRAL theme, since this surface is customer-facing and carries no Rekey
-   brand colour. The operator's colours override --color-primary,
+/* Design tokens: the panel's vocabulary and graphite neutrals, but a NEUTRAL
+   primary, since this surface is customer-facing and carries no Rekey brand
+   colour. The operator's colours override --color-primary,
    --color-primary-hover, --color-bg and --color-surface on the [slug] layout
    (brandTokens in lib/config.ts). Use via `bg-[var(--color-primary)]` etc.
 
    The light values also apply under [data-scheme='light'], which the layout
-   sets when the operator chose any colour: their brand was picked against a
-   light page, so the dark tokens below never mix with it. */
+   sets when the operator chose any colour or a logo: both were picked
+   against a light page, so the dark tokens below never mix with them. */
 
 :root,
 [data-scheme='light'] {
   color-scheme: light;
 
   /* Primary: neutral near-black. Reserved for CTAs and focus outlines. */
-  --color-primary: #171717;        /* neutral-900 */
-  --color-primary-hover: #404040;  /* neutral-700 */
+  --color-primary: #16161b;
+  --color-primary-hover: #3a3a44;
   --color-primary-fg: #ffffff;
-  --color-primary-soft: #f5f5f5;   /* neutral-100 */
-  --color-primary-soft-fg: #262626;/* neutral-800 */
+  --color-primary-soft: #efeff2;
+  --color-primary-soft-fg: #16161b;
 
-  /* Surfaces: three depth tiers (design.md §2). */
-  --color-bg: #fafafa;             /* neutral-50 */
+  /* Surfaces: three depth tiers, cool graphite like the panel. */
+  --color-bg: #f6f6f8;
   --color-surface: #ffffff;
-  --color-surface-muted: #fafafa;  /* neutral-50 */
-  --color-border: var(--rk-border);
+  --color-surface-muted: #efeff2;
+  --color-border: #e2e2e8;
 
   /* Text (design.md §3). */
   --color-fg: var(--rk-fg);
   --color-muted-fg: var(--rk-muted-fg);
-  --color-faint-fg: #a3a3a3;       /* neutral-400, decoration only */
+  --color-faint-fg: #9a9aa6;       /* decoration only */
 
   /* Semantic status colours: banner and status-badge foregrounds; soft fills
      are derived with color-mix (10% tint) so one token covers text/dot/fill. */
@@ -48,20 +48,20 @@
   :root {
     color-scheme: dark;
 
-    --color-primary: #fafafa;
-    --color-primary-hover: #d4d4d4;
-    --color-primary-fg: #171717;
-    --color-primary-soft: #262626;
-    --color-primary-soft-fg: #f5f5f5;
+    --color-primary: #f4f4f6;
+    --color-primary-hover: #d4d4dc;
+    --color-primary-fg: #08080a;
+    --color-primary-soft: #1f1f27;
+    --color-primary-soft-fg: #f4f4f6;
 
-    --color-bg: #0a0a0a;
-    --color-surface: #171717;
-    --color-surface-muted: #1f1f1f;
-    --color-border: #404040;
+    --color-bg: #08080a;
+    --color-surface: #131318;
+    --color-surface-muted: #1b1b22;
+    --color-border: #2c2c35;
 
-    --color-fg: #f5f5f5;
+    --color-fg: #f4f4f6;
     --color-muted-fg: #a3a3a3;       /* 7.2:1 on the surface */
-    --color-faint-fg: #737373;
+    --color-faint-fg: #6e6e7a;
 
     --color-success: #4ade80;
     --color-warning: #fbbf24;
@@ -70,8 +70,33 @@
   }
 }
 
+[data-scheme='dark'] {
+  color-scheme: dark;
+
+  --color-primary: #f4f4f6;
+  --color-primary-hover: #d4d4dc;
+  --color-primary-fg: #08080a;
+  --color-primary-soft: #1f1f27;
+  --color-primary-soft-fg: #f4f4f6;
+
+  --color-bg: #08080a;
+  --color-surface: #131318;
+  --color-surface-muted: #1b1b22;
+  --color-border: #2c2c35;
+
+  --color-fg: #f4f4f6;
+  --color-muted-fg: #a3a3a3;
+  --color-faint-fg: #6e6e7a;
+
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+  --color-danger-fg: #171717;
+}
+
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
   background: var(--color-bg);
   color: var(--color-fg);
 }
@@ -91,6 +116,7 @@ select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
   outline: var(--rk-focus-width) solid var(--color-primary);
+  outline-color: var(--color-focus, var(--color-primary));
   outline-offset: var(--rk-focus-offset);
 }
 
@@ -98,4 +124,56 @@ textarea:focus-visible,
   .animate-pulse {
     animation: none;
   }
+}
+
+/* Shared pieces every page draws the same way. */
+@layer components {
+  .portal-card {
+    @apply rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[0_1px_2px_rgba(16,16,24,0.04)];
+  }
+  .portal-title {
+    @apply text-xl font-semibold tracking-tight text-[var(--color-fg)];
+  }
+  .portal-section-title {
+    @apply text-sm font-semibold text-[var(--color-fg)];
+  }
+  .portal-label {
+    @apply text-sm font-medium text-[var(--color-fg)];
+  }
+  .portal-input {
+    @apply min-h-11 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-base text-[var(--color-fg)] placeholder:text-[var(--color-faint-fg)] sm:min-h-10 sm:text-sm;
+  }
+  .portal-input:focus-visible {
+    @apply border-[var(--color-focus,var(--color-primary))];
+  }
+  .portal-link {
+    @apply underline decoration-[var(--color-faint-fg)] underline-offset-2 hover:text-[var(--color-fg)] hover:decoration-current;
+  }
+  /* A signed-out page: one card, centred under the brand mark. */
+  .portal-auth {
+    @apply mx-auto w-full max-w-[26rem] space-y-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_1px_2px_rgba(16,16,24,0.04),0_8px_24px_-12px_rgba(16,16,24,0.12)] sm:p-8;
+  }
+}
+
+[data-scheme='dark'] .portal-card,
+[data-scheme='dark'] .portal-auth {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+@media (prefers-color-scheme: dark) {
+  [data-scheme='auto'] .portal-card,
+  [data-scheme='auto'] .portal-auth {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* The section tabs scroll sideways on a phone; the fade says there is more. */
+.portal-tabs {
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+.portal-tabs::-webkit-scrollbar {
+  display: none;
+}
+.portal-tabs[data-at-end] {
+  mask-image: none;
 }

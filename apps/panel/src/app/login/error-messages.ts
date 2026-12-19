@@ -6,17 +6,17 @@ import { API_URL_MISSING_MESSAGES, normalizeErrorCode, UNKNOWN_ERROR_CODE } from
  */
 export const LOGIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ...API_URL_MISSING_MESSAGES,
-  missing: 'Email and password are required.',
+  missing: 'Enter your email and password.',
   // Generic codes the sign-in path can emit. Required entries now that an
   // unrecognised ?error= renders nothing at all.
   RATE_LIMITED: 'Too many attempts. Wait a minute and try again.',
-  INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
+  INTERNAL_ERROR: 'Something went wrong on the server. Try again.',
   INVALID_CREDENTIALS: 'Email or password is incorrect.',
-  NO_TENANT_MEMBERSHIPS: 'Your account has no workspace memberships. Ask an owner for an invite.',
-  PASSKEY_UNKNOWN: 'No operator account matches that passkey. Register it first under Account → Passkeys.',
+  NO_TENANT_MEMBERSHIPS: 'Your account is not in any workspace. Ask a workspace owner or admin to invite you.',
+  PASSKEY_UNKNOWN: 'That passkey is not registered to an account here. Sign in another way, then add it under Account, Passkeys.',
   PASSKEY_AUTHENTICATION_FAILED: 'Passkey sign-in did not verify. Try again.',
-  PASSKEY_RESPONSE_INVALID: 'The browser returned an invalid passkey response. Retry.',
-  WEBAUTHN_NOT_CONFIGURED: 'Passkey sign-in is not enabled on this deployment.',
+  PASSKEY_RESPONSE_INVALID: 'Your browser sent back a passkey response that could not be read. Try again.',
+  WEBAUTHN_NOT_CONFIGURED: 'Passkey sign-in is not set up on this deployment.',
   // The one an operator hits after a *successful* authentication: the account
   // is real, the password was right, and this deployment simply has not let
   // them in. Reported externally as rekey-dev/rekey#19, where it rendered
@@ -35,10 +35,10 @@ export const LOGIN_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   OPERATOR_INVITE_INVALID: 'That invitation is no longer valid. Ask whoever invited you to send it again.',
   OPERATOR_INVITE_EXPIRED: 'That invitation has expired. Ask whoever invited you to send it again.',
   OPERATOR_INVITE_USED: 'That invitation was already used. Sign in instead.',
-  OAUTH_PROVIDER_NOT_CONFIGURED: 'That sign-in provider is not enabled on this deployment.',
+  OAUTH_PROVIDER_NOT_CONFIGURED: 'That sign-in provider is not set up on this deployment.',
   OAUTH_PROVIDER_UNKNOWN: 'Unknown sign-in provider.',
-  OAUTH_EMAIL_NOT_VERIFIED: 'Your provider account email is not verified. Verify it at the provider, then retry.',
-  OAUTH_NO_EMAIL: 'Your provider account did not share an email. Grant email access, then retry.',
+  OAUTH_EMAIL_NOT_VERIFIED: 'The email on your account with that provider is not verified. Verify it there, then try again.',
+  OAUTH_NO_EMAIL: 'The provider did not share your email address. Allow email access when it asks, then try again.',
   oauth_state: 'Sign-in session expired or could not be verified. Please try again.',
   oauth_no_code: 'The provider sent you back without an authorization code. Start the sign-in again.',
   oauth_no_state: 'That sign-in link is missing its state value. Start the sign-in again.',

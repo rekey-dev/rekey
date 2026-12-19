@@ -16,6 +16,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { licensesService } from './licenses.service.js';
 import { licensesSelfService } from './licenses-self.service.js';
+import { isDeviceBlocked, issueLicenseFile, refreshLicenseFile } from './license-file.service.js';
 import { requirePublishableOrSecretKey, requireScope, requireScopeByMethod } from '../../middleware/api-key-auth.js';
 import { requireBillingEnabled } from '../../middleware/billing-enabled.js';
 import { requireUserSession } from '../../middleware/user-session.js';
@@ -30,10 +31,24 @@ const VerifyBody = z.object({
   label: z.string().min(1).max(120).optional(),
 });
 
-const DeactivateBody = z.object({
+const KeyAndMachineBody = z.object({
   key: z.string().min(1).max(256),
   machineFingerprint: z.string().min(1).max(256),
 });
+
+const PUBLIC_LICENSE_ERRORS = {
+  400: 'VALIDATION_ERROR: the body failed schema validation.',
+  401:
+    'API_KEY_MISSING / API_KEY_INVALID: the secret key is missing, malformed, or ' +
+    'unknown/revoked/expired; or PUBLISHABLE_KEY_INVALID: the publishable key is ' +
+    'unknown or has rotated out.',
+  403:
+    "IP_NOT_ALLOWED: caller IP outside the secret key's allowlist; or " +
+    "ORIGIN_NOT_ALLOWED: the Origin is outside the publishable key's CORS allowlist; " +
+    'or BILLING_DISABLED: billing is not enabled for this application; or ' +
+    'API_KEY_SCOPE_INSUFFICIENT: the secret key lacks the `billing:write` scope.',
+  429: 'RATE_LIMITED: too many requests. Honour the Retry-After header.',
+} as const;
 
 export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> {
   // A desktop/client app verifies its own license at startup with no backend,
@@ -60,8 +75,11 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
         tags: ['Public · Licenses'],
         summary: 'Verify a license key + record an activation for this machine',
         description:
-          'Returns { ok, license?, reason? }. `ok=false` is intentional for invalid licenses, ' +
-          'the customer\'s software loops on this and we want a deterministic body, not an HTTP error.',
+          'Returns { ok, license?, licenseFile?, reason? }. `ok=false` is intentional for invalid licenses, ' +
+          'the customer\'s software loops on this and we want a deterministic body, not an HTTP error. ' +
+          'On `ok=true`, `licenseFile` is a signed offline licence file bound to this machine; keep it ' +
+          'and renew it with /refresh before its `leaseUntil`. It is absent when an operator blocked ' +
+          'this machine, or when the server could not sign one.',
         security: [{ apiKey: [] }, { publishableKey: [] }],
         body: {
           type: 'object',
@@ -77,19 +95,7 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
           // revoked/seats-exhausted license; `ok: false` + `reason` IS the
           // deterministic failure body the description promises.
           200: ok(ref('LicenseVerifyResult'), 'Verification outcome, check `ok` before `license`.'),
-          ...errs({
-            400: 'VALIDATION_ERROR: the body failed schema validation.',
-            401:
-              'API_KEY_MISSING / API_KEY_INVALID: the secret key is missing, malformed, or ' +
-              'unknown/revoked/expired; or PUBLISHABLE_KEY_INVALID: the publishable key is ' +
-              'unknown or has rotated out.',
-            403:
-              "IP_NOT_ALLOWED: caller IP outside the secret key's allowlist; or " +
-              "ORIGIN_NOT_ALLOWED: the Origin is outside the publishable key's CORS allowlist; " +
-              'or BILLING_DISABLED: billing is not enabled for this application; or ' +
-              'API_KEY_SCOPE_INSUFFICIENT: the secret key lacks the `billing:write` scope.',
-            429: 'RATE_LIMITED: too many requests. Honour the Retry-After header.',
-          }),
+          ...errs(PUBLIC_LICENSE_ERRORS),
         },
       },
     },
@@ -100,6 +106,57 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
         rawKey: body.key,
         machineFingerprint: body.machineFingerprint,
         ...(body.label !== undefined && { label: body.label }),
+      });
+      if (!result.ok) return { success: true, data: result };
+      if (await isDeviceBlocked(result.license!.applicationId, body.machineFingerprint)) {
+        return { success: true, data: result };
+      }
+      // The seat is already taken, so a signing failure must not turn a valid
+      // licence into a 500 for callers that never read the file.
+      try {
+        const licenseFile = await issueLicenseFile(result.license!, body.machineFingerprint);
+        return { success: true, data: { ...result, licenseFile } };
+      } catch (err) {
+        req.log.error({ err }, 'licence file signing failed; verify answered without a file');
+        return { success: true, data: result };
+      }
+    },
+  );
+
+  app.post(
+    '/refresh',
+    {
+      config: { rateLimit: LICENSE_RATE_LIMIT },
+      schema: {
+        tags: ['Public · Licenses'],
+        summary: 'Get a new offline licence file for a machine that holds a seat',
+        description:
+          'Signs a fresh licence file with a new lease. Never takes a seat: the machine must have ' +
+          'activated through /verify and not released its seat since, otherwise `ok=false` with ' +
+          '`reason: "not_activated"`. A revoked, expired or suspended licence gets no file, so the ' +
+          'lease is the longest a device keeps working after losing its licence. Same deterministic ' +
+          'body as /verify, never an HTTP error for an invalid licence.',
+        security: [{ apiKey: [] }, { publishableKey: [] }],
+        body: {
+          type: 'object',
+          required: ['key', 'machineFingerprint'],
+          properties: {
+            key: { type: 'string', minLength: 1, maxLength: 256 },
+            machineFingerprint: { type: 'string', minLength: 1, maxLength: 256 },
+          },
+        },
+        response: {
+          200: ok(ref('LicenseRefreshResult'), 'Outcome, check `ok` before `licenseFile`.'),
+          ...errs(PUBLIC_LICENSE_ERRORS),
+        },
+      },
+    },
+    async (req) => {
+      const body = KeyAndMachineBody.parse(req.body);
+      const result = await refreshLicenseFile({
+        applicationId: req.application!.id,
+        rawKey: body.key,
+        machineFingerprint: body.machineFingerprint,
       });
       return { success: true, data: result };
     },
@@ -146,7 +203,7 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
       },
     },
     async (req) => {
-      const body = DeactivateBody.parse(req.body);
+      const body = KeyAndMachineBody.parse(req.body);
       const result = await licensesService.deactivate({
         applicationId: req.application!.id,
         rawKey: body.key,

@@ -25,6 +25,12 @@ vi.mock('@/components/Link', () => ({
     createElement('a', { href, className }, children as never),
 }));
 
+const cookieJar: Record<string, string> = {};
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: (name: string) => (name in cookieJar ? { name, value: cookieJar[name] } : undefined) }),
+}));
+let template = 'blank';
+
 vi.mock('@/lib/api', async () => {
   const busy = await import('@/lib/api-busy');
   class PanelApiError extends Error {
@@ -45,6 +51,7 @@ vi.mock('@/lib/api', async () => {
       activeUsers: { d1: 1, d7: 2, d30: 5 },
       activitySeries: [{ date: '2026-09-29', count: 1 }],
     },
+    '/setup-progress': { hasCustomer: true, hasSucceededPayment: false, hasLicenseActivation: false, hasRelease: false },
     '/api-keys': [],
     '/webhooks': { items: [], page: { total: 0, limit: 25, offset: 0 } },
     '/email-config': { transport: 'none' },
@@ -68,6 +75,7 @@ vi.mock('@/lib/api', async () => {
       billingConfig: { enabled: billingEnabled, currency: 'USD' },
       oauthConfig: {},
       access: { level: 'read', scopes: scopes ?? ALL_SCOPES },
+      productTemplate: template,
     }),
     api: async ({ path }: { path: string }) => {
       const suffix = path.replace(/^\/api\/v1\/tenant\/applications\/app_1/, '');
@@ -93,12 +101,22 @@ beforeEach(() => {
   billingEnabled = true;
   failWith = null;
   for (const k of Object.keys(overrides)) delete overrides[k];
+  for (const k of Object.keys(cookieJar)) delete cookieJar[k];
+  template = 'blank';
 });
 
 describe('Application Overview', () => {
   it('an unrestricted caller reads everything and sees real counts', async () => {
     const html = await renderOverview();
-    expect(calls.sort()).toEqual(['/api-keys', '/billing-credentials', '/email-config', '/plans', '/stats', '/webhooks']);
+    expect(calls.sort()).toEqual([
+      '/api-keys',
+      '/billing-credentials',
+      '/email-config',
+      '/plans',
+      '/setup-progress',
+      '/stats',
+      '/webhooks',
+    ]);
     expect(text(html)).toContain('0 active');
     expect(text(html)).not.toContain('not visible to your role');
   });
@@ -106,7 +124,7 @@ describe('Application Overview', () => {
   it('never asks for, or claims, what the caller cannot read', async () => {
     scopes = ['overview:read', 'end-users:read'];
     const html = await renderOverview();
-    expect(calls).toEqual(['/stats']);
+    expect(calls.sort()).toEqual(['/setup-progress', '/stats']);
     expect(text(html)).not.toMatch(/API keys\s+\S*\s*0 active/);
     expect(text(html)).not.toContain('0 active');
     expect(text(html).match(/not visible to your role/g)?.length).toBe(8);
@@ -121,6 +139,7 @@ describe('Application Overview', () => {
     scopes = ['developer:read'];
     const html = await renderOverview();
     expect(calls).not.toContain('/stats');
+    expect(calls).not.toContain('/setup-progress');
     expect(text(html)).toContain('Numbers are not visible to your role');
   });
 
@@ -141,11 +160,28 @@ describe('Application Overview', () => {
     expect(text(html)).toMatch(/API keys\s+could not be read/);
   });
 
-  it('hides Quick start once there is an active key and a user', async () => {
+  it('hides the setup checklist once every step is ticked', async () => {
     const before = await renderOverview();
-    expect(text(before)).toContain('Quick start');
+    expect(text(before)).toContain('Set up your product');
     overrides['/api-keys'] = [{ id: 'k', revokedAt: null }];
     const after = await renderOverview();
-    expect(text(after)).not.toContain('Quick start');
+    expect(text(after)).not.toContain('Set up your product');
+  });
+
+  it('renders the setup checklist, or its dismissal, on the server so it does not shift the page in after load', async () => {
+    expect(text(await renderOverview())).toContain('Create an API key');
+    cookieJar['rekey.setup.dismissed.app_1'] = '1';
+    const dismissed = text(await renderOverview());
+    expect(dismissed).not.toContain('Create an API key');
+    expect(dismissed).toContain('Show the setup checklist');
+  });
+
+  it('says steps were left out when the role cannot see them all', async () => {
+    template = 'desktop';
+    scopes = ['overview:read'];
+    const html = text(await renderOverview());
+    expect(html).toContain('Add your first release');
+    expect(html).not.toContain('Connect a payment provider');
+    expect(html).toContain('Steps your role cannot see are left out.');
   });
 });

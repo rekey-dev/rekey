@@ -1,7 +1,8 @@
-import type { Plan } from '@prisma/client';
+import type { Plan, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { WITH_DEFAULT_PRICE, withDefaultPrice } from '../plans/default-price.js';
+import { defaultPlanHasRequirement } from '../plans/plan-requirement.js';
 
 /**
  * Whether a plan charges nothing at all: no flat price and no metered one.
@@ -27,7 +28,7 @@ export function freePlanNotFree(slug: string, attempt: 'nominate' | 'activate'):
     message:
       attempt === 'nominate'
         ? `Plan "${slug}" charges money, so it cannot be the free tier every signed-in user gets.`
-        : `The Application's default plan "${slug}" is not free, so it cannot be self-activated.`,
+        : `Plan "${slug}" is not free, so it cannot be self-activated.`,
     fix:
       attempt === 'nominate'
         ? 'Nominate a plan whose `isFree` is true (one with no `price` that is not a USAGE plan), or pass null to have no free tier. Buyers of a priced plan go through POST /api/v1/billing/checkout.'
@@ -54,4 +55,17 @@ export async function assertNominatableFreePlan(applicationId: string, slug: str
     });
   }
   if (!costsNothing(plan)) throw freePlanNotFree(slug, 'nominate');
+}
+
+/**
+ * Refuse a default plan that can only be bought after another plan. Read under
+ * the Application row lock the nomination holds, which a requirement write
+ * waits for, so the two cannot pass each other.
+ *
+ * @example
+ * await assertDefaultPlanHasNoRequirement(tx, application.id, 'free');
+ */
+export async function assertDefaultPlanHasNoRequirement(tx: Prisma.TransactionClient, applicationId: string, slug: string): Promise<void> {
+  const required = await tx.plan.findFirst({ where: { applicationId, slug, requiresPlanId: { not: null } }, select: { id: true } });
+  if (required) throw defaultPlanHasRequirement(applicationId, slug, 'nominate');
 }

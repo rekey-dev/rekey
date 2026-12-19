@@ -38,6 +38,30 @@ export const env = createEnv({
     LOG_ARCHIVE_S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     LOG_ARCHIVE_S3_PREFIX: z.string().max(200).optional(),
 
+    // Optional managed storage for release installers: one S3-compatible
+    // bucket (Cloudflare R2 or AWS S3) for the whole deployment, so an
+    // operator can upload an installer through Rekey without a bucket of
+    // their own. Endpoint, bucket and both keys together, or none; validated
+    // as a set in modules/releases/managed-release-storage.ts. The bucket is
+    // private. Off unless configured.
+    RELEASE_STORAGE_S3_ENDPOINT: z.string().url().optional(),
+    RELEASE_STORAGE_S3_BUCKET: z.string().min(3).max(63).optional(),
+    RELEASE_STORAGE_S3_REGION: z.string().min(1).optional(),
+    RELEASE_STORAGE_S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+    RELEASE_STORAGE_S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+    // A second, PUBLIC bucket that the signed manifest and changelog are
+    // copied to, and the public address it is served from. Both or neither,
+    // and only with the bucket above. Never the same bucket: a public
+    // manifest bucket that also held installers would publish them.
+    RELEASE_STORAGE_MANIFEST_BUCKET: z.string().min(3).max(63).optional(),
+    RELEASE_STORAGE_MANIFEST_PUBLIC_URL: z.string().url().optional(),
+    // Largest single upload. Also bounds the one read Rekey makes of each
+    // upload to check its SHA-512. 5 GiB is the largest object S3 copies in
+    // one request.
+    RELEASE_STORAGE_MAX_FILE_BYTES: z.coerce.number().int().min(1).max(5 * 1024 ** 3).default(2 * 1024 ** 3),
+    // Total bytes one Application may hold in the managed bucket.
+    RELEASE_STORAGE_MAX_APPLICATION_BYTES: z.coerce.number().int().min(1).default(10 * 1024 ** 3),
+
     // Session lifetimes. Access tokens are short-lived JWTs that a client
     // renews with its refresh token; refresh tokens are opaque, rotated on
     // every use and SLIDING (each rotation issues a fresh full window), so a
@@ -88,6 +112,15 @@ export const env = createEnv({
     // RATE_LIMIT_MAX, so raising this does not loosen what one address may do.
     RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+    // Billing webhook ingress, per sending IP. Its own budget because the
+    // sender is a server delivering every subscription change of a whole
+    // customer base from one address, not a browser: at RATE_LIMIT_MAX an
+    // external billing system syncing 100,000 subscribers would need a day.
+    // 1200 a window is 20 a second, and like the other budgets it is never
+    // below RATE_LIMIT_MAX when left unset, so a deployment that had raised
+    // that for its webhooks keeps the headroom. Each request still has to
+    // carry a valid signature to do anything.
+    RATE_LIMIT_BILLING_WEBHOOK_MAX: z.coerce.number().int().positive().optional(),
     RATE_LIMIT_AUTHENTICATED_MAX: z.coerce.number().int().positive().optional(),
     RATE_LIMIT_API_KEY_MAX: z.coerce.number().int().positive().optional(),
     RATE_LIMIT_AUTH_CEILING_MAX: z.coerce.number().int().positive().optional(),
@@ -132,6 +165,14 @@ export const env = createEnv({
       .union([z.literal('true'), z.literal('false'), z.literal('')])
       .optional()
       .transform((v) => v === 'true'),
+    // The deployment-wide rollups under /api/v1/admin/metrics (overview,
+    // services, retention, locked-accounts and the rest of
+    // modules/admin-deployment-metrics). Off unless `true`: nothing in Rekey
+    // calls them, so they are mounted only for an operator who reads them.
+    ADMIN_DEPLOYMENT_METRICS_ENABLED: z
+      .union([z.literal('true'), z.literal('false'), z.literal('')])
+      .optional()
+      .transform((v) => v === 'true'),
     // The hourly analytics rollup (modules/analytics/rollup). On unless set to
     // `false`: without it the Insights page can only answer the last 63 days
     // and loses a day of per-day history every day. See docs/analytics.md.
@@ -153,6 +194,10 @@ export const env = createEnv({
     // 1000, sized when a key only had 100, and ingestion is the hottest
     // server-to-server path, so it must not be the tighter of the two.
     RATE_LIMIT_USAGE_MAX: z.coerce.number().int().positive().optional(),
+    // End-user sign-ups a minute one secret key may make without naming the
+    // visitor in X-Rekey-Client-Ip (default 120). A key that names the visitor
+    // is held per visitor instead, at 10 a minute.
+    RATE_LIMIT_SIGN_UP_KEY_MAX: z.coerce.number().int().positive().optional(),
 
     DATABASE_URL: z.string().url(),
 

@@ -5,6 +5,7 @@ import { getMe } from '@/lib/api';
 import { Banner } from '@/components/Banner';
 import { PageHeader } from '@/components/PageHeader';
 import { CONFIRM_SEND_ERRORS } from '@/lib/confirm-email-errors';
+import { isSupportAgent } from '@/lib/workspace-member';
 
 export const metadata: Metadata = { title: 'Confirm your email · Rekey' };
 
@@ -32,9 +33,15 @@ export default async function ConfirmEmailSentPage({
         </Banner>
       )}
       <p className="text-sm">
-        <Link href="/applications" className="underline">
-          Back to Applications
-        </Link>
+        {isSupportAgent(me) ? (
+          <Link href="/account/security" className="underline">
+            Back to your account
+          </Link>
+        ) : (
+          <Link href="/applications" className="underline">
+            Back to products
+          </Link>
+        )}
       </p>
     </section>
   );

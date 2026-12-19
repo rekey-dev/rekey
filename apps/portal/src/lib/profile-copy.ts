@@ -104,7 +104,7 @@ export function deleteAccountErrorCopy(code: string, appName: string): string {
     case 'MFA_CODE_REUSED':
       return 'That code was already used. Wait for the next code from your app, then try again.';
     case 'EMAIL_CODE_REQUIRED':
-      return 'This account has no password and no two-factor authentication, so confirm the deletion with an emailed code: choose Email me a code first.';
+      return 'This account has no password and no two-factor, so confirm the deletion with an emailed code: choose Email me a code first.';
     case 'EMAIL_CODE_INVALID':
       return 'That code is wrong or no longer works, so your account was not deleted. Ask for a new code and enter the one in the newest email.';
     case 'EMAIL_CODE_NOT_ACCEPTED':

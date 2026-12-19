@@ -137,7 +137,7 @@ describe('the security page', () => {
     expect(html).toContain('At least 8 characters.');
     expect(html).toContain('Changing your password signs you out everywhere, here included.');
     expect(html).toContain('You have 7 backup codes left.');
-    expect(html).toContain('aria-label="Turn off two-factor authentication"');
+    expect(html).toContain('aria-label="Turn off two-factor"');
     expect(html).toContain('Chrome on macOS');
     expect(html).toContain('Last active 3 Nov 2026 · IP address 203.0.113.9');
     expect(html).toContain('aria-label="Sign out Chrome on macOS, last active 3 Nov 2026"');
@@ -162,7 +162,7 @@ describe('the security page', () => {
   it('says two-factor cannot be turned off when the application requires it, and offers no button', async () => {
     pageApi({ 'GET /api/v1/auth/mfa/status': () => ok({ enabled: true, remainingBackupCodes: 10, policy: 'required' }) });
     const html = await render();
-    expect(html).toContain('Acme Desktop requires two-factor authentication, so it cannot be turned off.');
+    expect(html).toContain('Acme Desktop requires two-factor, so it cannot be turned off.');
     expect(html).not.toContain('Turn off two-factor');
   });
 
@@ -171,7 +171,7 @@ describe('the security page', () => {
     expect(await render()).toContain('Start setup');
     vi.restoreAllMocks();
     pageApi({ 'GET /api/v1/auth/mfa/status': () => ok({ enabled: false, remainingBackupCodes: null, policy: 'off' }) });
-    expect(await render()).not.toContain('Two-factor authentication');
+    expect(await render()).not.toContain('Two-factor');
   });
 
   it('says the account signs in by link when the application has no password sign-in', async () => {

@@ -203,6 +203,17 @@ function inList(list: BlockList, ip: string): boolean {
   return f !== null && list.check(ip, f);
 }
 
+/**
+ * A private, loopback or link-local address: never a sender on the internet,
+ * so a request from one came through something on this host or network.
+ *
+ * @example
+ * isPrivateAddress('::ffff:10.0.0.5'); // true
+ */
+export function isPrivateAddress(ip: string): boolean {
+  return inList(PRIVATE, normalizeIp(ip));
+}
+
 function buildInternalList(entries: string[]): BlockList {
   const list = new BlockList();
   for (const entry of entries) {

@@ -20,12 +20,16 @@ import type { CredentialField, ProviderModule } from './module-types.js';
 import { stripeModule } from './modules/stripe/index.js';
 import { razorpayModule } from './modules/razorpay/index.js';
 import { paypalModule } from './modules/paypal/index.js';
+import { tebexModule } from './modules/tebex/index.js';
+import { dodoModule } from './modules/dodo/index.js';
 import { externalModule } from './modules/external/index.js';
 
 const modules = new Map<string, ProviderModule>([
   [stripeModule.name, stripeModule],
   [razorpayModule.name, razorpayModule],
   [paypalModule.name, paypalModule],
+  [tebexModule.name, tebexModule],
+  [dodoModule.name, dodoModule],
   // Inbound only: an operator's own billing system posting what it sold.
   [externalModule.name, externalModule],
 ]);
@@ -116,6 +120,8 @@ export interface ProviderDescriptorInfo {
  * internals" contract is pinned in one place.
  */
 export function providerDescriptor(module: ProviderModule): ProviderDescriptorInfo {
+  // Server-side only: the appliers read it, and no client decides anything by it.
+  const { chargesExactPrice: _serverOnly, registersEveryPrice: _registration, ...capabilities } = module.capabilities;
   return {
     name: module.name,
     label: module.display.label,
@@ -124,7 +130,7 @@ export function providerDescriptor(module: ProviderModule): ProviderDescriptorIn
     supportedCurrencies: module.display.supportedCurrencies,
     preselectedCurrencies: module.display.preselectedCurrencies,
     priority: module.display.priority,
-    capabilities: module.capabilities,
+    capabilities,
     credentialFields: module.credentialSchema.map((f) => ({
       key: f.key,
       label: f.label,

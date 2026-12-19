@@ -35,7 +35,7 @@ export function EngagementTiles({
   const browsers = new Set(sources.map((s) => s.browser).filter(Boolean)).size;
   const countries = new Set(sources.map((s) => s.country).filter(Boolean)).size;
   const factors = [
-    security.mfaEnabled ? 'MFA on' : 'MFA off',
+    security.mfaEnabled ? 'Two-step sign-in on' : 'Two-step sign-in off',
     security.passkeys > 0 ? plural(security.passkeys, 'passkey') : null,
     ...security.oauthProviders.map((p) => `${p[0]!.toUpperCase()}${p.slice(1)} linked`),
   ].filter(Boolean);
@@ -68,8 +68,8 @@ export function EngagementTiles({
       />
       <StatTile
         title="Security"
-        value={security.mfaEnabled ? 'MFA on' : 'MFA off'}
-        footer={factors.slice(1).join(' · ') || 'no passkeys or linked providers'}
+        value={security.mfaEnabled ? 'Two-step sign-in on' : 'Two-step sign-in off'}
+        footer={factors.slice(1).join(' · ') || 'no passkeys or linked sign-in accounts'}
         href={`${base}/security`}
       />
     </div>
@@ -127,7 +127,7 @@ export function SignInSources({
       {insights === null ? (
         <EmptyState variant="inline" title="Sessions could not be read" description="Reload to try again." />
       ) : insights.sources.length === 0 ? (
-        <EmptyState variant="inline" title="No sessions yet" description="This user has not signed in since sessions were recorded." />
+        <EmptyState variant="inline" title="No sessions yet" description="This customer has not signed in since sessions were recorded." />
       ) : (
         <Card padded={false}>
           <ul className="divide-y divide-[var(--color-border)]">

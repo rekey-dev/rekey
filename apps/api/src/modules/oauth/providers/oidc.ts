@@ -15,6 +15,7 @@ import { decodeJwtPayload, emailFromClaims, fetchJsonWithTimeout } from './_oaut
 import { assertSafeUrlResolved, pinnedFetchInit } from '../../../lib/ssrf-guard.js';
 import { RekeyError } from '../../../lib/error.js';
 import type {
+  AccessTokenIdentityInput,
   BuildAuthUrlInput,
   ExchangeInput,
   OAuthIdentityResult,
@@ -344,5 +345,102 @@ export class OidcProvider implements OAuthProvider {
     }
 
     throw new Error('OIDC: token response missing id_token and discovery has no userinfo_endpoint');
+  }
+
+  /**
+   * Ask the issuer's UserInfo endpoint whose access token this is.
+   *
+   * The token is opaque here and is never parsed for identity: the issuer's
+   * answer is the only thing believed. Three rules are stricter than the code
+   * exchange above, because that one starts from a code minted for this
+   * client and this one starts from a bearer token of unknown origin:
+   *
+   *   - the answer must name a party in `audiences`, since UserInfo vouches
+   *     for every token the issuer minted, whoever it was minted for;
+   *   - `email` is the `email` claim or nothing. `preferred_username` is
+   *     often user-editable, and an address-shaped one must not link;
+   *   - nothing the issuer says is passed on to the caller.
+   */
+  async identityFromAccessToken(input: AccessTokenIdentityInput): Promise<OAuthIdentityResult> {
+    if (!input.config.issuerUrl) {
+      throw new Error('OIDC provider requires `issuerUrl` in the config.');
+    }
+    // A timeout, a refused connection or a broken discovery document is the
+    // issuer being unavailable, which the caller can retry. Left as a bare
+    // Error it would surface as an unexplained 500.
+    const unreachable = (): never => {
+      throw new RekeyError({
+        statusCode: 502,
+        code: 'OAUTH_USERINFO_FAILED',
+        message: 'The identity provider could not be asked about the access token.',
+        fix: 'Retry shortly. If it persists, check that the issuer is reachable from this deployment.',
+      });
+    };
+    const doc = await discover(input.config.issuerUrl).catch((e: unknown) => {
+      // The SSRF guard's own refusal says what is wrong with the URL; keep it.
+      if (e instanceof RekeyError) throw e;
+      return unreachable();
+    });
+    const userinfoEndpoint = doc.userinfo_endpoint;
+    if (!userinfoEndpoint) {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'OAUTH_TOKEN_EXCHANGE_UNSUPPORTED',
+        message: 'The identity provider publishes no UserInfo endpoint, so an access token cannot be checked.',
+        fix: 'Use the authorization code flow, or have the issuer advertise `userinfo_endpoint` in its discovery document.',
+      });
+    }
+    const res = await (async () =>
+      fetchJsonWithTimeout(userinfoEndpoint, {
+        headers: { Authorization: `Bearer ${input.accessToken}`, Accept: 'application/json' },
+        redirect: 'error',
+        ...pinnedFetchInit(await assertSafeUrlResolved(userinfoEndpoint)),
+      }))().catch((e: unknown) => {
+      // The SSRF guard's own refusal says what is wrong with the URL; keep it.
+      if (e instanceof RekeyError) throw e;
+      return unreachable();
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new RekeyError({
+        statusCode: 401,
+        code: 'OAUTH_ACCESS_TOKEN_REJECTED',
+        message: 'The identity provider did not accept the access token.',
+        fix: 'Sign in with the identity provider again and exchange the new access token.',
+      });
+    }
+    if (!res.ok) {
+      throw new RekeyError({
+        statusCode: 502,
+        code: 'OAUTH_USERINFO_FAILED',
+        message: `The identity provider could not be asked about the access token (HTTP ${res.status}).`,
+        fix: 'Retry shortly. If it persists, check that the issuer is reachable from this deployment.',
+      });
+    }
+    const data = (res.data ?? {}) as Record<string, unknown>;
+    const sub = data['sub'];
+    if (typeof sub !== 'string' || sub.length === 0) refuseIdentity('carries no subject');
+
+    // Who the token was issued TO outranks who it is FOR: `aud` is often an
+    // API shared by every client of the issuer, so it is consulted only when
+    // the answer names no client at all.
+    const strings = (values: unknown[]): string[] => values.flat().filter((v): v is string => typeof v === 'string');
+    const issuedTo = strings([data['azp'], data['client_id']]);
+    const named = issuedTo.length > 0 ? issuedTo : strings([data['aud']]);
+    if (!named.some((party) => input.audiences.includes(party))) {
+      throw new RekeyError({
+        statusCode: 401,
+        code: 'OAUTH_ACCESS_TOKEN_AUDIENCE',
+        message: 'The access token was not issued to a party this Application accepts tokens from.',
+        fix: 'The UserInfo response must say who the token was issued to (`azp` or `client_id`; `aud` only when neither is present), and that value must be listed in `tokenExchangeAudiences` for this provider.',
+      });
+    }
+    const email = typeof data['email'] === 'string' && data['email'].length > 0 ? data['email'] : null;
+    return {
+      providerAccountId: sub,
+      email,
+      emailVerified: email !== null && data['email_verified'] === true,
+      // Anything but `true` or silence is the issuer declining to vouch.
+      ...(data['email_verified'] !== undefined && data['email_verified'] !== true && { emailVerifiedDenied: true as const }),
+    };
   }
 }

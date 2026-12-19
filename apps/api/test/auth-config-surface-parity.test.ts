@@ -59,9 +59,7 @@ const NOT_PATCHABLE: Record<string, string> = {
   // `webauthn` ({ rpId, rpOrigins, rpName }) is required before any passkey
   // ceremony can run, and no operator surface can set it: not this route, not
   // the panel, not MCP. So `methods: ['passkey']` is settable and then every
-  // ceremony fails with WEBAUTHN_NOT_CONFIGURED, whose own `fix` string reads
-  // "Set `authConfig.webauthn` ... (Panel → Application → Auth)", an
-  // instruction that cannot be followed, because that page has no such field.
+  // ceremony fails with WEBAUTHN_NOT_CONFIGURED, whose `fix` string says so.
   //
   // Making passkeys reachable is a feature (route + panel form + validation of
   // rpId against rpOrigins), not a one-line allowlist entry. Until then this

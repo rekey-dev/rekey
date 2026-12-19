@@ -553,13 +553,13 @@ describe('hosted checkout sessions', () => {
       expect(data.mode).toBe('redirect');
       expect(data.warnings).toEqual([expect.objectContaining({ code: 'CHECKOUT_EMBEDDED_FELL_BACK', check: 'webhook' })]);
       // The buyer-facing warning names only the check; the operator's log has the detail.
-      expect(res.body).not.toContain('Billing → Setup → Providers → PayPal');
+      expect(res.body).not.toContain('Billing setup → Providers → PayPal');
       expect(res.body).not.toContain('Auto-configure');
-      expect(data.warnings[0]!.fix).toContain('Panel → Application → Billing → Setup → Checkout page');
+      expect(data.warnings[0]!.fix).toContain('Panel → your product → Settings → Billing setup → Checkout page');
       const events = await securityEvents('app.checkout_embedded_fallback');
       expect(events).toHaveLength(1);
       expect(events[0]!.metadata).toMatchObject({ check: 'webhook', provider: 'paypal', paymentMode: 'test' });
-      expect(String((events[0]!.metadata as { fix?: string }).fix)).toContain('Billing → Setup → Providers → PayPal');
+      expect(String((events[0]!.metadata as { fix?: string }).fix)).toContain('Billing setup → Providers → PayPal');
     });
 
     it('falls back when the plan is registered in the other mode', async () => {
@@ -704,7 +704,7 @@ describe('hosted checkout sessions', () => {
       expect(res.statusCode).toBe(200);
       const data = res.json().data as { test: Array<{ id: string; status: string; fix: string | null }>; live: Array<{ status: string; fix: string }> };
       expect(data.live).toEqual([expect.objectContaining({ status: 'N/A' })]);
-      expect(data.live[0]!.fix).toContain('Add live credentials');
+      expect(data.live[0]!.fix).toContain('Add live keys');
       const byId = Object.fromEntries(data.test.map((c) => [c.id, c.status]));
       // Nothing has shown these sandbox credentials working yet: no plan is
       // registered with PayPal and no webhook has arrived.
@@ -719,7 +719,7 @@ describe('hosted checkout sessions', () => {
       };
       const unproven = await providerStatus();
       expect(unproven.status).toBe('WARN');
-      expect(unproven.message).toContain('has not yet seen these sandbox PayPal credentials work');
+      expect(unproven.message).toContain('has not yet seen these test PayPal credentials work');
       // PayPal records no plan registration up front, so the wording never asks for one.
       expect(unproven.message).not.toMatch(/regist/i);
       expect(unproven.fix).not.toMatch(/regist/i);
@@ -835,9 +835,9 @@ describe('hosted checkout sessions', () => {
       });
 
       it.each([
-        [{ state: 'missing' } as WebhookInspection, 'has no webhook for this Application on the account these live credentials belong to'],
+        [{ state: 'missing' } as WebhookInspection, 'has no webhook for this product on the account these live credentials belong to'],
         [{ state: 'wrong_url', url: 'https://elsewhere.example/hook' } as WebhookInspection, 'delivers to https://elsewhere.example/hook'],
-        [{ state: 'disabled' } as WebhookInspection, 'switched this Application\'s webhook off'],
+        [{ state: 'disabled' } as WebhookInspection, 'switched this product\'s webhook off'],
         [{ state: 'missing_events', events: ['CHECKOUT.ORDER.APPROVED'] } as WebhookInspection, 'not subscribed to CHECKOUT.ORDER.APPROVED'],
       ])('FAILs and blocks the live switch when the provider says %j', async (answer, wording) => {
         await makeLive();
@@ -849,7 +849,7 @@ describe('hosted checkout sessions', () => {
         const { webhook } = await liveChecks();
         expect(webhook!.status).toBe('FAIL');
         expect(webhook!.message).toContain(wording);
-        expect(webhook!.fix).toContain('Press Reconfigure next to the webhook in Panel → Application → Billing → Setup → Providers → PayPal');
+        expect(webhook!.fix).toContain('Press Reconfigure next to the webhook in Panel → your product → Settings → Billing setup → Providers → PayPal');
         expect(await switchLive()).toBe(409);
         expect((await prisma.application.findUniqueOrThrow({ where: { id: applicationId } })).checkoutModeLive).toBe('REDIRECT');
       });

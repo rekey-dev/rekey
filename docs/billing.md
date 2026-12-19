@@ -1,8 +1,8 @@
 # Billing
 
-The billing surface in Rekey is intentionally provider-agnostic. Stripe, PayPal, and Razorpay all sit behind one `BillingProvider` interface; an Application picks one in its `billingConfig.provider`.
+The billing surface in Rekey is intentionally provider-agnostic. Stripe, PayPal, Razorpay, Tebex and Dodo Payments all sit behind one `BillingProvider` interface; an Application picks one in its `billingConfig.provider`.
 
-> **Status (today)**: all three providers are real — `RealStripeProvider` (stripe SDK), `RealPaypalProvider` (REST), `RealRazorpayProvider` (razorpay SDK). Inbound webhook ingestion is live for all three (signature-verified, with a durable `WebhookEvent` idempotency table) and drives the subscription state machine end-to-end. There are no stub providers: every provider talks to the real processor, and an Application with no credentials configured gets `BILLING_CREDENTIALS_NOT_CONFIGURED` in every environment, dev included. An Application's `environment` does not restrict which credentials it may hold; the recorded `mode` is read from the key where the provider's key format states it. See [api-keys.md → Environments](api-keys.md#environments).
+> **Status (today)**: all five providers are real: Stripe (stripe SDK), PayPal, Razorpay (razorpay SDK), Tebex and Dodo Payments (REST). Dodo and Tebex are in early beta: please [report any issue](https://github.com/rekey-dev/rekey/issues) you come across. Inbound webhook ingestion is live for all five (signature-verified, with a durable `WebhookEvent` idempotency table) and drives the subscription state machine end-to-end. There are no stub providers: every provider talks to the real processor, and an Application with no credentials configured gets `BILLING_CREDENTIALS_NOT_CONFIGURED` in every environment, dev included. An Application's `environment` does not restrict which credentials it may hold; the recorded `mode` is read from the key where the provider's key format states it. See [api-keys.md → Environments](api-keys.md#environments).
 
 > **How strong that constraint is, honestly.** The stored `mode` is read from the key material wherever the key states it: Stripe (`sk_live_` / `sk_test_`) and Razorpay (`rzp_live_` / `rzp_test_`). For those two, mislabelling is refused (`BILLING_CREDENTIALS_MODE_CONTRADICTED`), so the recorded mode is never a lie about what the key will actually do. Note this is a truthfulness guarantee, not a restriction: a live Stripe key may be stored against a development Application — it will simply be recorded, correctly, as `live`.
 >
@@ -152,7 +152,7 @@ Erasing the end user nulls `cancelFeedback` on the row and `feedback` in stored 
 `successUrl` and `cancelUrl` are where the processor sends the buyer once they
 have paid or given up. They should be on an origin the Application has
 registered: its **Application URL** or one of its **redirect URLs** (Panel →
-Application → Auth), compared by origin, so any path on a registered origin
+your product → Settings → Sign-in methods), compared by origin, so any path on a registered origin
 passes. The hosted portal's own origin is allowed without registration for an
 Application that uses it, because Rekey chose it rather than the caller.
 
@@ -190,6 +190,48 @@ back (the activation still arrives by webhook). One-time Razorpay purchases do
 return to `successUrl`. The Rekey checkout page (below) fixes this: Razorpay's
 modal opens on that page, and the page sends the buyer to `successUrl`.
 
+**Tebex.** Tebex sells through a store that charges in one currency, so tick
+only that currency for Tebex. A plan is sold one of two ways:
+
+- With its own price and period, through Tebex's Checkout API. Tebex turns
+  that API on for a store only after a Tebex account manager approves it;
+  until then the checkout is refused with `TEBEX_CHECKOUT_API_REFUSED`.
+- As a package that already exists in the store, for one-time plans only: set
+  `metadata.tebex.packageId` on the plan. Rekey checks that the package is a
+  single purchase at the plan's price before opening the basket.
+
+Tebex needs the buyer's IP address on every basket, so a Tebex checkout is
+refused (`TEBEX_BUYER_ADDRESS_REQUIRED`) unless Rekey has the buyer's address:
+the browser's, when the API can vouch for it, or the one a secret-key caller
+declares with `rekey.with({ clientIp })`. Tebex refunds whole payments only,
+offers no trial, and takes no Rekey coupon. A charge for any amount other than
+the plan price, or one paid partly with a Tebex coupon or gift card, grants
+nothing and opens an unapplied payment, as does any purchase that does not carry the
+checkout id Rekey put in the basket. There is no sandbox: Test Mode is a
+switch on the real store, and the mode recorded in Rekey is taken on trust,
+as it is for PayPal.
+
+**Dodo Payments.** Dodo is the merchant of record: it works out, collects and
+remits the tax, so Rekey never adds tax to a price. Each Rekey price is
+registered once as a Dodo product with the tax included (`tax_inclusive`), so
+the buyer pays exactly the price you set and your net varies with the buyer's
+tax. The tax category is `saas` for a subscription and `digital_products` for
+a one-time plan; set `metadata.dodo.taxCategory` on the plan to choose another
+of Dodo's categories. Rekey's checkout turns off Dodo's discount codes and
+currency choice, but keep Adaptive Currency and Localized Pricing off in the
+Dodo dashboard too: a payment in another currency than the price, or for
+another amount, is recorded and grants nothing. So is a payment that does not
+carry the checkout id and Application Rekey put in its metadata, or that is
+for another product than the one registered for the checkout's price. Add the
+webhook endpoint in the Dodo dashboard and paste its signing secret; while
+rotating that secret, keep the old one as the previous signing secret for the
+24 hours Dodo still signs with it. Dodo takes no Rekey coupon and Rekey does
+not start Dodo trials yet. Refunds are open for Dodo's default 30 days, and a
+partial refund names the payment's one product. A dispute Dodo reports as
+lost or accepted is recorded as a chargeback against the payment, which takes
+back any referral commission; add `dispute.lost` and `dispute.accepted` to
+the webhook. Other dispute events are ignored.
+
 **Stripe payment methods.** Stripe Checkout offers whatever payment methods the
 operator's Stripe account has enabled (cards, Link, Apple Pay and Google Pay,
 and local methods), not cards only. A delayed method such as a bank debit
@@ -209,7 +251,7 @@ order, among the providers that are enabled:
 
 Within each step the lowest **Priority** wins. A tie goes to the provider's
 built-in order (Stripe and Razorpay before PayPal), then its name.
-Both fields are in Panel → Application → Billing → Setup → Providers → Edit. A
+Both fields are in Panel → your product → Settings → Billing setup → Providers → Edit. A
 buyer with a live subscription, or an unfinished checkout, stays on that
 provider.
 
@@ -518,7 +560,7 @@ never selects one of this plan's other prices). A CREDIT plan is created
 other plan is created `INHERIT`.
 
 Change it with `PATCH /api/v1/tenant/applications/:id/plans/:slug` and
-`{ "localPrices": "OFF" }` (Panel → Application → Plans → Edit → **Local prices
+`{ "localPrices": "OFF" }` (Panel → your product → Products and pricing → Plans → Edit → **Local prices
 on this plan**, `operator.plans.update('pro', { localPrices: 'OFF' })` in
 `@rekey.dev/node`, `rekey plans local-prices pro off --app <id>`, or the
 operator MCP tool `update_plan`). It can change whether or not a provider has
@@ -528,7 +570,7 @@ in another currency keeps it. A change is written to the
 [billing log](billing-log.md) as `plan.local_prices_changed`, with the value
 before and after; sending the value the plan already has writes nothing.
 
-The Application's setting is Panel → Application → Billing → Setup → Defaults → **Local
+The Application's setting is Panel → your product → Settings → Billing setup → Defaults → **Local
 prices** (`billingConfig.localPrices`). **Verified country only** (`trusted`)
 is the default and behaves as above. **Any country** (`any`) lets a hint select
 a local price too, which means a buyer can choose their price by changing their
@@ -636,7 +678,7 @@ await operator.plans.prices.archive('pro', 'INR');
 
 The same two operations are available elsewhere:
 
-- **Panel**: Application → Plans → **Edit** on the plan → **Prices in other
+- **Panel**: your product → Products and pricing → Plans → **Edit** on the plan → **Prices in other
   currencies**. Amounts are entered in the smallest unit, like the plan's own
   price, and the form shows what the number comes to as you type.
 - **CLI**: `rekey plans prices list <plan> --app <id>`, `rekey plans prices add
@@ -708,7 +750,7 @@ Nothing changes in your code. `POST /billing/checkout` still answers with a
 response says `"mode": "embedded"`. Pass `"mode": "redirect"` on a checkout to
 force the processor's page for that one checkout.
 
-**Switching it on.** Panel → Application → Billing → Setup → **Checkout page**. It is
+**Switching it on.** Panel → your product → Settings → Billing setup → **Checkout page**. It is
 set separately for **Test** and **Live**: a checkout uses the setting for the
 mode of the credentials its provider runs on, so you can run the Rekey page on
 sandbox credentials while live checkouts stay on PayPal's page. Switching a
@@ -727,7 +769,7 @@ any FAIL; switching back is never refused. The same settings are on the API:
 | Plans ready in this mode | a live paid plan cannot be bought through the provider, or was registered in the other mode | there are no active paid plans to sell; or a registration predates mode recording |
 | Return URL origin registered | the Application has no Application URL and no redirect URLs | |
 | Browser credential | PayPal has no Client ID; Razorpay has no Key ID; Stripe has no publishable key, or its mode differs from the secret key's | |
-| Branding | | no display name or no logo (Panel → Application → Billing → Portal → Branding) |
+| Branding | | no display name or no logo (Panel → your product → Settings → Portal → Branding) |
 | CSP reports | | the portal does not receive the page's CSP reports |
 
 A PayPal account that has never sent a verified live webhook fails the live
@@ -754,8 +796,8 @@ and a one-time order is captured and fulfilled only from its verified
 `CHECKOUT.ORDER.APPROVED` webhook, as on PayPal's page. If
 PayPal's script does not load, the page offers "Continue on PayPal", the same
 PayPal page as before. One-time purchases need `CHECKOUT.ORDER.APPROVED` and
-`PAYMENT.CAPTURE.COMPLETED` on the PayPal webhook. Auto-configure in Billing →
-Setup → Providers → PayPal registers both, and when a webhook already exists at
+`PAYMENT.CAPTURE.COMPLETED` on the PayPal webhook. Auto-configure in Billing setup →
+Providers → PayPal registers both, and when a webhook already exists at
 Rekey's URL it replaces that webhook's event list with the full set, so run it
 once on an Application set up before one-time checkout. A webhook you pasted by
 id and never auto-configured keeps whatever events you gave it at PayPal.
@@ -779,7 +821,8 @@ manual capture), then waits for the webhook: `subscription.activated` /
 `subscription.authenticated` for a subscription, `order.paid` for a one-time
 order. **Add `order.paid` to your Razorpay webhook** (Razorpay Dashboard →
 Settings → Webhooks) before selling one-time plans on the page; without it the
-buyer pays and the order is never fulfilled. The readiness check warns until
+buyer pays and the order is never fulfilled. Add `refund.processed` and
+`refund.failed` too, or a refund never settles here ([Refunds](#refunds)). The readiness check warns until
 one has arrived. Keep automatic capture on (Razorpay Dashboard → Account &
 Settings → Capture settings, the default): with manual capture, a payment whose
 page closed before reporting back is never captured, and Razorpay refunds it.
@@ -801,7 +844,7 @@ the verified `checkout.session.completed` (or
 `checkout.session.async_payment_succeeded`) webhook. Card details stay inside
 Stripe's frames. Setup:
 
-- Add the **publishable key** in Panel → Application → Billing → Setup →
+- Add the **publishable key** in Panel → your product → Settings → Billing setup →
   Providers → Stripe → Edit (`pk_test_…` with a `sk_test_…` secret key,
   `pk_live_…` with `sk_live_…`; a key in the other mode is refused). It is a
   public value, sent only to the checkout page. The redirect flow does not
@@ -834,7 +877,7 @@ form keeps working. A Checkout custom domain works: each click asks Stripe for
 the page's address.
 
 **Links on the page.** Set Terms, Privacy and Refund policy URLs in Panel →
-Application → Billing → Portal → Branding to show them in the page's footer. The hosted
+your product → Settings → Portal → Branding to show them in the page's footer. The hosted
 customer portal itself does not need to be switched on for the checkout page
 to work.
 
@@ -1062,11 +1105,64 @@ for (const each of items) console.log(each.id, each.initiatedBy, formatMoney(eac
   Rekey, `provider` for one made in the provider's dashboard and reported by
   webhook, and `system` for one Rekey issued itself. A refund Rekey issued and
   then hears about from the provider is recorded once.
-- **What it does not do.** Refunding does not cancel a subscription and does
-  not take back credits or licences.
+- **A full refund ends a one-time purchase.** When a payment's settled
+  refunds reach its amount, by any path (the provider's webhook, a refund
+  issued here, an external billing system's `payment.refunded`), and the
+  payment bought a one-time plan (a credit pack, or a licence that is not
+  timed), what that payment bought ends in the same transaction:
+  - the purchase stops entitling at once: its subscription becomes `CANCELED`
+    and `subscription.canceled` is sent. Features and `max_devices` drop, and a
+    plan that requires it can no longer be bought;
+  - each licence it issued is revoked: verify and refresh answer `revoked`,
+    and no new licence file is signed. A machine that is offline keeps its
+    last file until that file's lease and grace run out: 14 days of lease and
+    7 of grace from when it was issued, so at most 21 days;
+  - the credits it granted are taken back in full, even if some were spent,
+    so the balance can go below zero. A negative balance refuses every
+    consume with `CREDITS_INSUFFICIENT` (402) until it is topped up. The entry
+    has reason `REFUND` and sends `credit.adjusted`.
+
+  Only what that payment bought ends. If another payment or a grant still
+  pays for the same plan, the plan and its licences stay and only that
+  payment's credits are taken back. It happens once: a replayed or repeated
+  refund report, and reports arriving together, end it once. Partial refunds
+  that add up to the whole payment count as a full refund, ended when the last
+  one settles. A refund the provider later reports as failed does not restore
+  what it ended: the billing log records `payment.refund_outcome` with
+  `outcome: not_restored` and reason `refund_failed`. Grant the plan again,
+  issue a licence or add the credits by hand if the buyer keeps them.
+- **A purchase in flight is not lost.** When a one-time purchase ends (a full
+  refund, or an operator cancel) while the same buyer has a checkout for the
+  same plan open, that checkout still completes: its payment is recorded and
+  the plan entitles again, provisioned as a first purchase. A replayed
+  completion or a late payment of a checkout already applied, and a renewing
+  subscription, stay ended. A plan that requires another plan is checked when
+  the checkout opens, not again when its late payment arrives.
+- **Razorpay refunds settle on `refund.processed`.** Razorpay answers a
+  refund request `pending`, so the purchase ends when `refund.processed`
+  arrives, and `refund.failed` marks it failed. **Add `refund.processed` and
+  `refund.failed` to your Razorpay webhook** (Razorpay Dashboard → Settings →
+  Webhooks). Without them a refund issued here stays pending and ends nothing,
+  and one made in the Razorpay dashboard is not recorded at all.
+- **What ends nothing.** A partial refund, a dispute or chargeback, and a
+  refund of a renewing subscription's payment record the money going back and
+  end nothing. Nor does a full refund Rekey cannot trace: a payment linked to
+  no subscription, one whose subscription has moved to another plan since, or
+  a credit pack whose credits name no payment. To take anything back in those
+  cases, do it by hand: cancel the subscription from the customer's page
+  (`POST /api/v1/tenant/applications/:id/end-users/:euid/subscriptions/:subId/cancel`),
+  revoke a licence, or adjust credits.
+- **What a full refund would end, before you send it.** Reading one payment
+  (`GET .../payments/:paymentId`) answers `fullRefundEnds`: `ends`, `reason`,
+  `planName`, `subscriptionEnds`, `licences` and `credits`. The panel shows it
+  on the payment page and in the refund confirmation, for every provider
+  setup, an external billing system included.
 - **Where it is announced.** Each refund sends the outbound webhook
   `payment.refunded` ([webhooks.md](webhooks.md#payments)) and is written to
-  the [billing log](billing-log.md) as `payment.refunded`.
+  the [billing log](billing-log.md) as `payment.refunded`. A refund that
+  settles a payment in full, and any partial refund or chargeback, also writes
+  `payment.refund_outcome`, naming the payment and saying what ended, or that
+  nothing did and why.
 
 The refund codes (`BILLING_PAYMENT_NOT_REFUNDABLE`, `BILLING_REFUND_UNSUPPORTED`,
 `BILLING_REFUND_REJECTED`, `BILLING_REFUND_EXCEEDS_PAYMENT`, `PAYMENT_NOT_FOUND`)
@@ -1149,6 +1245,7 @@ for (const item of preview.items) {
   console.log(item.price?.formatted, item.provider, item.providerReason);
   if (item.priceFallback) console.log('Default price charged, not', item.priceFallback.requested.currency);
   if (item.refusal) console.log('Checkout would refuse:', item.refusal.code);
+  if (item.requirement?.met === false) console.log('Buy this first:', item.requirement.plan.slug);
   if (item.coupon?.discount) console.log('Coupon takes off', item.coupon.discount.formatted.discount);
   if (item.coupon?.refusal) console.log('Coupon refused:', item.coupon.refusal.code);
 }
@@ -1164,6 +1261,12 @@ for (const item of preview.items) {
   `priority`.
 - With `couponCode`, each item says what the coupon takes off, or the refusal
   a checkout carrying it would get, such as `COUPON_CURRENCY_NOT_COVERED`.
+- `requirement` is the plan a buyer must already hold (`requiresPlan`) and
+  `met`, judged for `endUserId` alone by the function checkout uses. It is null
+  for a plan with no requirement, and `met` is null when no `endUserId` is
+  sent. An unmet requirement does not set `refusal`, so the price and provider
+  are still shown, but checkout refuses it first with
+  `BILLING_REQUIRED_PLAN_NOT_HELD`.
 
 In the panel it is under Billing, Setup, **Routing preview**. From a terminal:
 `rekey billing preview --app <id> --country IN [--plan pro] [--coupon LAUNCH]`.
@@ -1264,7 +1367,7 @@ When a subscription transitions to `PAST_DUE`, Rekey opens a **dunning case** (`
 | Day 7 | Reminder email #3 |
 | Day 14, no recovery | Case → `EXHAUSTED`; subscription is set `CANCELED` locally, a provider-side cancel is attempted where a provider subscription exists, and `subscription.canceled` + `dunning.case_exhausted` are emitted |
 
-Reminder emails go through the **per-Application email system** (event key `billing_payment_failed_reminder` — customizable in Panel → Application → Email like any other transactional template). No transport configured → the send is logged as `no_transport` and the schedule still advances; the case, not the inbox, is the source of truth.
+Reminder emails go through the **per-Application email system** (event key `billing_payment_failed_reminder`, customizable in Panel → your product → Emails → Templates like any other transactional template). No transport configured → the send is logged as `no_transport` and the schedule still advances; the case, not the inbox, is the source of truth.
 
 **Recovery & closure:** a later successful payment (`invoice.paid` / `PAYMENT.SALE.COMPLETED`) or a provider reactivation closes the case as `RECOVERED` and emits `dunning.case_recovered`. If the subscription is canceled while in dunning (end-user portal cancel, provider cancel), the case closes as `CANCELED` silently — the accompanying `subscription.canceled` event already announced it.
 
@@ -1318,7 +1421,7 @@ panel, and the age column turns red past 90 days.
 
 ### The three dispositions
 
-Panel → Application → **Unapplied**. Each open case offers exactly three
+Panel → your product → Payments → **Unapplied**. Each open case offers exactly three
 outcomes, and a case can be resolved only once — the second attempt answers
 `409 UNAPPLIED_PAYMENT_ALREADY_RESOLVED`, which is what stops a double-click
 paying a buyer back twice.
@@ -1349,13 +1452,16 @@ unattributable payment answers `409 UNAPPLIED_PAYMENT_UNATTRIBUTED`.
 - **The refund response is not the outcome.** Razorpay creates every refund
   `pending` and reports the result later on `refund.processed`; PayPal returns
   PENDING for eCheck-funded refunds. Rekey records what the provider said at
-  create time and waits for the webhook.
+  create time and waits for the webhook: `refund.processed` or
+  `refund.failed` for Razorpay, which your Razorpay webhook must be subscribed
+  to.
 - **Refund windows close.** PayPal refuses past **180 days**
   (`REFUND_NOT_ALLOWED_AFTER_180_DAYS`); Razorpay past **six months**. Stripe
   documents no limit. Past the window the money cannot be moved back at all and
   extending is the only lever left.
-- **Refunding never cancels the subscription.** Separate call at all three
-  providers.
+- **Refunding never cancels a renewing subscription.** Separate call at all
+  three providers. Only a one-time purchase ends on a full refund
+  ([Refunds](#refunds)).
 - **Attribution is best-effort.** When a charge matches no subscription, Rekey
   looks for the checkout breadcrumb (`unappliedCompletions`) to work out who
   paid. It reports `unknown` rather than guessing — attributing a stranger's
@@ -1365,7 +1471,7 @@ unattributable payment answers `409 UNAPPLIED_PAYMENT_UNATTRIBUTED`.
 
 Opening a case emails the workspace **owners** (admins if there is no owner),
 using event key `billing_unapplied_payment` — customisable in Panel →
-Application → Email like any other template. It is the only operator-addressed
+your product → Emails → Templates like any other template. It is the only operator-addressed
 template in that list. If no transport is configured the send is logged and the
 case still stands; the queue, not the inbox, is the source of truth.
 
@@ -1383,8 +1489,8 @@ Rekey is in the middle of **two separate webhook flows**, and they have nothing 
 
 | | Sender → Receiver | Who verifies the signature | Who configures it | Events |
 |---|---|---|---|---|
-| **(a) Outbound** | Rekey → **your app** | **You**, with `verifyWebhookSignature` from `@rekey.dev/node` | You: Panel → Application → Webhooks (or `POST /api/v1/tenant/applications/:id/webhooks`) | `user.created`, `user.updated`, `user.deleted`, `session.revoked`, `mfa.enabled`, `mfa.disabled`, `password.changed`, `email.verified`, `subscription.activated`, `subscription.canceled`, `subscription.past_due`, `payment.succeeded`, `payment.failed`, `payment.refunded`, `dunning.case_opened`, `dunning.case_recovered`, `dunning.case_exhausted` |
-| **(b) Provider** | Stripe/PayPal → **Rekey** | **Rekey**, against the per-Application provider webhook secret | Operator: provider dashboard endpoint + secret pasted into Panel → Application → Billing | Provider events (`checkout.session.completed`, `invoice.paid`, …) that drive the subscription state machine |
+| **(a) Outbound** | Rekey → **your app** | **You**, with `verifyWebhookSignature` from `@rekey.dev/node` | You: Panel → your product → Developers → Webhooks (or `POST /api/v1/tenant/applications/:id/webhooks`) | `user.created`, `user.updated`, `user.deleted`, `session.revoked`, `mfa.enabled`, `mfa.disabled`, `password.changed`, `email.verified`, `subscription.activated`, `subscription.canceled`, `subscription.past_due`, `payment.succeeded`, `payment.failed`, `payment.refunded`, `dunning.case_opened`, `dunning.case_recovered`, `dunning.case_exhausted` |
+| **(b) Provider** | Stripe/PayPal → **Rekey** | **Rekey**, against the per-Application provider webhook secret | Operator: provider dashboard endpoint + secret pasted into Panel → your product → Settings → Billing setup | Provider events (`checkout.session.completed`, `invoice.paid`, …) that drive the subscription state machine |
 
 `verifyWebhookSignature` is **only** for direction (a). Your application code never receives or verifies a Stripe/PayPal webhook — that traffic terminates at Rekey.
 
@@ -1425,6 +1531,8 @@ The canonical event list ships in code as `WEBHOOK_EVENTS` (an array of `{ name,
 > The outbound registry covers the auth/user lifecycle **and** the billing lifecycle: `subscription.activated` / `subscription.canceled` / `subscription.past_due` fire when a provider webhook actually transitions the local Subscription's status, and `payment.succeeded` / `payment.failed` fire when a Payment row is recorded. Payloads carry the ids, plan slug, and amount/currency/status under `data.subscription` / `data.payment`. Events are emitted only on a real state change — a replayed provider event that changes nothing emits nothing — but a provider retry after a 5xx on Rekey's side may re-emit, so **dedupe on the envelope's `eventId`** (which retried deliveries reuse) before acting.
 >
 > `data.subscription.entitlements` carries what that subscription grants — the same array shape `GET /api/v1/billing/entitlements` returns, with the subscription's `entitlementOverrides` already applied. Provision against it rather than against `planSlug`: an override is how a bespoke quantity is sold without minting a private plan, so two subscribers on the same plan can be entitled to different amounts and the slug cannot tell you which.
+>
+> That array is one subscription on its own. Where plans carry a `priority`, only the highest-ranked plan a subject holds counts toward features and included usage (plans with no priority are add-ons and always count; see [billing-architecture.md](billing-architecture.md)), and the payload of a lower-ranked subscription still lists everything that plan grants. For what a subject can use right now across all their subscriptions, read `GET /api/v1/billing/entitlements`.
 >
 > `data.subscription.amount` and `currency` are the subscription's own price: what this subscriber pays, which can differ from the plan's default price. A subscription with no price of its own carries `amount: 0` and `currency: null`. `data.payment` carries `refundedAmount` and `verification`, and `payment.refunded` adds `data.refund`. The full shapes are in [webhooks.md](webhooks.md#payments).
 >
@@ -1471,7 +1579,7 @@ The signature is the auth — no `Authorization` header on this route. The raw b
 | `customer.subscription.deleted` | → CANCELED |
 | `invoice.paid` / `invoice.payment_succeeded` | Inserts SUCCEEDED Payment + ensures Subscription ACTIVE |
 | `invoice.payment_failed` | Inserts FAILED Payment + sets Subscription PAST_DUE |
-| `charge.refunded` | Records each refund against the matching Payment as a refund record, sets the Payment's `refundedAmount` to the sum of its refunds that have not failed and its status to PARTIALLY_REFUNDED or REFUNDED, and sends `payment.refunded`. Matched by the charge's invoice (a subscription charge) or payment intent (a one-time checkout); in the basil-or-later shape a charge with no Rekey metadata has its invoice looked up through Stripe's Invoice Payments API. Entitlements are not revoked. Disputes are not consumed |
+| `charge.refunded` | Records each refund against the matching Payment as a refund record, sets the Payment's `refundedAmount` to the sum of its refunds that have not failed and its status to PARTIALLY_REFUNDED or REFUNDED, and sends `payment.refunded`. Matched by the charge's invoice (a subscription charge) or payment intent (a one-time checkout); in the basil-or-later shape a charge with no Rekey metadata has its invoice looked up through Stripe's Invoice Payments API. A refund that settles a one-time purchase in full ends it ([Refunds](#refunds)); any other refund revokes nothing. Disputes are not consumed |
 | anything else | Logged + recorded as processed (no-op) |
 
 **Invoice routing.** A subscription invoice does not carry Rekey's
@@ -1537,7 +1645,7 @@ shape, Rekey asks Stripe's Invoice Payments API, with the Application's own
 key, which invoice the charge paid; if Stripe cannot be reached the event
 answers 500 and Stripe retries it.
 
-Re-register anyway (Panel → Application → Billing → Setup → Providers,
+Re-register anyway (Panel → your product → Settings → Billing setup → Providers,
 **Auto-configure** on the Stripe row) to pin the version and to subscribe
 `checkout.session.async_payment_succeeded`, without which a buyer who pays by
 a delayed method is never activated, and `charge.refunded`, without which a
@@ -1600,7 +1708,10 @@ export function onCheckoutSuccess(userId: string, orgId?: string) {
 - **Currency conversion.** Nothing is converted. Totals are reported per currency (see [currencies.md](currencies.md#the-reporting-currency)).
 - **Per-seat pricing.** A licence checkout has quantity 1 at every provider.
 - **Proration and mid-cycle plan changes.** Refunds are built (see [Refunds](#refunds)); these are not.
-- **Disputes.** A dispute at a provider is not recorded as its own record.
-- **Taking entitlements back on refund.** A refund does not revoke credits or licences.
+- **Disputes.** A dispute is not recorded as its own record. A PayPal reversal,
+  a Tebex chargeback and a lost or accepted Dodo dispute are recorded as a refund of the payment, end nothing,
+  and the billing log's `payment.refund_outcome` names them `dispute`. Stripe
+  disputes are not read at all.
+- **Taking entitlements back on a partial refund, a dispute or a renewing subscription's refund.** Only a full refund of a one-time purchase ends it ([Refunds](#refunds)).
 - **Tax computation.** Provider-handled (Stripe Tax) or external (TaxJar). Not our scope.
 - **PCI card vault.** Provider-handled. Rekey never sees card numbers.

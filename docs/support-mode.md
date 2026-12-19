@@ -23,10 +23,10 @@ It is not a plan, an entitlement or a grant. See
 
 In the panel:
 
-1. **Define capabilities.** Application, Users, Support mode. Add the names
+1. **Define capabilities.** Your product, Customers, Support mode. Add the names
    your app understands, such as `diagnostics.debug`. A case cannot be opened
    until the catalogue has at least one.
-2. **Open a case.** On the end-user, the Support mode tab. Pick capabilities,
+2. **Open a case.** On the customer, the Support mode tab. Pick capabilities,
    choose All devices or Selected devices, and write a reason. One case can be
    open per end-user.
 3. **Change it.** Add or remove capabilities, narrow it to some devices or

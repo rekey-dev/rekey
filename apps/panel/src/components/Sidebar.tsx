@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from './DropdownMenu';
 import { ThemeToggle } from './ThemeToggle';
+import { Icon } from './Icon';
 import { ActionForm } from './ActionForm';
 import { SubmitButton } from './SubmitButton';
 import { openCommandPalette } from './CommandPalette';
@@ -64,71 +65,21 @@ function meetsRole(activeRole: string, minRole: NavItem['minRole']): boolean {
 }
 
 const ICONS = {
-  apps: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="7" height="7" />
-      <rect x="14" y="3" width="7" height="7" />
-      <rect x="3" y="14" width="7" height="7" />
-      <rect x="14" y="14" width="7" height="7" />
-    </svg>
-  ),
-  team: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-      <circle cx="9" cy="7" r="4" />
-      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-    </svg>
-  ),
-  security: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-    </svg>
-  ),
-  audit: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="8" y1="13" x2="16" y2="13" />
-      <line x1="8" y1="17" x2="13" y2="17" />
-    </svg>
-  ),
-  mail: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="4" width="20" height="16" rx="2" />
-      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-    </svg>
-  ),
-  signout: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-      <polyline points="16 17 21 12 16 7" />
-      <line x1="21" y1="12" x2="9" y2="12" />
-    </svg>
-  ),
+  releases: <Icon name="download" />,
+  apps: <Icon name="package" />,
+  team: <Icon name="users" />,
+  account: <Icon name="circle-user" />,
+  audit: <Icon name="file-text" />,
+  mail: <Icon name="mail" />,
+  signout: <Icon name="log-out" />,
   discord: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
       <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.028C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .078-.01c3.928 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .079.009c.12.1.246.198.373.292a.077.077 0 0 1-.007.128 12.3 12.3 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.363 1.225 1.993a.076.076 0 0 0 .084.029 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
     </svg>
   ),
-  settings: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  ),
-  chevrons: (
-    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m7 15 5 5 5-5" />
-      <path d="m7 9 5-5 5 5" />
-    </svg>
-  ),
-  search: (
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="11" cy="11" r="8" />
-      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-  ),
+  settings: <Icon name="settings" />,
+  chevrons: <Icon name="chevrons-up-down" size={14} />,
+  search: <Icon name="search" size={14} />,
 };
 
 /**
@@ -145,11 +96,11 @@ function SearchButton(): React.JSX.Element {
     <button
       type="button"
       onClick={openCommandPalette}
-      className="flex w-full items-center gap-2 rounded-md border border-[var(--color-border)] px-2 py-1.5 text-xs text-[var(--color-muted-fg)] transition-colors hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+      className="flex h-8 w-full items-center gap-2 rounded-lg bg-[var(--color-surface-muted)] px-2.5 text-[13px] text-[var(--color-muted-fg)] transition-colors hover:text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
     >
       <span className="text-[var(--color-faint-fg)]">{ICONS.search}</span>
-      Search…
-      <kbd className="ml-auto rounded border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-faint-fg)]">
+      Search
+      <kbd className="ml-auto font-sans text-[11px] font-medium text-[var(--color-muted-fg)]">
         {isMac ? '⌘K' : 'Ctrl K'}
       </kbd>
     </button>
@@ -165,7 +116,8 @@ interface NavSection {
 const NAV: NavSection[] = [
   {
     items: [
-      { href: '/applications', label: 'Applications', icon: ICONS.apps },
+      { href: '/applications', label: 'Products', icon: ICONS.apps },
+      { href: '/releases', label: 'Releases', icon: ICONS.releases },
       { href: '/team', label: 'Team', icon: ICONS.team },
     ],
   },
@@ -183,17 +135,18 @@ const SETTINGS: NavItem = { href: '/workspace', label: 'Workspace settings', ico
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
+const NAV_ROW = `flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors ${FOCUS_RING}`;
+const NAV_ROW_ACTIVE =
+  'nav-active-mark bg-[var(--color-surface-muted)] font-medium text-[var(--color-fg)]';
+const NAV_ROW_IDLE =
+  'text-[var(--color-muted-fg)] hover:bg-[color-mix(in_srgb,var(--color-surface-muted)_60%,transparent)] hover:text-[var(--color-fg)]';
+
 function NavLink({ item, active }: { item: NavItem; active: boolean }): React.JSX.Element {
   return (
     <Link
       href={item.href}
       aria-current={active ? 'page' : undefined}
-      className={
-        `flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors ${FOCUS_RING} ` +
-        (active
-          ? 'bg-[var(--color-surface-muted)] font-medium text-[var(--color-primary)]'
-          : 'text-[var(--color-muted-fg)] hover:bg-[color-mix(in_srgb,var(--color-surface-muted)_60%,transparent)] hover:text-[var(--color-fg)]')
-      }
+      className={`${NAV_ROW} ${active ? NAV_ROW_ACTIVE : NAV_ROW_IDLE}`}
     >
       <span className={active ? 'text-[var(--color-primary)]' : 'text-[var(--color-faint-fg)]'}>{item.icon}</span>
       <LinkPending>{item.label}</LinkPending>
@@ -221,15 +174,15 @@ function AccountMenu({
         <button
           type="button"
           title={userEmail}
-          className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-surface-muted)] ${active ? 'bg-[var(--color-surface-muted)]' : ''} ${FOCUS_RING}`}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-surface-muted)] ${active ? 'bg-[var(--color-surface-muted)]' : ''} ${FOCUS_RING}`}
         >
           <span
             aria-hidden="true"
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--color-surface-muted)] text-xs font-semibold text-[var(--color-fg)]"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--color-primary-soft)] text-xs font-semibold text-[var(--color-primary-soft-fg)]"
           >
             {userEmail.charAt(0).toUpperCase()}
           </span>
-          <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-muted-fg)]">{userEmail}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--color-fg)]">{userEmail}</span>
           <span className="text-[var(--color-faint-fg)]">{ICONS.chevrons}</span>
         </button>
       </DropdownMenuTrigger>
@@ -240,7 +193,7 @@ function AccountMenu({
         <DropdownMenuSeparator />
         <DropdownMenuItem href="/account">
           <span className="flex items-center gap-2">
-            <span className="text-[var(--color-faint-fg)]">{ICONS.security}</span>
+            <span className="text-[var(--color-faint-fg)]">{ICONS.account}</span>
             Account
           </span>
         </DropdownMenuItem>
@@ -297,12 +250,12 @@ export function Sidebar({
 
   return (
     <aside className="w-60 shrink-0 border-r border-[var(--color-border)] bg-[var(--color-surface)] flex flex-col h-dvh sticky top-0">
-      <div className="px-3 pt-4 pb-2 space-y-3">
-        <div className="flex items-center gap-2 px-2">
-          <Link href="/applications" className={`inline-flex items-center gap-2 rounded-md ${FOCUS_RING}`}>
+      <div className="space-y-2 px-3 pb-2">
+        <div className="flex h-14 items-center justify-between gap-2 pl-1.5 pr-1">
+          <Link href="/applications" className={`inline-flex items-center gap-2.5 rounded-md ${FOCUS_RING}`}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo-mark.png" alt="" className="h-6 w-6" />
-            <span className="text-[15px] font-semibold tracking-tight text-[var(--color-fg)]">Rekey</span>
+            <img src="/logo-mark.png" alt="" className="h-7 w-auto" />
+            <span className="text-base font-semibold tracking-tight text-[var(--color-fg)]">Rekey</span>
           </Link>
           {buildVersion}
         </div>
@@ -315,7 +268,7 @@ export function Sidebar({
         <SearchButton />
       </div>
 
-      <nav aria-label="Main" className="flex-1 space-y-4 overflow-y-auto px-3 py-2">
+      <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto px-3 py-3">
         {NAV.filter((section) =>
           // A heading with nothing under it reads as a broken nav rather than a
           // permission boundary.
@@ -323,7 +276,7 @@ export function Sidebar({
         ).map((section) => (
           <div key={section.heading ?? 'main'} className="space-y-0.5">
             {section.heading && (
-              <p className="px-2 pb-1 text-xs font-medium text-[var(--color-muted-fg)]">{section.heading}</p>
+              <p className="px-2.5 pb-1.5 text-[11px] font-medium text-[var(--color-muted-fg)]">{section.heading}</p>
             )}
             {section.items
               .filter((item) => meetsRole(activeRole, item.minRole))
@@ -334,7 +287,7 @@ export function Sidebar({
         ))}
       </nav>
 
-      <div className="border-t border-[var(--color-border)] px-3 py-2 min-w-0 space-y-1">
+      <div className="min-w-0 space-y-0.5 px-3 pb-2">
         <NavLink item={SETTINGS} active={isActive(SETTINGS.href)} />
         {discordUrl && (
           <a
@@ -343,12 +296,14 @@ export function Sidebar({
             rel="noopener noreferrer"
             onClick={() => track(AnalyticsEvent.DiscordClicked)}
             title="Priority support on Discord for paying customers"
-            className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-[var(--color-muted-fg)] hover:bg-[color-mix(in_srgb,var(--color-surface-muted)_60%,transparent)] hover:text-[var(--color-fg)] ${FOCUS_RING}`}
+            className={`${NAV_ROW} ${NAV_ROW_IDLE}`}
           >
             <span className="text-[var(--color-faint-fg)]">{ICONS.discord}</span>
             Get help on Discord
           </a>
         )}
+      </div>
+      <div className="min-w-0 border-t border-[var(--color-border)] p-2">
         <AccountMenu userEmail={userEmail} signOutAction={signOutAction} active={isActive('/account')} />
       </div>
     </aside>

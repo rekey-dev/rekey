@@ -87,6 +87,7 @@ describe('a preview response', () => {
           priceFallback: { requested: inr, charged: usd, reason: 'no_provider_for_currency' },
           provider: 'stripe',
           providerReason: 'only_capable',
+          requirement: null,
           refusal: null,
           coupon: {
             code: 'five',
@@ -101,6 +102,7 @@ describe('a preview response', () => {
           priceFallback: null,
           provider: null,
           providerReason: null,
+          requirement: { plan: { slug: 'pro', name: 'Pro' }, met: null },
           refusal: { code: 'BILLING_NO_PROVIDER_FOR_CURRENCY', message: 'No provider can charge EUR.', fix: 'Add EUR to a provider.' },
           coupon: null,
           summary: 'A buyer in India cannot buy Team.',

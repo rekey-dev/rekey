@@ -22,12 +22,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DODO_API_KEY_VAR,
   PAYPAL_CLIENT_ID_VAR,
   PAYPAL_CLIENT_SECRET_VAR,
   RAZORPAY_KEY_ID_VAR,
   RAZORPAY_KEY_SECRET_VAR,
   SKIP_LOG_VAR,
   STRIPE_KEY_VAR,
+  TEBEX_PRIVATE_KEY_VAR,
+  TEBEX_PROJECT_ID_VAR,
+  TEBEX_PUBLIC_TOKEN_VAR,
   // `support/env-vars.ts`, NOT `support/credentials.ts`: the latter imports
   // `describe` from vitest, and vitest's global setup runs in a context where
   // that fails the entire run with "Vitest failed to access its internal state".
@@ -101,6 +105,8 @@ export default async function setup(): Promise<() => void> {
     `stripe     ${configured(STRIPE_KEY_VAR)}  (${STRIPE_KEY_VAR})`,
     `paypal     ${configured(PAYPAL_CLIENT_ID_VAR, PAYPAL_CLIENT_SECRET_VAR)}  (${PAYPAL_CLIENT_ID_VAR}, ${PAYPAL_CLIENT_SECRET_VAR})`,
     `razorpay   ${configured(RAZORPAY_KEY_ID_VAR, RAZORPAY_KEY_SECRET_VAR)}  (${RAZORPAY_KEY_ID_VAR}, ${RAZORPAY_KEY_SECRET_VAR})`,
+    `tebex      ${configured(TEBEX_PROJECT_ID_VAR, TEBEX_PRIVATE_KEY_VAR, TEBEX_PUBLIC_TOKEN_VAR)}  (${TEBEX_PROJECT_ID_VAR}, ${TEBEX_PRIVATE_KEY_VAR}, ${TEBEX_PUBLIC_TOKEN_VAR})`,
+    `dodo       ${configured(DODO_API_KEY_VAR)}  (${DODO_API_KEY_VAR})`,
     'These suites talk to REAL provider sandboxes. Nothing here is mocked.',
   ]);
 

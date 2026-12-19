@@ -30,6 +30,7 @@
  */
 
 import type { OperatorInvite, Prisma, PrismaClient, TenantRole } from '@prisma/client';
+import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { RekeyError } from '../../lib/error.js';
@@ -66,6 +67,11 @@ export interface ResolvedSignupInvite {
   kind: 'operator-invite' | 'workspace-invitation';
   /** Present on a workspace-bound key: join this workspace instead of creating one. */
   workspace: WorkspaceBinding | null;
+  /**
+   * A workspace invitation the system emailed: the hash of the proof only that
+   * email carries (`mailboxProofHash` on the invitation). Null otherwise.
+   */
+  mailboxProofHash: string | null;
 }
 
 export interface WorkspaceBinding {
@@ -155,6 +161,7 @@ async function findSignupInvite(key: string): Promise<SignupInviteCandidate | nu
       tokenHash: invite.tokenHash,
       kind: 'operator-invite',
       workspace: bindingOf(invite),
+      mailboxProofHash: null,
       revoked: invite.revokedAt !== null,
       used: invite.usedAt !== null,
       expiresAt: invite.expiresAt,
@@ -169,6 +176,7 @@ async function findSignupInvite(key: string): Promise<SignupInviteCandidate | nu
     tokenHash: invitation.tokenHash,
     kind: 'workspace-invitation',
     workspace: { tenantId: invitation.tenantId, email: invitation.email.toLowerCase(), role: invitation.role },
+    mailboxProofHash: invitation.mailboxProofHash,
     revoked: invitation.revokedAt !== null,
     used: invitation.acceptedAt !== null,
     expiresAt: invitation.expiresAt,
@@ -203,7 +211,30 @@ function usableInvite(invite: SignupInviteCandidate | null): ResolvedSignupInvit
     });
   }
 
-  return { inviteId: invite.inviteId, tokenHash: invite.tokenHash, kind: invite.kind, workspace: invite.workspace };
+  return {
+    inviteId: invite.inviteId,
+    tokenHash: invite.tokenHash,
+    kind: invite.kind,
+    workspace: invite.workspace,
+    mailboxProofHash: invite.mailboxProofHash,
+  };
+}
+
+/**
+ * Whether a sign-up with this invitation also proves the mailbox: the
+ * invitation is a teammate invitation the system emailed, and the sign-up
+ * presented the proof only that email carried. The inviter is shown the
+ * token, never the proof, so a link the inviter copied or forwarded proves
+ * nothing. The sign-up's address is the invitation's (`assertBoundEmail`).
+ *
+ * @example
+ *   invitationProvesMailbox(invite, input.mailboxProof); // true only for the emailed link
+ */
+export function invitationProvesMailbox(invite: ResolvedSignupInvite | null, proof: string | undefined): boolean {
+  if (!invite || invite.kind !== 'workspace-invitation' || invite.mailboxProofHash === null || !proof) return false;
+  const presented = Buffer.from(hashInvitationToken(proof));
+  const expected = Buffer.from(invite.mailboxProofHash);
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
 type TxClient = Prisma.TransactionClient | PrismaClient;

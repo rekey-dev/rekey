@@ -13,7 +13,7 @@ import { SubmitButton } from '@/components/submit-button';
 
 export const dynamic = 'force-dynamic';
 
-const linkCls = 'underline hover:text-[var(--color-fg)]';
+const linkCls = 'portal-link';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 
 /**
@@ -35,8 +35,8 @@ export default async function ConfirmEmailChangePage({
 
   if (sp.done === '1') {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Email address changed</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Email address changed</h1>
         <Banner tone="success">{EMAIL_CHANGED_COPY}</Banner>
         <Link
           href={`/${slug}/login`}
@@ -50,8 +50,8 @@ export default async function ConfirmEmailChangePage({
 
   const [token, accessToken] = await Promise.all([getEmailChangeLink(), getAccessToken()]);
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Confirm your new email address</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Confirm your new email address</h1>
       {error && <Banner tone="error">{emailChangeErrorCopy(error, parseRetryAfter(sp.retry))}</Banner>}
       {token ? (
         <form action={confirmEmailChangeAction.bind(null, slug)} className="space-y-3">

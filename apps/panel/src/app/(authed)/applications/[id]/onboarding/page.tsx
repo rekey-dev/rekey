@@ -20,25 +20,25 @@ import { OnboardingStatusCounts } from './status-counts';
 const ERR: Record<string, string> = {
   PROFILE_SCHEMA_INVALID: 'The questions were not saved: one of them is not valid.',
   PROFILE_FIELD_KEY_IMMUTABLE:
-    'The questions were not saved: a question that users have answered cannot be removed or change type. Change its wording instead.',
+    'The questions were not saved: a question that customers have answered cannot be removed or change type. Change its wording instead.',
   PROFILE_OPTION_IN_USE:
-    'The questions were not saved: users picked a choice you removed. Keep it, or change those users\' answers first.',
+    'The questions were not saved: customers picked a choice you removed. Keep it, or change those customers\' answers first.',
   PROFILE_SCHEMA_CHANGED:
     'The questions were not saved: someone else saved them since you opened this page. The form now shows their version; reapply your change and save again.',
 };
 
 const HOW = [
   {
-    title: 'Your app asks',
-    body: 'After sign-up, your app shows the questions below and saves the answers to Rekey. You design the screen.',
+    title: 'Your software asks',
+    body: 'After sign-up, your software shows the questions below and saves the answers to Rekey. You design the screen.',
   },
   {
     title: 'Rekey records',
-    body: 'The answers, and whether the user completed or skipped, with the time. Webhooks user.onboarding_completed and user.onboarding_skipped fire once each.',
+    body: 'The answers, and whether the customer completed or skipped, with the time. Webhooks user.onboarding_completed and user.onboarding_skipped fire once each.',
   },
   {
-    title: 'Your app decides',
-    body: 'Rekey never blocks sign-in or any request. Whether a user who has not finished may carry on, or must come back to the form, is up to your app.',
+    title: 'Your software decides',
+    body: 'Rekey never blocks sign-in or any request. Whether a customer who has not finished may carry on, or must come back to the form, is up to your software.',
   },
 ] as const;
 
@@ -68,7 +68,7 @@ export default async function OnboardingPage({
     <div className="space-y-6">
       <SectionHeader
         title="Onboarding"
-        description="The questions you ask new users, and the record of how each user got on. Every user is pending until they complete or skip."
+        description="The questions you ask new customers, and how each one got on. Every customer is pending until they complete or skip."
       />
 
       {showCounts && (
@@ -93,8 +93,8 @@ export default async function OnboardingPage({
           count={fields.length}
           description={
             required > 0
-              ? `${required} of ${fields.length} ${fields.length === 1 ? 'is' : 'are'} required to complete. Required only affects completing: a user can still sign in, answer some questions or skip.`
-              : 'None is required, so any user can complete onboarding. Mark a question required to refuse completing until it is answered.'
+              ? `${required} of ${fields.length} ${fields.length === 1 ? 'is' : 'are'} required to complete. Required only affects completing: a customer can still sign in, answer some questions or skip.`
+              : 'None is required, so any customer can complete onboarding. Mark a question required to refuse completing until it is answered.'
           }
         />
         {sp.saved === '1' && <SavedBanner message="Questions saved." />}
@@ -104,15 +104,15 @@ export default async function OnboardingPage({
           </Banner>
         )}
         {!canWrite && (
-          <Banner tone="info">You can read these questions. Changing them needs write access to end users.</Banner>
+          <Banner tone="info">You can read these questions. Changing them needs write access to customers.</Banner>
         )}
         <QuestionsForm applicationId={id} fields={fields} version={schema.version} canWrite={canWrite} />
       </section>
 
       <section className="space-y-3">
         <SectionHeader
-          title="In your app"
-          description="Examples using your own question keys. Each user's status and answers also show on their Overview in End-users."
+          title="In your software"
+          description="Examples using your own question keys. Each customer's status and answers also show on their Overview in Customers."
         />
         {snippets.map((s) => (
           <Card key={s.label} className="space-y-2">

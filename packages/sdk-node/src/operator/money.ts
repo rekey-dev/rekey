@@ -8,6 +8,7 @@ import type {
   RefundDto,
   ReportingCurrencyDto,
   RoutingPreviewDto,
+  TenantPaymentDetailDto,
   TenantPaymentDto,
   TenantPaymentsListQuery,
 } from '@rekey.dev/shared-types';
@@ -90,11 +91,14 @@ export class OperatorPaymentsClient {
    * } else if (payment.refundBlockedReason !== null) {
    *   console.log(refundBlockedMessage(payment.refundBlockedReason));
    * }
+   * if (payment.fullRefundEnds.ends) {
+   *   console.log(`A full refund takes back ${payment.fullRefundEnds.credits} credits.`);
+   * }
    * ```
    *
    * @throws {RekeyError} `PAYMENT_NOT_FOUND` (404).
    */
-  get(paymentId: string): Promise<TenantPaymentDto> {
+  get(paymentId: string): Promise<TenantPaymentDetailDto> {
     return this.transport.send('GET', `${this.transport.base}/payments/${segment(paymentId)}`);
   }
 }

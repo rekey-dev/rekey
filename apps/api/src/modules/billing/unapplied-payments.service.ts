@@ -23,6 +23,8 @@ import { emailService } from '../email/email.service.js';
 import { RekeyError } from '../../lib/error.js';
 import { getModule } from './providers/registry.js';
 import { entitlementsService } from './entitlements.service.js';
+import { accrueCommission } from '../referrals/commission-ledger.js';
+import { isolatedFromMoneyPath } from '../referrals/isolated.js';
 import type { FastifyBaseLogger } from 'fastify';
 
 /**
@@ -459,7 +461,7 @@ export const unappliedPaymentsService = {
         statusCode: 409,
         code: 'UNAPPLIED_PAYMENT_UNATTRIBUTED',
         message: 'Rekey could not work out which customer this payment came from, so it cannot extend anyone.',
-        fix: 'Find the payer in the provider dashboard using the charge id, then either refund them there and dismiss this case, or extend their subscription from their end-user page.',
+        fix: 'Find the payer in the provider dashboard using the charge id, then either refund them there and dismiss this case, or extend their subscription from their customer page.',
       });
     }
     // The most recent subscription is the one the buyer is actually using;
@@ -518,10 +520,11 @@ export const unappliedPaymentsService = {
         },
         include: { payment: true },
       });
-      await tx.payment.update({
+      const payment = await tx.payment.update({
         where: { id: kase.paymentId },
-        data: { verification: 'VERIFIED', subscriptionId: sub.id },
+        data: { verification: 'VERIFIED', subscriptionId: sub.id, endUserId: sub.endUserId },
       });
+      await isolatedFromMoneyPath(tx, 'accrue', () => accrueCommission(tx, payment), args.log);
       await enqueueBillingEvent(resolvedEvent(row, 'entitlement_granted', args.actorId), tx);
       return row;
     });

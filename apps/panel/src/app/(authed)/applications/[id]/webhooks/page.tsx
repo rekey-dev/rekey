@@ -12,12 +12,14 @@ import { ActionForm } from '@/components/ActionForm';
 import { RevealActionForm, type RevealResult } from '@/components/RevealActionForm';
 import { WhileUrlHas } from '@/components/WhileUrlHas';
 import { SubmitButton } from '@/components/SubmitButton';
+import { MoreOptions } from '@/components/MoreOptions';
 import { SavedBanner } from '@/components/SavedBanner';
 import { SectionHeader } from '@/components/Card';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { EmptyState, EmptyStateCreate } from '@/components/EmptyState';
 import { Banner } from '@/components/Banner';
+import { Icon } from '@/components/Icon';
 
 interface EndpointRow {
   id: string;
@@ -121,7 +123,7 @@ async function endpointHealth(
  */
 function HealthCell({ health }: { health: EndpointHealth | null }): React.JSX.Element {
   if (health === null) {
-    return <span className="text-xs text-[var(--color-muted-fg)]">—</span>;
+    return <span className="text-xs text-[var(--color-muted-fg)]">Unknown</span>;
   }
   if (health.total === 0) {
     return <span className="text-xs text-[var(--color-muted-fg)]">No deliveries</span>;
@@ -165,7 +167,7 @@ const ERR: Record<string, string> = {
     'That URL is not allowed. Use a public HTTPS URL (private/internal hosts are blocked).',
   URL_NOT_HTTPS: 'That URL is plain http. This deployment only delivers to https:// URLs.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage webhook endpoints.',
-  APPLICATION_NOT_FOUND: 'Application not found.',
+  APPLICATION_NOT_FOUND: 'Product not found.',
 };
 
 // No action here pairs revalidatePath with redirect: that pairing is what
@@ -274,21 +276,15 @@ export default async function WebhooksPage({
         title="Webhooks"
         description={
           <>
-            Events Rekey sends to your backend when things happen (sign-ups, payments, dunning).
-            Each endpoint gets a signing secret, and deliveries carry an HMAC-SHA256 signature in{' '}
-            <code className="font-mono">X-Rekey-Signature</code>. What payment providers send to
-            Rekey is under{' '}
-            <Link href={`/applications/${id}/billing/events`} className="underline hover:text-[var(--color-fg)]">
-              Incoming provider events
-            </Link>
-            .
+            Rekey sends a signed POST to your server when something happens, such as a sign-up or
+            a payment. A delivery that fails is retried up to 4 more times over about 72 minutes.
           </>
         }
         action={
         <Modal
           trigger="+ Add endpoint"
           title="Add webhook endpoint"
-          description="Rekey POSTs user lifecycle events to the URL with an HMAC-signed body."
+          description="Rekey sends a signed POST to this URL for each event the endpoint subscribes to."
           modalKey="newWebhook"
         >
           <RevealActionForm action={createEndpoint.bind(null, id)} clearParams={['url']} className="space-y-3">
@@ -313,52 +309,56 @@ export default async function WebhooksPage({
               />
               {httpsRequired && (
                 <span className="block text-xs text-[var(--color-muted-fg)]">
-                  Must start with https://. Events carry your users&apos; data, so this deployment
+                  Must start with https://. Events carry your customers&apos; data, so this deployment
                   does not send them over plain http.
                 </span>
               )}
             </label>
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">Events</legend>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" name="wildcard" value="1" defaultChecked />
-                <span>Subscribe to all events (recommended for new endpoints)</span>
-              </label>
-              <details className="rounded-md border border-[var(--color-border)] px-3 py-2">
-                <summary className="text-xs text-[var(--color-muted-fg)] cursor-pointer">
-                  Or pick specific events…
-                </summary>
-                <div className="grid grid-cols-2 gap-1 mt-2">
-                  {ALL_EVENTS.map((e) => (
-                    <label key={e} className="flex items-center gap-2 text-xs font-mono">
-                      <input type="checkbox" name="events" value={e} />
-                      <span>{e}</span>
-                    </label>
-                  ))}
+            <MoreOptions
+              form="webhook-create"
+              summary="Which events"
+              mustOpen={addModalOpen && error === 'missing'}
+            >
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">Events</legend>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="wildcard" value="1" defaultChecked />
+                  <span>Subscribe to all events (recommended for new endpoints)</span>
+                </label>
+                <div className="rounded-md border border-[var(--color-border)] px-3 py-2">
+                  <p className="text-xs text-[var(--color-muted-fg)]">Or pick specific events…</p>
+                  <div className="grid grid-cols-2 gap-1 mt-2">
+                    {ALL_EVENTS.map((e) => (
+                      <label key={e} className="flex items-center gap-2 text-xs font-mono">
+                        <input type="checkbox" name="events" value={e} />
+                        <span>{e}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-xs text-[var(--color-muted-fg)] mt-2">
+                    Untick the wildcard checkbox above to use this list. Otherwise it's ignored.
+                  </p>
                 </div>
-                <p className="text-xs text-[var(--color-muted-fg)] mt-2">
-                  Untick the wildcard checkbox above to use this list. Otherwise it's ignored.
-                </p>
-              </details>
-            </fieldset>
+              </fieldset>
+            </MoreOptions>
             <SubmitButton pendingLabel="Creating endpoint…">Create endpoint</SubmitButton>
           </RevealActionForm>
         </Modal>
         }
       />
 
-      <p className="text-xs text-[var(--color-muted-fg)]">
-        New to webhooks? The{' '}
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--color-muted-fg)]">
         <a
-          className="underline hover:text-[var(--color-fg)]"
+          className="underline underline-offset-2 hover:text-[var(--color-fg)]"
           href="https://rekey.dev/docs/webhooks"
           target="_blank"
           rel="noopener noreferrer"
         >
-          payload &amp; verification guide on rekey.dev/docs/webhooks
-        </a>{' '}
-        covers the JSON envelope Rekey sends, the full event list, and how to verify the{' '}
-        <code className="font-mono">X-Rekey-Signature</code> header in your handler.
+          Payloads and verifying <code className="font-mono">X-Rekey-Signature</code>
+        </a>
+        <Link href={`/applications/${id}/billing/events`} className="underline underline-offset-2 hover:text-[var(--color-fg)]">
+          Incoming provider events
+        </Link>
       </p>
 
       {(removed || toggled) && (
@@ -386,8 +386,9 @@ export default async function WebhooksPage({
 
       {endpoints.length === 0 ? (
         <EmptyState
+          icon={<Icon name="webhook" size={24} />}
           title="No webhook endpoints yet"
-          description="Add an endpoint to start receiving user lifecycle events."
+          description="Add an endpoint to receive customer, billing and device events on your server."
           action={<EmptyStateCreate modalKey="newWebhook">Add endpoint</EmptyStateCreate>}
         />
       ) : (
@@ -423,7 +424,7 @@ export default async function WebhooksPage({
                 </TD>
                 <TD>
                   <Badge tone={e.enabled ? 'success' : 'neutral'} dot>
-                    {e.enabled ? 'Enabled' : 'Disabled'}
+                    {e.enabled ? 'On' : 'Off'}
                   </Badge>
                 </TD>
                 <TD>
@@ -439,14 +440,14 @@ export default async function WebhooksPage({
                     </Link>
                     <ActionForm action={toggleEndpoint.bind(null, id, e.id, !e.enabled)} className="inline">
                       <SubmitButton
-                        pendingLabel={e.enabled ? 'Disabling…' : 'Enabling…'}
+                        pendingLabel={e.enabled ? 'Turning off…' : 'Turning on…'}
                         className="inline-block py-1.5 text-xs text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] hover:underline disabled:opacity-60"
                       >
-                        {e.enabled ? 'Disable' : 'Enable'}
+                        {e.enabled ? 'Turn off' : 'Turn on'}
                       </SubmitButton>
                     </ActionForm>
                     <ActionForm action={deleteEndpoint.bind(null, id, e.id)} className="inline">
-                      <ConfirmButton title="Delete webhook endpoint?" confirm="Delete this webhook endpoint? Pending deliveries are cancelled and history is removed.">
+                      <ConfirmButton title="Delete webhook endpoint?" confirm="Delete this webhook endpoint? Pending deliveries are cancelled and its delivery history is deleted.">
                         Delete
                       </ConfirmButton>
                     </ActionForm>

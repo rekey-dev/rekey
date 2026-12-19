@@ -1,0 +1,99 @@
+{
+  "transaction_id": "tbx-xxxxxxxx",
+  "status": {
+    "id": 2,
+    "description": "Refund"
+  },
+  "payment_sequence": "oneoff",
+  "created_at": "2021-08-19T13:03:30.000000Z",
+  "price": {
+    "amount": 13.2,
+    "currency": "GBP"
+  },
+  "price_paid": {
+    "amount": 13.2,
+    "currency": "GBP"
+  },
+  "payment_method": {
+    "name": "PayPal",
+    "refundable": true
+  },
+  "fees": {
+    "tax": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "gateway": {
+      "amount": 0.73,
+      "currency": "USD"
+    }
+  },
+  "customer": {
+    "first_name": "Test",
+    "last_name": "Test",
+    "email": "test@test.com",
+    "ip": "1.2.3.4",
+    "username": {
+      "id": "1234",
+      "username": "Test"
+    },
+    "marketing_consent": true,
+    "country": "GB",
+    "postal_code": "TE57 1NG"
+  },
+  "products": [
+    {
+      "id": 4,
+      "name": "Example Package",
+      "quantity": 1,
+      "base_price": {
+        "amount": 11,
+        "currency": "GBP"
+      },
+      "paid_price": {
+        "amount": 11,
+        "currency": "GBP"
+      },
+      "variables": [
+        {
+          "identifier": "server",
+          "option": "3"
+        }
+      ],
+      "expires_at": null,
+      "custom": null,
+      "username": {
+        "id": "1234",
+        "username": "Test"
+      }
+    }
+  ],
+  "coupons": [
+    {
+      "id": 1234567,
+      "code": "Coupon123",
+      "type": "cart",
+      "discount_type": "percentage",
+      "discount_percentage": 10,
+      "discount_amount": 0
+    }
+  ],
+  "gift_cards": [
+    {
+      "card_number": "676767676767676",
+      "amount": {
+        "amount": 5,
+        "currency": "USD",
+        "base_currency": null,
+        "base_currency_price": null
+      }
+    }
+  ],
+  "recurring_payment_reference": null,
+  "decline_reason": {
+    "code": "incorrect_card_information",
+    "message": "You entered incorrect card information. Please check your card details are correct and then try again."
+  },
+  "creator_code": "example",
+  "settled_at": "2021-08-21T13:03:30.000000Z"
+}

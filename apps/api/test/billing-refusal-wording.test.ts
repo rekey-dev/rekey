@@ -105,7 +105,7 @@ describe('billing refusals name the right thing', () => {
       expect(message).not.toContain('host a checkout');
       expect(message).not.toContain('no credentials');
       expect(fix).toContain('trialEndsAt');
-      expect(fix).toContain(`Billing → Setup → Providers (/applications/${appId}/billing/providers)`);
+      expect(fix).toContain(`Billing setup → Providers (/applications/${appId}/billing/providers)`);
     });
 
     it('a checkout naming external is refused about external, not the default provider', async () => {

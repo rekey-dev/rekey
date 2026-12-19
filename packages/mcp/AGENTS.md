@@ -59,6 +59,10 @@ Billing read tools of one Application (authenticated with `REKEY_OPERATOR_TOKEN`
 | `list_refunds` | The refunds of one payment, oldest first. Args: `applicationId`, `paymentId`, `limit?`, `offset?`. Paged. |
 | `get_reporting_currency` | The currency an Application reports in. Args: `applicationId`. |
 | `get_billing_stats` | One Application's MRR, 30-day revenue, unverified payments and 12-month series, one entry per currency, never added together. Args: `applicationId`. |
+| `list_referral_programs` | Referral programs, newest first, with their commission terms and windows. Args: `applicationId`, `limit?`, `offset?`. Paged. |
+| `list_referral_partners` | Referral partners, newest first, with their codes. Args: `applicationId`, `programId?`, `status?` (`PENDING`/`APPROVED`/`SUSPENDED`), `limit?`, `offset?`. Paged. |
+| `get_referral_partner_ledger` | One partner's commission ledger, newest first: signed amounts in minor units, never added across currencies. Args: `applicationId`, `partnerId`, `limit?`, `offset?`. Paged. |
+| `get_referral_payable` | What may be paid to partners now, one row per partner and currency. Args: `applicationId`, `limit?`, `offset?`. Paged. Rekey never pays partners, and no tool records a payout. |
 
 Write tools (authenticated with the scoped `REKEY_OPERATOR_TOKEN`):
 

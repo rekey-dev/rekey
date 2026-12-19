@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { ensureAppAccess } from '../../lib/app-access.js';
 import { errs, ok } from '../../lib/openapi.js';
 import { requireOperatorAuth } from '../../middleware/operator-auth.js';
-import { TENANT_PAYMENT_JSON_SCHEMA, getTenantPayment } from './tenant-payments.js';
+import { TENANT_PAYMENT_DETAIL_JSON_SCHEMA, getTenantPayment } from './tenant-payments.js';
 
 const Params = z.object({ id: z.string().min(1), paymentId: z.string().min(1) });
 
@@ -27,7 +27,9 @@ export async function paymentsRoutes(app: FastifyInstance): Promise<void> {
           'Requires **read** access to this Application.\n\n' +
           'The payment as the payments list returns it, by id. `refundable` says whether a refund request would ' +
           'reach the provider that took it, and `refundBlockedReason` why not: the judgement ' +
-          '`POST /tenant/applications/{id}/payments/{paymentId}/refunds` makes before it asks a provider.',
+          '`POST /tenant/applications/{id}/payments/{paymentId}/refunds` makes before it asks a provider. ' +
+          '`fullRefundEnds` says what a settled full refund would end: for a one-time purchase, the plan, the licences it ' +
+          'issued and the credits it granted; for anything else, nothing, and why.',
         params: {
           type: 'object',
           required: ['id', 'paymentId'],
@@ -37,7 +39,7 @@ export async function paymentsRoutes(app: FastifyInstance): Promise<void> {
           },
         },
         response: {
-          200: ok(TENANT_PAYMENT_JSON_SCHEMA, 'The payment.'),
+          200: ok(TENANT_PAYMENT_DETAIL_JSON_SCHEMA, 'The payment, and what a full refund of it would end.'),
           ...errs({
             401:
               'TENANT_SESSION_MISSING: no `Authorization: Bearer` header; or TENANT_SESSION_INVALID: ' +

@@ -722,7 +722,7 @@ export async function sendEmail(
       outcome = {
         kind: 'error',
         message:
-          'Application has BYO email credentials but no `fromAddress` in emailConfig. Set it via Panel → Application → Email.',
+          'Application has BYO email credentials but no `fromAddress` in emailConfig. Set it via Panel → your product → Settings → Email sending.',
       };
     } else {
       const name = input.fromName ?? cfg.fromName;

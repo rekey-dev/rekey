@@ -17,13 +17,12 @@ export const metadata: Metadata = {
 export default function GlobalNotFound(): React.JSX.Element {
   return (
     <html lang="en">
-      <body className="min-h-screen text-[var(--color-fg)]">
+      <body className="min-h-screen bg-[var(--color-bg)] text-[var(--color-fg)]">
         <main className="mx-auto max-w-md px-5 pt-20 pb-10">
           <Card className="text-center">
-            <h1 className="text-lg font-semibold text-[var(--color-fg)]">This page isn&apos;t available</h1>
+            <h1 className="portal-title">This page isn&apos;t available</h1>
             <p className="mt-3 text-sm text-[var(--color-muted-fg)]">
-              The link you followed doesn&apos;t open anything here. Check that you copied the whole address,
-              or contact the business you bought from. They can send you a working link.
+              Check that you copied the whole address, or ask the business you bought from for a working link.
             </p>
           </Card>
         </main>

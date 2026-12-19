@@ -5,8 +5,8 @@ to Rekey to sign in, and gets back an ID Token asserting who they are. This is
 the mirror image of [OAuth sign-in](auth.md), where Rekey is the *client* of
 Google/GitHub/an enterprise IdP.
 
-It is off by default. Turn it on per Application in **Panel → Application →
-Authentication → OAuth clients → OpenID Connect provider**, with the *Act as an
+It is off by default. Turn it on per Application in **Panel → your product →
+Developers → OAuth clients → OpenID Connect provider**, with the *Act as an
 OpenID Connect provider* switch. Your own sign-in page (`hostedAuthorizeUrl`)
 is set in the same place. The switch wants *Require a verified email*, under
 Authentication → Methods → Verification & sessions (see below).
@@ -273,8 +273,8 @@ require verified addresses does not offer the scope:
 - When the scope IS granted, `email_verified` is therefore always `true`. A
   relying party that ignores it is now no worse off than one that reads it.
 
-Switch `requireEmailVerification` on (Panel → Application → Authentication →
-Methods → Verification & sessions) and the scope appears. Read that setting's note first: it applies to
+Switch `requireEmailVerification` on (Panel → your product → Settings →
+Sign-in methods → Verification & sessions) and the scope appears. Read that setting's note first: it applies to
 accounts that already exist.
 
 ### Where `profile` claims come from

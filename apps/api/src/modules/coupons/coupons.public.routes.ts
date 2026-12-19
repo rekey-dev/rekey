@@ -12,6 +12,7 @@ import { ok, errs, ref } from '../../lib/openapi.js';
 import { COUNTRY_INPUT, resolveBuyerCountry } from '../billing/buyer-country.js';
 import { resolveCheckoutDiscount } from '../billing/checkout-discount.js';
 import { loadCheckoutPreviewRows, previewCheckoutPrice, previewCheckoutProvider } from '../billing/checkout-preview.js';
+import { requiredPlanStatus } from '../billing/checkout-required-plan.js';
 import { assertCheckoutSubject } from '../billing/checkout-subject.js';
 import type { BillingProviderName } from '../billing/credentials.service.js';
 import { isOneTimePlan } from '../billing/plan-kind.js';
@@ -69,6 +70,9 @@ export async function couponsPublicRoutes(app: FastifyInstance): Promise<void> {
           'COUPON_CURRENCY_NOT_COVERED here and at checkout: nothing is converted and the discount is ' +
           "never dropped silently. The buyer may continue without the code. A discount the checkout's " +
           "provider cannot apply is refused here too.\n\n" +
+          '`requirement` reports the plan\'s `requiresPlan` and whether this buyer (or `organizationId`) ' +
+          'holds it, by the function checkout uses. A quote is given either way; checkout refuses ' +
+          '`met: false` with BILLING_REQUIRED_PLAN_NOT_HELD.\n\n' +
           'Callable from a browser with the publishable key, or from your server ' +
           'with a secret key carrying the `billing:read` scope. Either way the ' +
           'end-user JWT is required, because per-user redemption limits are ' +
@@ -201,7 +205,10 @@ export async function couponsPublicRoutes(app: FastifyInstance): Promise<void> {
         provider: body.provider as BillingProviderName | undefined,
         rows: await loadCheckoutPreviewRows(who, [plan]),
       };
-      const { priced, price } = await previewCheckoutPrice(preview);
+      const [{ priced, price }, requirement] = await Promise.all([
+        previewCheckoutPrice(preview),
+        requiredPlanStatus({ applicationId: req.application!.id, plan, endUserId: req.endUser!.id, beneficiaryOrgId: body.organizationId }),
+      ]);
       const result = await couponsService.validate({
         applicationId: req.application!.id,
         endUserId: req.endUser!.id,
@@ -237,6 +244,7 @@ export async function couponsPublicRoutes(app: FastifyInstance): Promise<void> {
             discount: formatMoney(result.discountAmount, currency),
             total: formatMoney(result.amountAfterDiscount, currency),
           },
+          requirement,
         },
       };
     },

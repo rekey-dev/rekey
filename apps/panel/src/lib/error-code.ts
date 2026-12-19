@@ -18,6 +18,16 @@
  */
 export const UNKNOWN_ERROR_CODE = 'unknown';
 
+/**
+ * Copy for the API refusing a password it found in a known breach. Every form
+ * that sets an operator password can get this answer, and the fix is the
+ * person's to make, so each of those forms spreads this into its message map.
+ */
+export const PASSWORD_BREACHED_MESSAGES: Readonly<Record<'PASSWORD_BREACHED', string>> = {
+  PASSWORD_BREACHED:
+    'That password appears in a known data breach, so it cannot be used here. Choose one you have not used anywhere else.',
+};
+
 export function normalizeErrorCode(
   code: string,
   messages: Readonly<Record<string, string>>,

@@ -188,7 +188,7 @@ export async function sendEmailedCode(args: {
       statusCode: 503,
       code: 'EMAIL_CODE_NOT_SENT',
       message: 'The code could not be emailed, so nothing was sent.',
-      fix: 'The Application has no working email delivery for this mail: check its email settings in the panel (Email), then ask for a new code.',
+      fix: 'The Application has no working email delivery for this mail: check its email settings in the panel (Settings → Email sending), then ask for a new code.',
     });
   }
   return { sent: true, expiresAt };

@@ -23,6 +23,7 @@ import { operatorSignupMode } from './operator-signup-policy.js';
 import { ok, okPage, okFlag, errs, ref } from '../../lib/openapi.js';
 import { CREDENTIAL_BODY_LIMIT } from '../../lib/body-limits.js';
 import { assertOperatorVerifiedForCredential, operatorConfirmation } from './operator-claim.js';
+import { redeemHandoff } from '../support-portal/support-handoff.js';
 
 function deviceContext(req: FastifyRequest): { userAgent: string | null; ip: string | null } {
   const ua = req.headers['user-agent'];
@@ -39,6 +40,7 @@ const SignUpBody = z.object({
   workspaceName: z.string().min(1).max(120).optional(),
   // Single-use invite key, required only when OPERATOR_SIGNUP_MODE='invite'.
   inviteKey: z.string().min(1).max(512).optional(),
+  mailboxProof: z.string().min(1).max(512).optional(),
 });
 
 const SignInBody = z.object({
@@ -87,6 +89,12 @@ function shapeSignInOutcome(outcome: TenantSignInOutcome): Record<string, unknow
   }
   return shape(outcome);
 }
+
+const SupportHandoffBody = z.object({
+  code: z.string().min(1).max(128),
+  slug: z.string().min(1).max(120),
+  state: z.string().min(1).max(256),
+});
 
 const MfaVerifyBody = z.object({
   mfaChallengeToken: z.string().min(1).max(2048),
@@ -271,6 +279,15 @@ export async function tenantAuthRoutes(app: FastifyInstance): Promise<void> {
                 'Single-use invite key. Required when the deployment is in invite mode. A key bound to a ' +
                 'workspace is also honoured in open mode.',
             },
+            mailboxProof: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 512,
+              description:
+                'The `mbx` value of the link in a workspace invitation email. With the same invitation\'s ' +
+                'token as `inviteKey`, it shows the person read the invited mailbox, and the new account\'s ' +
+                'email is confirmed. Ignored otherwise.',
+            },
           },
         },
         response: {
@@ -398,6 +415,56 @@ export async function tenantAuthRoutes(app: FastifyInstance): Promise<void> {
         ...body,
         device: deviceContext(req),
       });
+      return { success: true, data: shape(result) };
+    },
+  );
+
+  app.post(
+    '/support-handoff',
+    {
+      bodyLimit: CREDENTIAL_BODY_LIMIT,
+      config: { rateLimit: authRateLimit(10) },
+      schema: {
+        tags: ['Tenant · Auth'],
+        security: [],
+        summary: 'Spend a support portal sign-in code for a session',
+        description:
+          'Called by the support portal, server-side, with the code from ' +
+          '`POST /api/v1/tenant/support-portal/handoff` and the value the portal holds in its own ' +
+          'cookie (`state`, whose SHA-256 the code was bound to). The code is spent by the first ' +
+          'attempt, refused or not. The session is a new operator session in the workspace that ' +
+          'owns the portal, issued only when the account, the panel session the code came from, ' +
+          'the membership and the right to use the portal all still stand. It claims no second factor. ' +
+          'See docs/support-portal.md, "Signing in from the panel".',
+        body: {
+          type: 'object',
+          required: ['code', 'slug', 'state'],
+          additionalProperties: false,
+          properties: {
+            code: { type: 'string', minLength: 1, maxLength: 128 },
+            slug: { type: 'string', minLength: 1, maxLength: 120 },
+            state: { type: 'string', minLength: 1, maxLength: 256 },
+          },
+        },
+        response: {
+          200: ok(TenantSession, 'The new session, active in the portal\'s workspace.'),
+          ...errs({
+            401:
+              'SUPPORT_HANDOFF_INVALID: the code is unknown, expired or used, names another portal, was ' +
+              'not started in this browser, or the session it came from has ended.',
+            403:
+              'SUPPORT_PORTAL_NO_LEVEL: the operator may no longer use this portal (no details); or ' +
+              'SUPPORT_PORTAL_DISABLED: the portal was switched off (`details.portalName`).',
+            404: 'SUPPORT_PORTAL_NOT_FOUND: the portal or the operator\'s membership is gone.',
+            429: 'RATE_LIMITED: too many requests. Honour `Retry-After`.',
+            503: 'DEPENDENCY_UNAVAILABLE: Redis, where the codes are kept, cannot be reached.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = SupportHandoffBody.parse(req.body);
+      const result = await redeemHandoff({ ...body, device: deviceContext(req) });
       return { success: true, data: shape(result) };
     },
   );
@@ -643,7 +710,9 @@ export async function tenantAuthRoutes(app: FastifyInstance): Promise<void> {
     '/verify-email',
     {
       bodyLimit: CREDENTIAL_BODY_LIMIT,
-      config: { rateLimit: authRateLimit(10) },
+      // Open to a support membership: the handler below admits the session
+      // itself, and an invited agent confirms their address like anyone else.
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -714,9 +783,16 @@ export async function tenantAuthRoutes(app: FastifyInstance): Promise<void> {
 export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireTenantSession);
 
+  // `supportSurface: 'self'` marks what a support agent needs for their own
+  // account: who they are, their sessions, their password, their email
+  // confirmation. The request log and personal access tokens are left
+  // untagged, so a support membership cannot call them. Tagging a route here
+  // also means adding it to the list in test/route-access-completeness.test.ts.
+
   app.get(
     '/me',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -772,7 +848,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
   app.post(
     '/resend-verification',
     {
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -819,6 +895,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
   app.post(
     '/switch-workspace',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -855,6 +932,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
   app.get(
     '/sessions',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -900,6 +978,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
   app.delete(
     '/sessions/:id',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -987,6 +1066,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
   app.post(
     '/sign-out-everywhere',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -1024,7 +1104,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
       // Checks a secret inside a session, so it gets the credential tier's
       // 10/min per (account, IP), not the 600/min identity budget. See
       // test/credential-guess-rate-limits.test.ts.
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       schema: {
         tags: ['Tenant · Auth'],
         security: [{ tenantSession: [] }],
@@ -1079,7 +1159,7 @@ export async function tenantAuthAuthenticatedRoutes(app: FastifyInstance): Promi
         description:
           'Requires the **OWNER or ADMIN** workspace role.\n\n' +
           'Mints a long-lived, revocable, scoped operator PAT bound to the active workspace. ' +
-          'Default-deny: omit `scopes` for read-only. Allowed scopes: read, applications:write, keys:mint. ' +
+          'Default-deny: omit `scopes` for read-only. Allowed scopes: read, applications:write, keys:mint, releases:publish. ' +
           'The `rawToken` is shown exactly once and cannot be recovered.',
         body: {
           type: 'object',

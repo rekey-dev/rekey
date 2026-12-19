@@ -30,7 +30,7 @@ function appClient(ctx: OutputContext): Rekey {
     fail(ctx, {
       code: 'CLI_SECRET_KEY_MISSING',
       message: 'The lists commands need an Application secret key.',
-      fix: 'Set REKEY_SECRET, or pass --secret-key=rp_…, from Panel, Application, API Keys. `export` needs a key minted with contacts:read.',
+      fix: 'Set REKEY_SECRET, or pass --secret-key=rp_…, from Panel → your product → Developers → API keys. `export` needs a key minted with contacts:read.',
     });
   }
   return new Rekey({ apiUrl: ctx.apiUrl, secretKey: ctx.secretKey });

@@ -17,7 +17,7 @@ import { Banner } from './banner';
 import { SubmitButton } from './submit-button';
 
 const inputCls =
-  'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm';
+  'portal-input';
 const headingCls = 'text-base font-semibold text-[var(--color-fg)]';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 
@@ -54,7 +54,7 @@ export function TwoFactorSetUpSteps({
         <h2 id="backup-codes-heading" className={headingCls}>
           Save your backup codes
         </h2>
-        <Banner tone="success">Two-factor authentication is on.</Banner>
+        <Banner tone="success">Two-factor is on.</Banner>
         <p className={mutedCls}>
           If you lose your authenticator app, each of these codes signs you in once. They are shown only now, so store
           them somewhere safe.
@@ -96,7 +96,7 @@ export function TwoFactorSetUpSteps({
             Setup key: <code className="break-all font-mono text-[var(--color-fg)]">{setUp.setupKey}</code>
           </p>
           <p className={mutedCls}>
-            <a href={setUp.otpauthUrl} className="underline hover:text-[var(--color-fg)]">
+            <a href={setUp.otpauthUrl} className="portal-link">
               Open in an authenticator app on this device
             </a>
           </p>
@@ -111,7 +111,7 @@ export function TwoFactorSetUpSteps({
           className="space-y-3"
         >
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">6-digit code from your app</span>
+            <span className="portal-label">6-digit code from your app</span>
             <input
               name="code"
               type="text"
@@ -146,7 +146,7 @@ export function TwoFactorSetUpSteps({
           }
         }}
       >
-        <SubmitButton pendingLabel="Preparing…" className="w-full">
+        <SubmitButton pendingLabel="Preparing…" className="w-full sm:w-44">
           Start setup
         </SubmitButton>
       </form>

@@ -82,7 +82,7 @@ export function grantRestriction(held: readonly HeldSubscription[], planSlug: st
     return {
       kind: 'unsettled',
       reason:
-        'This end-user has an open, unpaid checkout for this plan. Its price is settled by that checkout when it is paid, so a grant cannot name a currency for it. Grant at the plan default, or wait for the checkout to be paid or to expire.',
+        'This customer has an open, unpaid checkout for this plan. Its price is settled by that checkout when it is paid, so a grant cannot name a currency for it. Grant at the plan default, or wait for the checkout to be paid or to expire.',
     };
   }
   // A live subscription with no price of its own binds no currency: the grant prices it.
@@ -90,7 +90,7 @@ export function grantRestriction(held: readonly HeldSubscription[], planSlug: st
   return {
     kind: 'held',
     currency: existing.currency.toUpperCase(),
-    reason: `This end-user already has a live subscription to this plan in ${existing.currency.toUpperCase()}. A subscriber keeps their currency for the life of the subscription, so the other currencies are switched off: a grant in one of them would be refused and change nothing. To bill them in another currency, cancel that subscription first.`,
+    reason: `This customer already has a live subscription to this plan in ${existing.currency.toUpperCase()}. A subscriber keeps their currency for the life of the subscription, so the other currencies are switched off: a grant in one of them would be refused and change nothing. To bill them in another currency, cancel that subscription first.`,
   };
 }
 

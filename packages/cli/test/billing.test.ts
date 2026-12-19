@@ -237,6 +237,7 @@ describe('rekey billing', () => {
         },
         provider: 'stripe',
         providerReason: 'only_capable',
+        requirement: null,
         refusal: null,
         coupon: {
           code: 'launch',
@@ -251,6 +252,7 @@ describe('rekey billing', () => {
         priceFallback: null,
         provider: 'stripe',
         providerReason: 'priority',
+        requirement: null,
         refusal: null,
         coupon: {
           code: 'launch',
@@ -265,6 +267,7 @@ describe('rekey billing', () => {
         priceFallback: null,
         provider: null,
         providerReason: null,
+        requirement: null,
         refusal: { code: 'BILLING_NO_PROVIDER_FOR_CURRENCY', message: 'No provider can charge EUR.', fix: 'Add EUR to a provider.' },
         coupon: null,
         summary: 'A buyer in India cannot buy Team.',

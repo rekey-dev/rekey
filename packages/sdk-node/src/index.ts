@@ -102,6 +102,8 @@ import type {
 // class object the barrel re-exports, so `instanceof` is identical.
 import { RekeyError } from '@rekey.dev/shared-types/error';
 import { ListsClient } from './lists.js';
+import { ReleasesClient } from './releases.js';
+import { ReferralsClient } from './referrals.js';
 
 export type {
   CancelReason,
@@ -118,6 +120,14 @@ export type {
   ListSubscribeOutcome,
   ListSubscribeReceived,
   ListSubscribeRequest,
+  ReferralAttributionResultDto,
+  ReferralBalanceDto,
+  ReferralClickDto,
+  ReferralCodeDto,
+  ReferralPartnerAccountDto,
+  ReferralPartnerDto,
+  ReferralPayoutDto,
+  ReferralReference,
   ApplicationDto,
   EndUserDto,
   ProfileField,
@@ -409,6 +419,28 @@ export interface RekeyCallOptions {
 // API name is preserved and `instanceof` is consistent with @rekey.dev/react.
 export { RekeyError };
 export { ListsClient, type ListMembersOptions, type ListSubscribeOptions } from './lists.js';
+export { ReferralsClient, type ReferralAttributeInput } from './referrals.js';
+export { guessInstaller, isBuildToolFile, readSignatureText, safeFileName, signedFileName, type InstallerGuess } from '@rekey.dev/shared-types';
+export {
+  ReleasesClient,
+  compareVersions,
+  offeredRelease,
+  rolloutBucket,
+  verifyReleaseDocument,
+  type ReleaseArch,
+  type ReleaseChangelog,
+  type ReleaseDownload,
+  type ReleaseDownloadLicense,
+  type ReleaseDownloadRequest,
+  type ReleaseFormat,
+  type ReleaseManifest,
+  type ReleaseManifestTarget,
+  type ReleaseManifestNoFullRollout,
+  type ReleaseManifestRollout,
+  type ReleaseManifestVersion,
+  type ReleasePlatform,
+  type ReleaseSigningKeySet,
+} from './releases.js';
 export {
   RekeyOperator,
   type RekeyOperatorConfig,
@@ -541,6 +573,8 @@ export type {
   PublicCouponDto,
   // Payments and refunds
   TenantPaymentDto,
+  TenantPaymentDetailDto,
+  FullRefundEnds,
   TenantPaymentsListQuery,
   PaymentStatusType,
   RefundBlockedReason,
@@ -619,6 +653,10 @@ export class Rekey {
   public readonly email: EmailClient;
   /** Lists, subscribe people to a waitlist or newsletter and read them out. */
   public readonly lists: ListsClient;
+  /** Releases as an app reads them: the public manifest and changelog, and download links. */
+  public readonly releases: ReleasesClient;
+  /** Referrals, record a link visit, credit a buyer to a partner, and the partner dashboard. */
+  public readonly referrals: ReferralsClient;
 
   constructor(config: RekeyConfig) {
     if (!config.apiUrl) {
@@ -660,6 +698,8 @@ export class Rekey {
     this.mcp = new McpClient(this);
     this.email = new EmailClient(this);
     this.lists = new ListsClient(this);
+    this.releases = new ReleasesClient(this);
+    this.referrals = new ReferralsClient(this);
   }
 
   /**
@@ -1585,7 +1625,7 @@ class AuthClient {
    * Pass `verifyUrl` containing `{token}` to template the link target. Unlike
    * `sendVerificationEmail`, nothing is sent and no token is minted when no
    * link can be built at all, pass `verifyUrl`, or set the Application URL
-   * (Panel → Application → Auth). Mailing a locked-out user a verification
+   * (Panel → your product → Settings → Sign-in methods). Mailing a locked-out user a verification
    * message with no button in it helps nobody.
    *
    * @example
@@ -2758,7 +2798,7 @@ class EmailClient {
 
   /**
    * Send a custom template that was registered and published in the panel
-   * (Application → Email → Custom templates). The call names the template
+   * (your product → Emails → Custom templates). The call names the template
    * and passes variables; the subject, body and From address come from the
    * published version, and the mail goes out through the Application's own
    * Resend or SMTP provider, never a shared pool.
@@ -3462,6 +3502,11 @@ class BillingClient {
    * returns first. Check it before offering a checkout, so a buyer is never
    * offered a plan they already hold.
    *
+   * Subscriptions paused at their provider follow the live ones, with
+   * `status: 'PENDING'` and a `providerSubId`. They grant nothing but resume
+   * billing at the provider, so offer to cancel them, never to buy that plan
+   * again (checkout refuses it with `BILLING_SUBSCRIPTION_PAUSED`).
+   *
    * @example
    * ```ts
    * const { items } = await rekey.billing.listSubscriptions(userAccessToken);
@@ -3495,8 +3540,8 @@ class BillingClient {
    * `eligible: true`, and acknowledging on their behalf charges them today for
    * the trial the next checkout was about to grant.
    *
-   * If the Application's billing subject is **org** (Panel → Application →
-   * Billing → Setup → Defaults), an individual can't hold a subscription, you MUST
+   * If the Application's billing subject is **org** (Panel → your product →
+   * Settings → Billing setup → Defaults), an individual can't hold a subscription, you MUST
    * pass `organizationId` of a team the user owns/admins. Omitting it throws
    * `RekeyError` `code: "BILLING_ORGANIZATION_REQUIRED"`.
    *
@@ -3638,12 +3683,15 @@ class BillingClient {
    */
   async subscribe(
     accessToken: string,
-    input: { organizationId?: string } = {},
+    input: { organizationId?: string; planSlug?: string } = {},
   ): Promise<{ subscription: SelfSubscriptionDto | null; activated: boolean }> {
     const { data, status } = await this.client.sendWithStatus<SelfSubscriptionDto | null>(
       'POST',
       '/api/v1/billing/subscribe',
-      { ...(input.organizationId !== undefined && { organizationId: input.organizationId }) },
+      {
+        ...(input.organizationId !== undefined && { organizationId: input.organizationId }),
+        ...(input.planSlug !== undefined && { planSlug: input.planSlug }),
+      },
       { 'X-Rekey-User-Token': accessToken },
     );
     // 201 = activated now, 200 = already on it. The body is the same row in

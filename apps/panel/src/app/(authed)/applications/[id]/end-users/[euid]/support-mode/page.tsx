@@ -54,8 +54,8 @@ import {
 const DEVICE_SCAN = 100;
 
 const RESULT: Record<string, string> = {
-  opened: 'Support case opened. The app reads the capabilities on its next request.',
-  changed: 'Support case changed. The app reads the new state on its next request.',
+  opened: 'Support case opened. Your app picks up the capabilities on its next request.',
+  changed: 'Support case changed. Your app picks up the change on its next request.',
   ended: 'Support mode ended. The capabilities are no longer reported.',
   noted: 'Note added.',
 };
@@ -241,7 +241,7 @@ export default async function EndUserSupportModePage({
         <SectionHeader title="Support mode" />
         <Banner tone="error">
           The support mode state could not be read. Either the request failed, or your access to
-          this Application does not cover it. This does <strong>not</strong> mean no support case
+          this product does not cover it. This does <strong>not</strong> mean no support case
           is open. Reload; if it persists, check the API and your access.
         </Banner>
       </div>
@@ -268,7 +268,7 @@ export default async function EndUserSupportModePage({
       <section className="space-y-3">
         <SectionHeader
           title="Support mode"
-          description="Open a support case to turn on capabilities from this Application's catalogue for this account. Your app reads them and decides what each one does. A case stays open until someone ends it."
+          description="Open a support case to turn on capabilities from this product's list for this account. Your app reads them and decides what each one does. A case stays open until someone ends it."
         />
         <Card className="space-y-3">
           <div className="flex items-center gap-2">
@@ -309,20 +309,20 @@ export default async function EndUserSupportModePage({
             </dl>
           ) : (
             <p className="text-sm text-[var(--color-muted-fg)]">
-              No support case is open. The app reads support mode as off for this account.
+              No support case is open. Your app sees support mode as off for this account.
             </p>
           )}
 
           {!open && canWrite && isBanned && !isErased && (
             <p className="text-xs text-[var(--color-muted-fg)]">
-              A banned end-user cannot get a support case. Lift the ban on the{' '}
+              A banned customer cannot get a support case. Lift the ban on the{' '}
               <Link href={`/applications/${id}/end-users/${euid}/access`}>Access tab</Link> first.
             </p>
           )}
 
           {showsForm && catalogue === null && (
             <Banner tone="error">
-              The capability catalogue could not be read, so the case cannot be opened or changed
+              The list of capabilities could not be read, so the case cannot be opened or changed
               from here. Reload to try again.
             </Banner>
           )}
@@ -331,7 +331,7 @@ export default async function EndUserSupportModePage({
             <EmptyState
               variant="inline"
               title="No capabilities to turn on yet"
-              description="A support case turns on capabilities from this Application's catalogue, and the catalogue is empty."
+              description="A support case turns on capabilities from this product's list, and the list is empty."
               action={<Link href={catalogueHref}>Add capabilities on the Support mode page</Link>}
             />
           )}
@@ -355,7 +355,7 @@ export default async function EndUserSupportModePage({
                   <Field
                     label="Reason"
                     required
-                    hint={`Required, up to ${SUPPORT_REASON_MAX} characters. Only operators see it; the customer never does.`}
+                    hint={`Required, up to ${SUPPORT_REASON_MAX} characters. Only your team sees it; the customer never does.`}
                   >
                     <textarea
                       name="reason"
@@ -405,7 +405,7 @@ export default async function EndUserSupportModePage({
                 <ConfirmButton
                   variant="subtle"
                   title="End support mode?"
-                  confirm="The capabilities stop being reported on the app's next read. The case stays in the history below."
+                  confirm="Your app stops seeing the capabilities on its next read. The case stays in the history below."
                   confirmLabel="End support mode"
                 >
                   End support mode
@@ -420,7 +420,7 @@ export default async function EndUserSupportModePage({
             <h3 className="text-sm font-semibold text-[var(--color-fg)]">Notes</h3>
             {(open.noteCount ?? 0) === 0 && (open.notes ?? []).length === 0 ? (
               <p className="text-sm text-[var(--color-muted-fg)]">
-                No notes yet. Notes record what was tried on this case. Only operators see them.
+                No notes yet. Notes record what was tried on this case. Only your team sees them.
               </p>
             ) : (
               <NoteList notes={open.notes ?? []} total={open.noteCount ?? 0} />
@@ -451,7 +451,7 @@ export default async function EndUserSupportModePage({
         <SectionHeader
           title="Past cases"
           count={`(${history.length})`}
-          description="Closed support cases on this account, newest first, with why each was opened and the notes operators left."
+          description="The last 20 closed support cases on this account, newest first, with why each was opened and the notes your team left."
         />
         {history.length === 0 ? (
           <EmptyState variant="inline" title="No closed cases" />
@@ -506,7 +506,7 @@ export default async function EndUserSupportModePage({
         <SectionHeader
           title="What happened"
           count={`(${events.length})`}
-          description="Every open, change and close on this account, newest first, with the operator who did it."
+          description="The last 50 opens, changes and closes on this account, newest first, with who on your team did each."
         />
         {events.length === 0 ? (
           <EmptyState variant="inline" title="Never in support mode" />

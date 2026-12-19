@@ -23,13 +23,32 @@
  * listings and erasure can address them without a join.
  */
 
-import type { Application, EndUser, License, LicenseActivation, LicenseKind } from '@prisma/client';
+import type { Application, EndUser, License, LicenseActivation, LicenseKind, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { generateLicenseKey, hashLicenseKey } from '../../lib/license-keys.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
 import { devicesService } from '../devices/devices.service.js';
 import { inactiveReason, releaseSeat } from './license-seat-release.js';
+
+/** The metadata key a licence revoked by a refund carries: the refunded payment's id. */
+const REFUNDED_PAYMENT_KEY = 'revokedForRefundOf';
+
+function metadataObject(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * The payment whose refund revoked this licence, or null when no refund did.
+ *
+ * @example
+ * refundedPaymentOf(licence); // 'pay_1'
+ */
+export function refundedPaymentOf(license: Pick<License, 'metadata' | 'revokedAt'>): string | null {
+  if (license.revokedAt === null) return null;
+  const id = metadataObject(license.metadata)[REFUNDED_PAYMENT_KEY];
+  return typeof id === 'string' ? id : null;
+}
 
 export type PublicLicense = Omit<License, 'keyHash'>;
 
@@ -157,10 +176,10 @@ export type DeactivateResult =
 export const licensesService = {
   async listForApplication(
     applicationId: string,
-    opts?: { take?: number; skip?: number },
+    opts?: { take?: number; skip?: number; endUserId?: string },
   ): Promise<PublicLicense[]> {
     const rows = await prisma.license.findMany({
-      where: { applicationId },
+      where: { applicationId, ...(opts?.endUserId !== undefined && { endUserId: opts.endUserId }) },
       orderBy: { createdAt: 'desc' },
       ...(opts?.take !== undefined ? { take: opts.take } : {}),
       ...(opts?.skip !== undefined ? { skip: opts.skip } : {}),
@@ -168,9 +187,9 @@ export const licensesService = {
     return rows.map(redactLicense);
   },
 
-  /** Total licenses on this Application, ignoring take/skip. */
-  async countForApplication(applicationId: string): Promise<number> {
-    return prisma.license.count({ where: { applicationId } });
+  /** Total licenses on this Application (or one end-user's), ignoring take/skip. */
+  async countForApplication(applicationId: string, endUserId?: string): Promise<number> {
+    return prisma.license.count({ where: { applicationId, ...(endUserId !== undefined && { endUserId }) } });
   },
 
   /** Licenses pooled to an org (beneficiary). Seats are shared by the team. */
@@ -249,8 +268,26 @@ export const licensesService = {
     return { license: redactLicense(license), rawKey: raw };
   },
 
-  async revoke(applicationId: string, licenseId: string): Promise<PublicLicense> {
-    const license = await prisma.license.findUnique({ where: { id: licenseId } });
+  /**
+   * Revoke a licence: verify answers `revoked` and no new licence file is
+   * issued. Idempotent.
+   *
+   * @example
+   * await licensesService.revoke(applicationId, licenseId);
+   * await licensesService.revoke(applicationId, licenseId, { db: tx, refundedPaymentId: 'pay_1' });
+   */
+  async revoke(
+    applicationId: string,
+    licenseId: string,
+    opts: {
+      /** Join the caller's transaction. */
+      db?: Prisma.TransactionClient;
+      /** The refunded payment that bought the licence. Recorded on it, so buying again issues a new one. */
+      refundedPaymentId?: string;
+    } = {},
+  ): Promise<PublicLicense> {
+    const db = opts.db ?? prisma;
+    const license = await db.license.findUnique({ where: { id: licenseId } });
     if (!license || license.applicationId !== applicationId) {
       throw new RekeyError({
         statusCode: 404,
@@ -260,9 +297,15 @@ export const licensesService = {
       });
     }
     if (license.revokedAt) return redactLicense(license);
-    const updated = await prisma.license.update({
+    const updated = await db.license.update({
       where: { id: license.id },
-      data: { status: 'REVOKED', revokedAt: new Date() },
+      data: {
+        status: 'REVOKED',
+        revokedAt: new Date(),
+        ...(opts.refundedPaymentId !== undefined && {
+          metadata: { ...metadataObject(license.metadata), [REFUNDED_PAYMENT_KEY]: opts.refundedPaymentId } as Prisma.InputJsonObject,
+        }),
+      },
     });
     return redactLicense(updated);
   },

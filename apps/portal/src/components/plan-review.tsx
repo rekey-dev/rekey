@@ -28,9 +28,9 @@ export interface ReviewedPlan extends PricePlan {
 }
 
 const INPUT =
-  'min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]';
+  'portal-input min-w-0 flex-1';
 const QUIET_BUTTON =
-  'min-h-11 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-fg)] hover:bg-[var(--color-bg)]';
+  'min-h-11 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)]';
 
 /**
  * A checkout for another plan starts a separate subscription: the API keeps
@@ -38,7 +38,7 @@ const QUIET_BUTTON =
  */
 function addedAlongside(planName: string): string {
   return (
-    `This starts a separate subscription to ${planName}. The plan you already have is not changed or canceled; ` +
+    `This starts a separate subscription to ${planName}. The plan you already have is not changed or cancelled; ` +
     'if you no longer want it, cancel it separately.'
   );
 }
@@ -134,7 +134,7 @@ export function PlanReview({
     <div className="space-y-6">
       <Card>
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h1 className="text-sm font-semibold text-[var(--color-fg)]">
+          <h1 className="portal-section-title">
             {verb} {plan.name}
           </h1>
           {team && (
@@ -155,7 +155,7 @@ export function PlanReview({
               supportUrl={null}
               supportEmail={null}
               merchantName=""
-              linkClassName="underline hover:text-[var(--color-fg)]"
+              linkClassName="portal-link"
             />
           </p>
         )}
@@ -198,7 +198,7 @@ export function PlanReview({
           {providers.length > 1 && <ProviderRadios providers={providers} routedProvider={routedProvider} />}
           <div className="flex items-center gap-3">
             <SubmitButton pendingLabel="Opening checkout…">Continue to checkout</SubmitButton>
-            <a href={`/${slug}`} className="text-sm text-[var(--color-muted-fg)] underline hover:text-[var(--color-fg)]">
+            <a href={`/${slug}`} className="text-sm text-[var(--color-muted-fg)] portal-link">
               Back
             </a>
           </div>

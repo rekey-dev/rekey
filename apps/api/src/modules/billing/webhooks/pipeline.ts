@@ -38,7 +38,14 @@ import { prisma } from '../../../lib/prisma.js';
 import { RekeyError } from '../../../lib/error.js';
 import { applicationsService } from '../../applications/applications.service.js';
 import { billingCredentialsService, type BillingProviderName } from '../credentials.service.js';
-import type { ProviderModule, RawWebhookReq } from '../providers/module-types.js';
+import { isEntitlingStatus } from '@rekey.dev/shared-types';
+import type {
+  DomainBillingEvent,
+  ProviderModule,
+  RawWebhookReq,
+  SubscriptionGrantedEvent,
+  SubscriptionStatusEvent,
+} from '../providers/module-types.js';
 import { applyBillingEvent } from './apply.js';
 import { withRenewalPriceIds } from './renewal-price-id.js';
 
@@ -85,6 +92,7 @@ export async function handleBillingProviderWebhook(
     // reuse it rather than parsing twice.
     payload: request.body,
     params: request.params as { provider?: string; slug?: string },
+    clientIp: request.clientIpVouched ? request.ip : null,
   };
 
   // --- Application resolution (the only pre-verify payload read) ---------
@@ -195,7 +203,9 @@ export async function handleBillingProviderWebhook(
         { provider: module.name, eventId: providerEventId },
         'duplicate billing webhook skipped',
       );
-      return reply.send({ received: true, processed: false, reason: 'duplicate' });
+      return reply.send(
+        module.webhook.acknowledgement?.(req.payload) ?? { received: true, processed: false, reason: 'duplicate' },
+      );
     }
     request.log.info(
       { provider: module.name, eventId: providerEventId },
@@ -241,6 +251,8 @@ export async function handleBillingProviderWebhook(
   // Appliers that deliberately apply nothing say why here; it lands on the
   // receipt so an operator reading the event log sees it.
   const notes: string[] = [];
+  let ignored = false;
+  let outcome: InboundOnlyOutcome;
   try {
     const translated = await module.webhook.translate(req.payload, {
       log: request.log,
@@ -301,12 +313,17 @@ export async function handleBillingProviderWebhook(
         provider: module.name,
         mode: credsRow!.mode,
         note: (text) => notes.push(text),
+        ignore: (text) => {
+          ignored = true;
+          notes.push(text);
+        },
       });
     }
     await prisma.webhookEvent.update({
       where: { id: webhookRow.id },
       data: { processedAt: new Date(), processingError: notes.length > 0 ? notes.join('; ') : null },
     });
+    outcome = await inboundOnlyOutcome(module, application.id, events ?? [], notes, ignored);
   } catch (err) {
     if (err instanceof RekeyError && err.code === 'WEBHOOK_APPLICATION_MISMATCH') throw err;
     // Refused as sent: answering 500 would ask for a retry of the same body,
@@ -333,5 +350,81 @@ export async function handleBillingProviderWebhook(
     return reply.status(500).send({ received: true, processed: false, eventId: providerEventId });
   }
 
-  return reply.send({ received: true, processed: true, eventId: providerEventId });
+  return reply.send(
+    module.webhook.acknowledgement?.(req.payload) ?? { received: true, processed: true, eventId: providerEventId, ...outcome },
+  );
+}
+
+interface InboundOnlyOutcome {
+  outcome?: 'applied' | 'ignored';
+  reason?: string | null;
+  subscription?: {
+    id: string;
+    plan: string;
+    status: string;
+    currentPeriodEnd: string | null;
+    accessEndsAt: string | null;
+  } | null;
+}
+
+/**
+ * What a sender Rekey can never ask needs to know about the event it just
+ * posted: whether Rekey's record now says what the event said, and what that
+ * record is.
+ *
+ * A 200 alone cannot carry that. It means the event is recorded and must not
+ * be sent again, which is equally true of one that was applied and one that
+ * was deliberately ignored (a period already over, an activation older than
+ * the cancellation it follows). A hosted provider can be asked afterwards; an
+ * external billing system has only this reply, so the reply says which.
+ *
+ * Decided from the row as it stands after the appliers ran, not from what
+ * they reported: the question is whether the two systems now agree.
+ */
+async function inboundOnlyOutcome(
+  module: ProviderModule,
+  applicationId: string,
+  events: DomainBillingEvent[],
+  notes: string[],
+  ignored: boolean,
+): Promise<InboundOnlyOutcome> {
+  if (module.capabilities.checkout !== false) return {};
+  const ev = events.find(
+    (e): e is SubscriptionGrantedEvent | SubscriptionStatusEvent =>
+      e.type === 'subscription.granted' || e.type === 'subscription.canceled' || e.type === 'subscription.past_due',
+  );
+  if (!ev) return { outcome: 'applied', reason: null, subscription: null };
+  const held = await prisma.subscription.findUnique({
+    where: { applicationId_providerSubId: { applicationId, providerSubId: ev.providerSubscriptionId } },
+    include: { plan: { select: { slug: true } } },
+  });
+  // Only this sender's own row. An id that happens to match a subscription a
+  // hosted provider created is not its to be told about.
+  const row = held !== null && held.provider === module.name ? held : null;
+  const entitling = row !== null && isEntitlingStatus(row.status);
+  // An applier that dropped the event says so. That is checked first: a
+  // dropped activation can still find the row on the plan it named, left
+  // there by an earlier event.
+  const agrees =
+    !ignored &&
+    (ev.type === 'subscription.granted'
+      ? entitling && row.plan.slug === ev.planSlug
+      : ev.type === 'subscription.past_due'
+        ? row?.status === 'PAST_DUE'
+        : ev.status === 'CANCELED'
+          ? !entitling
+          : true);
+  return {
+    outcome: agrees ? 'applied' : 'ignored',
+    // Notes ride along on an applied event too: "activated at the default
+    // price" is something the sender should hear.
+    reason: notes.join('; ') || (agrees ? null : 'The event was recorded and changed nothing.'),
+    subscription: row && {
+      id: ev.providerSubscriptionId,
+      plan: row.plan.slug,
+      status: row.status,
+      currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
+      accessEndsAt: row.accessEndsAt?.toISOString() ?? null,
+    },
+  };
 }

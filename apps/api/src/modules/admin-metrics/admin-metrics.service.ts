@@ -1,11 +1,10 @@
 /**
  * Super-admin metrics service.
  *
- * Pure READ aggregations across the whole deployment for the operator
- * dashboard at admin.rekey.dev. Every method is a `findMany`/`count`/
- * `groupBy` over Prisma, no writes, no caching. The dashboard runs at low
- * cadence (operator-driven page loads), so we avoid materialised views and
- * compute on demand.
+ * Pure READ aggregations across the whole deployment, behind SUPER_ADMIN_KEY.
+ * Every method is a `findMany`/`count`/`groupBy` over Prisma, no writes.
+ * Callers read at low cadence, so we avoid materialised views and compute on
+ * demand.
  *
  * Performance shape: every list endpoint takes a small `limit` (default 50,
  * max 200). The overview rolls up counts in parallel with `Promise.all`.
@@ -1511,7 +1510,7 @@ export const adminMetricsService = {
    * Email-deliverability rollup from `EmailLog`. Four statuses are written:
    * three at the transport boundary (`sent | error | no_transport`) and
    * `suppressed` at the gate before it, for a send an Application's own
-   * configuration stopped. The dashboard surfaces raw counts + a success ratio
+   * configuration stopped. The route returns raw counts + a success ratio
    * across 24h / 7d. `topErrorApps` lists the worst offenders so the operator
    * knows where to look first, and deliberately filters on `error` alone, so
    * an Application that has switched an event off does not appear as a

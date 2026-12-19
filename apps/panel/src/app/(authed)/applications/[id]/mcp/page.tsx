@@ -47,7 +47,7 @@ async function setMcpEnabled(applicationId: string, enabled: boolean): Promise<v
 }
 
 const ERR: Record<string, string> = {
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can change MCP settings.',
+  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins, or members with Full access to this product, can change MCP settings.',
 };
 
 export default async function McpPage({
@@ -102,7 +102,7 @@ export default async function McpPage({
       <PageHeader
         level={2}
         title="MCP"
-        description="Expose a hosted Model Context Protocol server for this application. End-users authenticate with their account (OAuth 2.1 + PKCE) and connect MCP clients like Claude Code, Claude Desktop, and Cursor to read their own data."
+        description="Expose a hosted Model Context Protocol server for this product. Customers authenticate with their account (OAuth 2.1 + PKCE) and connect MCP clients like Claude Code, Claude Desktop, and Cursor to read their own data."
       />
 
       {saved && <SavedBanner message="MCP settings saved." />}
@@ -124,23 +124,23 @@ export default async function McpPage({
           <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
             {enabled
               ? 'The MCP server and its OAuth 2.1 authorization server are reachable. Connection details are below.'
-              : 'The MCP and OAuth endpoints return 404 until you enable them. Enabling mounts the server, its authorization server, and discovery metadata.'}
+              : 'The MCP endpoint returns 404 until you turn it on. So do the OAuth sign-in endpoints, unless this product is also an OpenID Connect provider. Turning it on serves the MCP endpoint, its sign-in endpoints and their discovery documents.'}
           </p>
         </div>
         <ActionForm action={setMcpEnabled.bind(null, id, !enabled)} className="shrink-0">
           {enabled ? (
-            <ConfirmButton title="Disable MCP server?"
-              confirm="Disable the MCP server? The MCP and OAuth endpoints immediately return 404 and any connected clients lose access on their next call. Already-issued tokens stop working. You can re-enable any time."
+            <ConfirmButton title="Turn off the MCP server?"
+              confirm="The MCP endpoint starts returning 404 at once, so connected clients lose access on their next call, even with tokens already issued. The OAuth sign-in endpoints stay up only if this product is also an OpenID Connect provider. You can turn it back on at any time."
               variant="danger"
             >
-              Disable MCP
+              Turn off MCP
             </ConfirmButton>
           ) : (
             <SubmitButton
-              pendingLabel="Enabling…"
+              pendingLabel="Turning on…"
               className="rounded-md bg-[var(--color-primary)] px-4 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)] disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Enable
+              Turn on
             </SubmitButton>
           )}
         </ActionForm>
@@ -148,7 +148,7 @@ export default async function McpPage({
 
       {!enabled && (
         <Card>
-          <h2 className="text-sm font-semibold text-[var(--color-fg)]">What enabling does</h2>
+          <h2 className="text-sm font-semibold text-[var(--color-fg)]">What turning it on does</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-[var(--color-muted-fg)]">
             <li>Mounts the MCP JSON-RPC endpoint at <code>{mcpUrl}</code>.</li>
             <li>Mounts the OAuth 2.1 + PKCE authorization server alongside it.</li>
@@ -160,7 +160,7 @@ export default async function McpPage({
                 Close registration under OAuth clients
               </Link>{' '}
               once your clients exist. Worth
-              doing if this Application is also an OpenID Provider.
+              doing if this product is also an OpenID Provider.
             </li>
           </ul>
           <p className="mt-3 text-xs text-[var(--color-muted-fg)]">
@@ -210,7 +210,7 @@ export default async function McpPage({
                 Resolved by discovery. Listed here for hand-rolled clients or curl-level debugging.
               </p>
               <DefRow label="Client self-registration" value={registerUrl} method="POST" />
-              <DefRow label="Authorization (login + consent)" value={authorizeUrl} method="GET / POST" />
+              <DefRow label="Authorization (sign-in and consent)" value={authorizeUrl} method="GET / POST" />
               <DefRow label="Token (auth-code + refresh)" value={tokenUrl} method="POST" />
               <DefRow label="Token check" value={introspectUrl} method="POST" />
             </div>
@@ -220,7 +220,7 @@ export default async function McpPage({
               <ul className="space-y-1 text-xs text-[var(--color-muted-fg)]">
                 <li><code>response_type</code> = <code>code</code></li>
                 <li><code>code_challenge_method</code> = <code>S256</code> (PKCE mandatory)</li>
-                <li><code>scope</code> = <code>mcp:account</code> (read-only account access, the only scope today)</li>
+                <li><code>scope</code> = <code>mcp:account</code> (read-only access to the customer&apos;s own account)</li>
                 <li><code>grant_types_supported</code>: <code>authorization_code</code>, <code>refresh_token</code></li>
                 <li><code>token_endpoint_auth_method</code> = <code>none</code> (public client; PKCE replaces the secret)</li>
               </ul>
@@ -231,7 +231,7 @@ export default async function McpPage({
           <section className="space-y-3">
             <SectionHeader
               title="Add to a client"
-              description="Copy-paste config for the common MCP clients. Each opens the OAuth flow on first connect so the end-user signs in and grants access."
+              description="Copy-paste config for the common MCP clients. Each opens the OAuth flow on first connect so the customer signs in and grants access."
             />
           <Card padded={false} className="divide-y divide-[var(--color-border)]">
             <div className="space-y-2 p-5">
@@ -242,7 +242,7 @@ export default async function McpPage({
               </div>
               <p className="text-xs text-[var(--color-muted-fg)]">
                 The CLI registers the server in your global <code>~/.claude.json</code>. On first use Claude
-                Code opens the OAuth browser flow, the user authorizes, and the tools become available.
+                Code opens the OAuth browser flow, the customer approves, and the tools become available.
               </p>
             </div>
 
@@ -260,7 +260,7 @@ export default async function McpPage({
                 <CopyButton value={mcpJson} label="Copy" />
               </div>
               <p className="text-xs text-[var(--color-muted-fg)]">
-                Restart the client. The OAuth flow opens in your browser; the user signs into{' '}
+                Restart the client. The OAuth flow opens in your browser; the customer signs into{' '}
                 <strong>{app.name}</strong> and grants <code>mcp:account</code> scope.
               </p>
             </div>
@@ -294,7 +294,7 @@ export default async function McpPage({
               </li>
               <li>
                 Client opens <code>/oauth/authorize</code> with PKCE <code>code_challenge</code>,{' '}
-                <code>state</code>, and <code>redirect_uri</code>. Your end-user sees the login + consent page.
+                <code>state</code>, and <code>redirect_uri</code>. Your customer sees the sign-in and consent page.
               </li>
               <li>
                 On approve, the AS redirects back with <code>?code=…&amp;state=…</code>.
@@ -315,7 +315,7 @@ export default async function McpPage({
           </Card>
 
           <Card>
-            <h2 className="text-sm font-semibold text-[var(--color-fg)]">Tools the user can call</h2>
+            <h2 className="text-sm font-semibold text-[var(--color-fg)]">Tools the customer can call</h2>
             <ul className="mt-2 space-y-2 text-sm text-[var(--color-muted-fg)]">
               <li>
                 <code className="text-[var(--color-fg)]">get_profile</code>: email, role, verification, custom metadata.
@@ -327,12 +327,15 @@ export default async function McpPage({
                 <code className="text-[var(--color-fg)]">get_credits</code>: prepaid credit balance.
               </li>
               <li>
-                <code className="text-[var(--color-fg)]">list_licenses</code>: issued licenses (kind, status, expiry; no keys).
+                <code className="text-[var(--color-fg)]">list_my_devices</code>: the devices they have signed in from, with status and last-seen time (no IP addresses).
+              </li>
+              <li>
+                <code className="text-[var(--color-fg)]">list_licenses</code>: issued licences (kind, status, expiry; no keys).
               </li>
             </ul>
             <p className="mt-2 text-xs text-[var(--color-faint-fg)]">
-              All read-only. No tool returns license keys, password hashes, or provider credentials. The
-              session is scoped to the (Application, EndUser) pair, so a user cannot read anyone else&apos;s data.
+              All read-only. No tool returns licence keys, password hashes, or provider credentials. The
+              session is scoped to one customer of this product, so a customer cannot read anyone else&apos;s data.
             </p>
           </Card>
 
@@ -341,22 +344,24 @@ export default async function McpPage({
             <dl className="mt-2 space-y-3 text-sm">
               <div>
                 <dt className="font-medium text-[var(--color-fg)]">404 on the MCP URL or discovery URL</dt>
-                <dd className="text-[var(--color-muted-fg)]">MCP isn&apos;t enabled on this Application yet. Flip the toggle above.</dd>
+                <dd className="text-[var(--color-muted-fg)]">MCP is off for this product. Turn it on above.</dd>
               </div>
               <div>
-                <dt className="font-medium text-[var(--color-fg)]">401 with no <code>WWW-Authenticate</code> challenge</dt>
+                <dt className="font-medium text-[var(--color-fg)]">401 from the MCP endpoint</dt>
                 <dd className="text-[var(--color-muted-fg)]">
-                  The Bearer token is missing or expired. The MCP endpoint always returns 401 + a{' '}
-                  <code>Bearer resource_metadata=…</code> header on unauthenticated calls, and clients use that
-                  header to start discovery. If your client doesn&apos;t honour it, paste the discovery URL
-                  manually into the <code>oauth.authServerMetadataUrl</code> field of your mcp.json.
+                  The token is missing, expired or signed out, or was issued for another product: each
+                  token is bound to <code>aud = {mcpUrl}</code>. The 401 carries a{' '}
+                  <code>Bearer resource_metadata=…</code> header that clients use to start sign-in again.
+                  If your client ignores it, paste the discovery URL into the{' '}
+                  <code>oauth.authServerMetadataUrl</code> field of your mcp.json.
                 </dd>
               </div>
               <div>
                 <dt className="font-medium text-[var(--color-fg)]">invalid_request on /authorize</dt>
                 <dd className="text-[var(--color-muted-fg)]">
-                  PKCE missing (need <code>code_challenge_method=S256</code>) OR{' '}
-                  <code>response_type</code> isn&apos;t <code>code</code>. Both are required.
+                  PKCE is missing: send <code>code_challenge_method=S256</code>. A{' '}
+                  <code>response_type</code> other than <code>code</code> answers{' '}
+                  <code>unsupported_response_type</code> instead.
                 </dd>
               </div>
               <div>
@@ -368,19 +373,17 @@ export default async function McpPage({
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-[var(--color-fg)]">Tools list is empty</dt>
+                <dt className="font-medium text-[var(--color-fg)]">403 <code>insufficient_scope</code></dt>
                 <dd className="text-[var(--color-muted-fg)]">
-                  The access token is valid but for a different audience. Rekey binds each token to{' '}
-                  <code>aud = {mcpUrl}</code>; using it against a different app&apos;s MCP endpoint returns
-                  an empty tool list. Re-do the flow for the right Application.
+                  The token was granted without <code>mcp:account</code>, for example by an OpenID Connect
+                  sign-in. Run the flow again with <code>scope=mcp:account</code>.
                 </dd>
               </div>
               <div>
-                <dt className="font-medium text-[var(--color-fg)]">&quot;Sign all sessions out&quot;</dt>
+                <dt className="font-medium text-[var(--color-fg)]">After &quot;Sign out all customers&quot; in Settings</dt>
                 <dd className="text-[var(--color-muted-fg)]">
-                  Bumping the Application&apos;s <code>tokenGeneration</code> (per-app kill-switch) invalidates
-                  every issued MCP access token immediately, including the user&apos;s in-flight ones. Clients
-                  will see 401 + a fresh challenge and re-run the flow.
+                  Every MCP access and refresh token stops working at once, including ones in use. Clients
+                  get a 401 with a fresh challenge and run the sign-in flow again.
                 </dd>
               </div>
             </dl>

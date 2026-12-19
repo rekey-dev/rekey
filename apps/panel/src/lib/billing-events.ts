@@ -32,7 +32,7 @@ export const EVENT_COPY = {
   },
   'checkout.price_fallback': {
     title: 'Default price used',
-    description: 'No enabled provider could charge the price selected for the buyer, so the default price is charged instead.',
+    description: 'No provider that is on could charge the price selected for the buyer, so the default price is charged instead.',
     group: 'money',
   },
   'checkout.refused': {
@@ -70,6 +70,11 @@ export const EVENT_COPY = {
     description: 'Money went back to the buyer, in full or in part.',
     group: 'money',
   },
+  'payment.refund_outcome': {
+    title: 'What a refund ended',
+    description: 'What a refund took back: a full refund of a one-time purchase ends it, and anything else ends nothing.',
+    group: 'money',
+  },
   'payment.unapplied': {
     title: 'Unapplied payment opened',
     description: 'A payment that could not be matched to anything was put in front of an operator.',
@@ -91,8 +96,8 @@ export const EVENT_COPY = {
     group: 'money',
   },
   'subscription.canceled': {
-    title: 'Subscription canceled',
-    description: 'A subscription was canceled, now or at the end of its period.',
+    title: 'Subscription cancelled',
+    description: 'A subscription was cancelled, now or at the end of its period.',
     group: 'money',
   },
   'subscription.granted': {
@@ -167,7 +172,7 @@ export const EVENT_COPY = {
   },
   'settings.reporting_currency_changed': {
     title: 'Reporting currency changed',
-    description: 'The currency this Application’s figures lead with was changed. Nothing was converted.',
+    description: 'The currency this product’s figures lead with was changed. Nothing was converted.',
     group: 'configuration',
   },
   'diagnostic.aggregated': {
@@ -217,7 +222,7 @@ function price(value: PriceLike | null): string {
 const NOT_APPLIED_REASON: Record<string, string> = {
   currency_mismatch: 'it was in another currency than the subscription pays in',
   amount_out_of_band: 'the amount was far from the subscription’s price',
-  price_not_on_plan: 'the provider price belongs to no price of the plan',
+  price_not_on_plan: 'it paid for something at the provider other than this plan',
   no_subscription: 'no subscription could be found for it',
   duplicate_completion: 'the checkout had already been completed',
 };
@@ -241,6 +246,24 @@ const FINDING_WORDS: Record<string, string> = {
   refund_mismatch: 'a payment’s refunds add up differently in the payment, the refund records and the log',
   subscription_without_event: 'a subscription has no activation entry',
 };
+
+const REFUND_KEPT_REASON: Record<string, string> = {
+  partial_refund: 'the refund was partial. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
+  dispute: 'it was a dispute or chargeback. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
+  recurring_plan: "the plan renews. Cancel it from the customer's page if it should end",
+  other_payment: 'another payment or a grant still pays for the plan',
+  already_ended: 'what it bought had already ended',
+  no_subscription: "the payment is linked to nothing the customer holds. Take anything back by hand from the customer's page",
+  plan_changed: 'the customer has moved plan since this payment. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
+  credits_not_traced: 'Rekey cannot tell which credits this payment granted. Cancel the plan and adjust the credits by hand if they should go',
+};
+
+const REFUND_FAILED_NOT_RESTORED =
+  'A refund that ended the purchase failed later, and nothing was restored. If the buyer keeps it, grant the plan again, issue a licence or add the credits by hand';
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
 
 const EXPIRED_REASON: Record<string, string> = {
   timed_out: 'it timed out',
@@ -286,6 +309,11 @@ export function eventSentence(entry: BillingLogEntry): string {
       return `Payment${amount ? ` of ${amount}` : ''} was not applied because ${words(NOT_APPLIED_REASON, entry.data.reason)}`;
     case 'payment.refunded':
       return `Refunded ${eventMoney(entry.data.refundedAmount, entry.currency) ?? 'an amount'}`;
+    case 'payment.refund_outcome':
+      if (entry.data.outcome === 'not_restored') return REFUND_FAILED_NOT_RESTORED;
+      return entry.data.outcome === 'ended'
+        ? `Full refund ended ${entry.data.planSlug ?? 'the purchase'}: ${counted(entry.data.licencesRevoked, 'licence', 'licences')} revoked, ${counted(entry.data.creditsTakenBack, 'credit', 'credits')} taken back`
+        : `Refund ended nothing because ${words(REFUND_KEPT_REASON, entry.data.reason)}`;
     case 'payment.unapplied':
       return `Payment${amount ? ` of ${amount}` : ''} could not be applied and needs a decision`;
     case 'payment.unapplied_resolved':
@@ -295,7 +323,7 @@ export function eventSentence(entry: BillingLogEntry): string {
     case 'subscription.activated':
       return `Subscription to ${entry.data.planSlug} started${entry.data.trial ? ' in a trial' : ''}`;
     case 'subscription.canceled':
-      return `Subscription to ${entry.data.planSlug} canceled${entry.data.atPeriodEnd ? ' at the end of its period' : ''}`;
+      return `Subscription to ${entry.data.planSlug} cancelled${entry.data.atPeriodEnd ? ' at the end of its period' : ''}`;
     case 'subscription.granted':
       return `Subscription to ${entry.data.planSlug} granted`;
     case 'subscription.imported':
@@ -443,7 +471,7 @@ export function eventFields(entry: BillingLogEntry): EventField[] {
         ...field('Plan', entry.data.planSlug),
         ...field('Price selected', price(entry.data.requested)),
         ...field('Price charged', price(entry.data.charged)),
-        ...field('Why', `no enabled provider can charge ${entry.data.requested.currency}`),
+        ...field('Why', `no provider that is on can charge ${entry.data.requested.currency}`),
         ...country(entry.data),
       ];
     case 'checkout.refused':
@@ -485,6 +513,21 @@ export function eventFields(entry: BillingLogEntry): EventField[] {
         ...field('Reason', entry.data.reasonCode),
         ...field('Provider refund', entry.data.providerRefundId),
       ];
+    case 'payment.refund_outcome':
+      return [
+        ...field('Plan', entry.data.planSlug),
+        ...field(
+          'Ended',
+          entry.data.outcome === 'ended'
+            ? 'Yes'
+            : entry.data.outcome === 'not_restored'
+              ? REFUND_FAILED_NOT_RESTORED
+              : `Nothing, because ${words(REFUND_KEPT_REASON, entry.data.reason)}`,
+        ),
+        ...field('Plan stopped', entry.data.subscriptionEnded),
+        ...field('Licences revoked', entry.data.licencesRevoked),
+        ...field('Credits taken back', entry.data.creditsTakenBack),
+      ];
     case 'payment.unapplied':
       return [...field('Case', entry.data.unappliedPaymentId), ...field('Why', entry.data.reasonCode)];
     case 'payment.unapplied_resolved':
@@ -511,7 +554,7 @@ export function eventFields(entry: BillingLogEntry): EventField[] {
       return [
         ...field('Plan', entry.data.planSlug),
         ...field('When', entry.data.atPeriodEnd ? 'At the end of the period' : 'Immediately'),
-        ...field('Canceled by', entry.data.cause.replace('_', ' ')),
+        ...field('Cancelled by', entry.data.cause.replace('_', ' ')),
       ];
     case 'subscription.granted':
       return [...field('Plan', entry.data.planSlug), ...field('Price', entry.data.price === null ? 'none recorded' : price(entry.data.price))];
@@ -608,7 +651,7 @@ export function eventFields(entry: BillingLogEntry): EventField[] {
 const ACTOR_LABEL: Record<BillingLogEntry['actor']['type'], string> = {
   system: 'Rekey',
   operator: 'Operator',
-  end_user: 'End user',
+  end_user: 'Customer',
   provider: 'Provider',
 };
 

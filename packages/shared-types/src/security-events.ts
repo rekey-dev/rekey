@@ -62,12 +62,22 @@ export const SECURITY_EVENT_LABEL = {
   'app.sessions_rotated': 'App sessions rotated (kill-switch)',
   'app.public_key.rotated': 'Publishable key rotated',
   'app.portal_config_updated': 'Hosted portal settings updated',
+  'app.support_portal_updated': 'Support portal settings updated',
   'app.portal_domain_verified': 'Custom portal domain verified',
   'app.portal_domain_verification_failed': 'Custom portal domain verification failed',
   // The periodic DNS re-check stopped finding the record, so the domain is no
   // longer honoured: someone else may now control it.
   'app.portal_domain_lapsed': 'Custom portal domain verification lapsed',
   'app.settings_updated': 'Application settings updated',
+  // Releases: who put a build in front of customers, and who took it away.
+  // `metadata` names the version, channel and, for one file, its platform.
+  'release.created': 'Release file added',
+  'release.published': 'Release published',
+  'release.withdrawn': 'Release withdrawn',
+  'release.unpublished': 'Release moved back to draft',
+  'release.rollout_changed': 'Release rollout changed',
+  'release.offer_changed': 'Release minimum version or entitlement changed',
+  'release.deleted': 'Release file deleted',
   // Lifecycle. All three are workspace-billing-relevant as well as
   // operationally significant: promotion consumes a production slot and cannot
   // be undone, and disable/enable release and re-take one.
@@ -128,6 +138,15 @@ export const SECURITY_EVENT_LABEL = {
   'app.plan_entitlements_updated': 'Plan entitlements replaced (via MCP)',
   'app.coupon_created': 'Coupon created',
   'app.coupon_updated': 'Coupon updated',
+  'app.referral_program_created': 'Referral program created',
+  'app.referral_program_updated': 'Referral program changed',
+  'app.referral_partner_changed': 'Referral partner added or changed',
+  'app.referral_attribution_reviewed': 'Referral approved or rejected after review',
+  // Money owed to a partner, recorded or corrected by an operator. Rekey moves
+  // no money; these say who wrote what into the partner's ledger.
+  'app.referral_payout_recorded': 'Referral payout recorded',
+  'app.referral_payout_voided': 'Referral payout voided',
+  'app.referral_adjustment_recorded': 'Referral balance adjusted',
   'app.subscription_canceled': 'Subscription canceled by operator',
   // A bespoke deal being written or withdrawn: an operator changed what ONE
   // subscription grants, deviating it from its plan. Worth its own trail entry
@@ -142,6 +161,7 @@ export const SECURITY_EVENT_LABEL = {
   // A bulk write against somebody else's data. Worth its own entry so the
   // trail says which run produced a batch of subscriptions.
   'app.subscriptions_imported': 'Subscriptions imported from a billing provider',
+  'app.licenses_imported': 'Licence keys imported from Lemon Squeezy',
   // Credits minted by the Application's own server through
   // `POST /api/v1/credits/grant`, under the elevated `credits:grant` scope.
   // The actor is the key (`actorId` + `metadata.apiKeyId`/`apiKeyName`), so a
@@ -165,6 +185,15 @@ export const SECURITY_EVENT_LABEL = {
   // Every address on a list left the building as a CSV. Metadata carries
   // `listId`, `key` and `count`.
   'app.contacts_exported': 'List members exported',
+
+  // ── App data ──
+  // The preset on a collection decides what an end-user token can read, so
+  // every change to one is in the trail. Metadata carries `collection` and
+  // the changed field names, never the schema itself.
+  'app.app_data.toggled': 'App data turned on or off',
+  'app.app_data_collection.created': 'Data collection created',
+  'app.app_data_collection.updated': 'Data collection updated',
+  'app.app_data_collection.deleted': 'Data collection deleted',
 
   // ── End-user actions (the end-user is the actor) ──
   'user.signed_up': 'End-user signed up',
@@ -224,7 +253,7 @@ export const SECURITY_EVENT_LABEL = {
   'end_user.delete_blocked': 'End-user deletion blocked',
   'end_user.deleted': 'End-user deleted',
   'end_user.data_exported': 'End-user data exported',
-  'end_user.device_released': 'Device released by an operator or the application server',
+  'end_user.device_released': 'Device released by an operator, the application server, or Rekey over a lowered limit',
   'end_user.device_blocked': 'Device blocked',
   'end_user.device_unblocked': 'Device unblocked',
   // Whole-account ban. `metadata.reason` on `banned` is operator-only and is
@@ -232,7 +261,7 @@ export const SECURITY_EVENT_LABEL = {
   'end_user.banned': 'End-user banned',
   'end_user.unbanned': 'End-user ban lifted',
   'end_user.devices_released_by_operator': 'All devices released by an operator',
-  'end_user.created_by_import': 'End-user created by a subscription import',
+  'end_user.created_by_import': 'End-user created by an import',
 
   // ── Operator support actions on one end-user ──
   // An operator acting ON somebody, rather than the person acting for
@@ -250,12 +279,24 @@ export const SECURITY_EVENT_LABEL = {
   'end_user.support_opened': 'Support case opened',
   'end_user.support_updated': 'Support case changed',
   'end_user.support_closed': 'Support case closed',
+  'operator.support_action': 'Support action',
+  'operator.support_action_denied': 'Support action refused',
+  // A support-kind membership refused outside the support portal: a workspace
+  // route, a personal access token or an MCP client. Names the workspace and
+  // no Application.
+  'operator.support_membership_denied': 'Support agent refused outside the support portal',
+  // Signing in to the support portal from a panel session: the one-time code
+  // issued, and the code spent for a portal session. Never the code itself.
+  'operator.support_handoff_issued': 'Support portal sign-in code issued',
+  'operator.support_handoff_redeemed': 'Signed in to the support portal from the panel',
 
   // ── Workspace / team ──
   'workspace.member_invited': 'Teammate invited',
   'workspace.invitation_revoked': 'Invitation revoked',
   'workspace.member_role_changed': 'Teammate role changed',
   'workspace.member_removed': 'Teammate removed',
+  // A membership converted between a workspace member and a support agent.
+  'workspace.member_kind_changed': 'Teammate panel access changed',
   // An owner or admin turning agent access for the whole workspace off or on.
   'workspace.operator_mcp_switched': 'Operator MCP switched',
   'member.app_grant_set': 'Application access granted to member',

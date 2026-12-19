@@ -23,8 +23,8 @@ const CREDIT_ERR: Record<string, string> = {
   AMOUNT: 'Enter a non-zero whole number of credits.',
   CREDITS_INSUFFICIENT: 'That removal would overdraw the balance.',
   CREDITS_AMOUNT_INVALID: 'Enter a non-zero whole number of credits.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can adjust credits.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot adjust credits on this product.',
+  APP_ACCESS_DENIED: 'Your access to this product does not include changing billing.',
 };
 
 const CREDIT_REASON_TONE: Record<CreditLedgerRow['reason'], BadgeTone> = {
@@ -56,7 +56,7 @@ export default async function EndUserCreditsPage({
     <div className="space-y-4">
       <SectionHeader
         title="Credits"
-        description="Prepaid credit balance, spent down as the user consumes."
+        description="Credits this customer has paid for or been given. They go down as the customer uses them."
       />
 
       {credited && <Banner tone="success">Credits updated.</Banner>}
@@ -68,8 +68,8 @@ export default async function EndUserCreditsPage({
           account gets overdrawn by an operator trying to help. */}
       {credits === null ? (
         <Banner tone="error">
-          The credit balance could not be read. Either the request failed, or your grant on this
-          Application does not cover billing. This is <strong>not</strong> a zero balance, so
+          The credit balance could not be read. Either the request failed, or your access to this
+          product does not cover billing. This is <strong>not</strong> a zero balance, so
           adjustments are withheld until it loads. Reload; if it persists, check the API and your
           access.
         </Banner>
@@ -119,8 +119,8 @@ export default async function EndUserCreditsPage({
           <SubmitButton pendingLabel="Applying…">Apply</SubmitButton>
         </ActionForm>
         <p className="text-[11px] text-[var(--color-muted-fg)]">
-          Positive adds (Grant / Refund). Negative with Adjust removes, and is refused if it would
-          overdraw.
+          A positive amount adds credits (Grant or Refund). To remove credits, enter a negative amount
+          with Adjust; it is refused if the balance would go below zero.
         </p>
       </Card>
 

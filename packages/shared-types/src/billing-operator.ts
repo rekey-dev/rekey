@@ -178,6 +178,8 @@ export const CreatePlanRequestSchema = z.object({
   creditsAmount: z.number().int().positive().optional(),
   /** SUBSCRIPTION plans only, 1 to 365. */
   trialDays: z.number().int().min(1).max(365).optional(),
+  /** Rank among the ranked plans; the highest a subject holds counts. Left out or null: an add-on. */
+  priority: z.number().int().min(0).max(1_000_000).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
 export type CreatePlanRequest = z.infer<typeof CreatePlanRequestSchema>;
@@ -199,6 +201,8 @@ export const UpdatePlanRequestSchema = z.object({
   price: PlanPriceInputSchema.nullable().optional(),
   interval: z.enum(['MONTH', 'YEAR']).optional(),
   trialDays: z.number().int().min(0).max(365).optional(),
+  /** Rank among the ranked plans. Null makes the plan an add-on again. */
+  priority: z.number().int().min(0).max(1_000_000).nullable().optional(),
   /**
    * Whether a buyer's country may select one of this plan's prices in another
    * currency. `INHERIT` follows the Application's `localPrices`. `TRUSTED`

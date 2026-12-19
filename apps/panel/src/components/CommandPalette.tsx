@@ -20,7 +20,8 @@
  *  4. On the same routes, that application's end users matching the query,
  *     via /api/palette/end-users (debounced, at most 5).
  *
- * Filtering is a case-insensitive includes-then-subsequence match. Keyboard:
+ * Filtering is case-insensitive: items containing the query, else items
+ * holding it as a subsequence. Keyboard:
  * arrows + Enter, Home/End. A11y: role="combobox" input controlling a
  * role="listbox" with aria-activedescendant. Recent selections persist in
  * localStorage and surface on top when the query is empty.
@@ -29,9 +30,9 @@
  * dispatching OPEN_COMMAND_PALETTE_EVENT on `window`.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
-import { APP_SECTION_GROUPS, BILLING_GATED_SEGS, SEG_SCOPE } from '@/lib/app-sections';
-import { hasScope } from '@/lib/operator-scopes';
+import { APP_SECTION_GROUPS, BILLING_GATED_SEGS, sectionOffered } from '@/lib/app-sections';
 import { useRouter, usePathname } from 'next/navigation';
 
 export const OPEN_COMMAND_PALETTE_EVENT = 'rekey:open-command-palette';
@@ -55,9 +56,10 @@ interface PaletteApp {
   slug: string;
   billingEnabled: boolean;
   scopes: string[] | null;
+  level: string;
 }
 
-interface PaletteItem {
+export interface PaletteItem {
   /** Stable unique id, doubles as the React key + aria option id suffix. */
   id: string;
   label: string;
@@ -71,9 +73,10 @@ interface PaletteItem {
 
 /** Mirrors Sidebar's NAV and the Account tabs, keep in sync when either changes. */
 const NAV_DESTINATIONS: Array<{ label: string; href: string; keywords?: string }> = [
-  { label: 'Applications', href: '/applications', keywords: 'apps' },
+  { label: 'Products', href: '/applications', keywords: 'applications apps' },
+  { label: 'Releases', href: '/releases', keywords: 'updates installers versions downloads storage' },
   { label: 'Team', href: '/team', keywords: 'members people roles' },
-  { label: 'Team: app access', href: '/team/access', keywords: 'grants scopes permissions' },
+  { label: 'Team: product access', href: '/team/access', keywords: 'grants scopes permissions' },
   { label: 'Team: invite people', href: '/team?newInvite=1', keywords: 'invite teammate invitations' },
   { label: 'Workspace settings', href: '/workspace', keywords: 'settings tenant workspace' },
   { label: 'Audit log', href: '/audit-log', keywords: 'security events export' },
@@ -86,7 +89,7 @@ const NAV_DESTINATIONS: Array<{ label: string; href: string; keywords?: string }
 ];
 
 /** AppNav's groups, flattened. The group name is part of the label so "Overview" is not ambiguous. */
-const APP_SECTIONS = APP_SECTION_GROUPS.flatMap((g) =>
+export const APP_SECTIONS = APP_SECTION_GROUPS.flatMap((g) =>
   g.sections.map((s) => ({
     seg: s.seg,
     label: g.sections.length === 1 || s.label === g.label ? s.label : `${g.label}: ${s.label}`,
@@ -95,9 +98,7 @@ const APP_SECTIONS = APP_SECTION_GROUPS.flatMap((g) =>
   })),
 );
 
-/** Case-insensitive includes, falling back to in-order subsequence. */
-function fuzzyMatch(query: string, text: string): boolean {
-  if (text.includes(query)) return true;
+function isSubsequence(query: string, text: string): boolean {
   let qi = 0;
   for (let ti = 0; ti < text.length && qi < query.length; ti++) {
     if (text[ti] === query[qi]) qi++;
@@ -105,9 +106,43 @@ function fuzzyMatch(query: string, text: string): boolean {
   return qi === query.length;
 }
 
-function itemMatches(query: string, item: PaletteItem): boolean {
-  const haystack = `${item.label} ${item.hint ?? ''} ${item.keywords ?? ''}`.toLowerCase();
-  return fuzzyMatch(query, haystack);
+const haystackOf = (item: PaletteItem): string =>
+  `${item.label} ${item.hint ?? ''} ${item.keywords ?? ''}`.toLowerCase();
+
+/**
+ * Items containing the query, or, only when none do, items holding it as an
+ * in-order subsequence. Mixing the two buried "Failed-payment recovery" under
+ * loose matches when someone typed its old name, "dunning". Within a group, a
+ * label starting with the query comes first, then a label containing it, so
+ * "pay" opens Payments rather than the setup page whose keywords say PayPal.
+ */
+export function matchingItems(query: string, items: PaletteItem[]): PaletteItem[] {
+  const contained = items.filter((i) => haystackOf(i).includes(query));
+  if (contained.length === 0) return items.filter((i) => isSubsequence(query, haystackOf(i)));
+  const groups = [...new Set(items.map((i) => i.group))];
+  const labelRank = (i: PaletteItem): number => {
+    const label = i.label.toLowerCase();
+    return label.startsWith(query) ? 0 : label.includes(query) ? 1 : 2;
+  };
+  return contained.sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group) || labelRank(a) - labelRank(b));
+}
+
+/**
+ * What the palette lists for a typed query. Customers whose name or email
+ * matches come first: someone who types part of a name is looking for that
+ * person, and a loose keyword match on a section should not push them down.
+ * A query that starts a word of a section's name ("dev", "pay") is a section
+ * search, so those sections stay above the customers it also matches.
+ *
+ * @example
+ * paletteResults('noah', sections, [noahItem]); // [noahItem, ...sections matching "noah"]
+ * paletteResults('dev', sections, [devItem]);   // [...Developers sections, devItem]
+ */
+export function paletteResults(query: string, items: PaletteItem[], customers: PaletteItem[]): PaletteItem[] {
+  const sections = matchingItems(query, items);
+  const namesASection =
+    !query.includes('@') && sections.some((i) => i.label.toLowerCase().split(/[^a-z0-9]+/).some((w) => w.startsWith(query)));
+  return namesASection ? [...sections, ...customers] : [...customers, ...sections];
 }
 
 function readRecents(): string[] {
@@ -204,7 +239,7 @@ export function CommandPalette(): React.JSX.Element {
             (Array.isArray(list) ? list : []).map((u) => ({
               id: `end-user:${u.id}`,
               label: u.email,
-              group: 'End users',
+              group: 'Customers',
               href: `/applications/${currentAppId}/end-users/${u.id}`,
             })),
           ),
@@ -221,7 +256,7 @@ export function CommandPalette(): React.JSX.Element {
     const out: PaletteItem[] = [];
     if (currentAppId) {
       const base = `/applications/${currentAppId}`;
-      const group = currentApp ? `Current app: ${currentApp.name}` : 'Current app';
+      const group = currentApp ? `Current product: ${currentApp.name}` : 'Current product';
       for (const s of APP_SECTIONS) {
         // Billing sections are server-gated when billing is disabled, don't
         // offer dead links. (When the list hasn't loaded yet we can't know;
@@ -229,8 +264,9 @@ export function CommandPalette(): React.JSX.Element {
         if (s.billingGated && !currentApp?.billingEnabled) continue;
         // Same rule AppNav applies: a section whose reads would all 403 is
         // not offered. Presentation, not enforcement.
-        const need = SEG_SCOPE[s.seg];
-        if (need && !hasScope(currentApp?.scopes, need)) continue;
+        // Until the list has loaded the caller's level is unknown, and a
+        // workspace-admin-only section is left out rather than offered.
+        if (!sectionOffered(s.seg, { level: currentApp?.level ?? null, scopes: currentApp?.scopes ?? null })) continue;
         out.push({
           id: `section:${s.seg || 'overview'}`,
           label: s.label,
@@ -248,7 +284,7 @@ export function CommandPalette(): React.JSX.Element {
         id: `app:${a.id}`,
         label: a.name,
         hint: a.slug,
-        group: 'Applications',
+        group: 'Products',
         href: `/applications/${a.id}`,
         keywords: a.slug,
       });
@@ -265,8 +301,7 @@ export function CommandPalette(): React.JSX.Element {
         .map((i) => ({ ...i, id: `recent:${i.id}`, group: 'Recent' }));
       return [...recentItems, ...items];
     }
-    // Keep source order (group-clustered) so group headers don't interleave.
-    return [...items.filter((i) => itemMatches(q, i)), ...endUsers];
+    return paletteResults(q, items, endUsers);
   }, [query, items, recents, endUsers]);
 
   // Clamp / reset the active row whenever the result set changes.
@@ -332,21 +367,7 @@ export function CommandPalette(): React.JSX.Element {
       className="w-[90vw] max-w-xl rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-0 text-left text-[var(--color-fg)] shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm mt-[12vh] mb-auto"
     >
       <div className="flex items-center gap-2.5 border-b border-[var(--color-border)] px-4">
-        <svg
-          aria-hidden="true"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="shrink-0 text-[var(--color-faint-fg)]"
-        >
-          <circle cx="11" cy="11" r="8" />
-          <line x1="21" y1="21" x2="16.65" y2="16.65" />
-        </svg>
+        <Icon name="search" size={14} className="text-[var(--color-faint-fg)]" />
         <input
           ref={inputRef}
           type="text"
@@ -355,8 +376,8 @@ export function CommandPalette(): React.JSX.Element {
           aria-controls={listboxId}
           aria-activedescendant={activeOptionId}
           aria-autocomplete="list"
-          aria-label="Search pages and applications"
-          placeholder="Search pages and applications…"
+          aria-label="Search pages and products"
+          placeholder="Search pages and products…"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

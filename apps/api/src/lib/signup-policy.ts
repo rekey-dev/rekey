@@ -91,7 +91,7 @@ export function assertSignupAllowed(
       code: 'SIGNUP_DISABLED',
       message: 'Public sign-up is disabled for this application.',
       fix:
-        'Create the end-user as an operator instead: the panel End-users page ("+ New end-user"), ' +
+        'Add the customer yourself instead: in the panel, Customers, "+ New customer"; or ' +
         'POST /api/v1/tenant/applications/:id/end-users, or POST /api/v1/users/import with a secret key. ' +
         'Or set signupMode to public or secret_only.',
     });
@@ -115,7 +115,7 @@ export function assertSignupAllowed(
       message: 'Sign-up with this email address is not allowed for this application.',
       fix:
         'Sign up with a different email address. Operators choose which domains may sign up ' +
-        'with `authConfig.signupRestrictions` (Panel → Application → Auth → Sign-up email rules), ' +
+        'with `authConfig.signupRestrictions` (Panel → your product → Settings → Sign-in methods → Sign-up email rules), ' +
         'and can still create this user with POST /api/v1/tenant/applications/:id/end-users.',
     });
   }

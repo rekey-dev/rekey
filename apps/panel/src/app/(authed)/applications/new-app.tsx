@@ -7,6 +7,12 @@ import { SlugAvailabilityField } from '@/components/SlugAvailabilityField';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { Banner } from '@/components/Banner';
+import { MoreOptions } from '@/components/MoreOptions';
+import { PRODUCT_TEMPLATES, productTemplate } from '@/lib/product-templates';
+import { Icon } from '@/components/Icon';
+
+const INPUT =
+  'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]';
 
 /**
  * `environment` is chosen at create and afterwards moves in ONE direction only,
@@ -27,12 +33,13 @@ async function createApp(formData: FormData): Promise<void> {
   const name = String(formData.get('name') ?? '').trim();
   const slug = String(formData.get('slug') ?? '').trim();
   const environment = parseEnvironment(formData.get('environment'));
+  const template = productTemplate(String(formData.get('template') ?? ''));
   if (!name || !slug) redirect('/applications?error=missing&newApp=1');
   try {
     const app = await api<ApplicationRow>({
       method: 'POST',
       path: '/api/v1/tenant/applications/',
-      body: { name, slug, environment },
+      body: { name, slug, environment, productTemplate: template.key, enableBilling: template.enableBilling },
     });
     redirect(`/applications/${app.id}?saved=created&e=app_created`);
   } catch (err) {
@@ -44,17 +51,17 @@ async function createApp(formData: FormData): Promise<void> {
 }
 
 const ERR: Record<string, string> = {
-  missing: 'Name and slug are required.',
-  APPLICATION_SLUG_INVALID: 'Slug must be lowercase letters, digits, and hyphens (max 40 chars).',
-  APPLICATION_SLUG_TAKEN: 'That slug is already taken (slugs are globally unique).',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can create applications.',
+  missing: 'Give the product a name and a short name.',
+  APPLICATION_SLUG_INVALID: 'The short name takes lowercase letters, digits and hyphens, up to 40 characters.',
+  APPLICATION_SLUG_TAKEN: 'That short name is taken. Each one is used only once across Rekey, so pick another.',
+  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can create products.',
 };
 
 export function NewAppModal({
   error,
   errorDetail,
   errorFix,
-  triggerLabel = '+ New application',
+  triggerLabel = '+ New product',
   triggerSize = 'sm',
   modalKey,
 }: {
@@ -73,12 +80,11 @@ export function NewAppModal({
   return (
     <Modal
       modalKey={modalKey}
-      title="Create application"
-      description="An application is a self-contained set of end-users, auth, and (optional) billing. The slug is baked into API keys and webhook URLs, and the environment sets their prefix. Neither can be changed later."
+      title="Create product"
       trigger={triggerLabel}
       triggerClassName={triggerCls}
     >
-      <ActionForm action={createApp} className="space-y-3">
+      <ActionForm action={createApp} className="space-y-4">
         {error && (
           <Banner tone="error">
             {/* The local map first, a page often has better words than the
@@ -88,56 +94,63 @@ export function NewAppModal({
             <ApiErrorText code={error} detail={errorDetail} fix={errorFix} map={ERR} />
           </Banner>
         )}
+        <fieldset>
+          <legend className="mb-1.5 text-xs font-medium">Start from</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {PRODUCT_TEMPLATES.map((t) => (
+              <label
+                key={t.key}
+                className="group flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--color-border)] px-2.5 py-2 transition-colors hover:bg-[var(--color-surface-muted)] has-[:checked]:border-[var(--color-primary)] has-[:checked]:bg-[color-mix(in_srgb,var(--color-primary-soft)_40%,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[color-mix(in_srgb,var(--color-primary)_40%,transparent)]"
+              >
+                <input type="radio" name="template" value={t.key} defaultChecked={t.key === 'desktop'} className="sr-only" />
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-[var(--color-surface-muted)] text-[var(--color-muted-fg)] group-has-[:checked]:bg-[var(--color-primary-soft)] group-has-[:checked]:text-[var(--color-primary-soft-fg)]">
+                  <Icon name={t.icon} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium leading-tight">{t.title}</span>
+                  <span className="block truncate text-xs text-[var(--color-muted-fg)]">{t.summary}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <span className="mt-1.5 block text-xs text-[var(--color-muted-fg)]">
+            Sets your setup checklist. Payments can be turned on or off later.
+          </span>
+        </fieldset>
         <label className="block space-y-1">
-          <span className="text-xs font-medium">Application name</span>
+          <span className="text-xs font-medium">Product name</span>
           <input
             type="text"
             name="name"
             required
             autoFocus
-            placeholder="Acme Production"
-            className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
-          />
-          <span className="block text-xs text-[var(--color-muted-fg)]">Shown to your team in the panel.</span>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-xs font-medium">Slug</span>
-          <SlugAvailabilityField
-            placeholder="acme-prod"
-            inputClassName="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
+            placeholder="Acme Notes"
+            className={INPUT}
           />
         </label>
         <label className="block space-y-1">
-          <span className="text-xs font-medium">Environment</span>
-          <select
-            name="environment"
-            defaultValue="DEVELOPMENT"
-            className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
-          >
-            <option value="DEVELOPMENT">Development</option>
-            <option value="STAGING">Staging</option>
-            <option value="PRODUCTION">Production</option>
-          </select>
-          <span className="block text-xs text-[var(--color-muted-fg)]">
-            What this application is. <strong>Cannot be changed later</strong>: to go live you
-            create a new production application, so pick it now.
+          <span className="text-xs font-medium">
+            Short name <span className="font-normal text-[var(--color-muted-fg)]">(cannot be changed later)</span>
           </span>
+          <SlugAvailabilityField collapsed placeholder="acme-notes" inputClassName={`${INPUT} font-mono`} />
         </label>
-        <div className="rounded-md bg-[var(--color-surface-muted)] border border-[var(--color-border)] p-3 text-xs text-[var(--color-muted-fg)] space-y-1">
-          <p className="font-medium text-[var(--color-fg)]">What you get</p>
-          <ul className="list-disc pl-5 space-y-0.5">
-            <li>Email + password sign-up / sign-in</li>
-            <li>Empty OAuth slot (add Google / Microsoft / OIDC / … later)</li>
-            <li>Mintable API keys: <code className="font-mono">rp_live_…</code> for production, <code className="font-mono">rp_test_…</code> otherwise</li>
-            <li><strong>No billing</strong>: opt in on the Billing tab when you're ready</li>
-          </ul>
-          <p>
-            The environment sets that key prefix and nothing else. It does not restrict which
-            provider credentials the application may hold, so a development application can point
-            at a live processor if that is deliberately what you want to test against.
-          </p>
+        <MoreOptions form="product-create" summary="Environment: development">
+          <label className="block space-y-1">
+            <span className="text-xs font-medium">Environment</span>
+            <select name="environment" defaultValue="DEVELOPMENT" className={INPUT}>
+              <option value="DEVELOPMENT">Development</option>
+              <option value="STAGING">Staging</option>
+              <option value="PRODUCTION">Production</option>
+            </select>
+            <span className="block text-xs text-[var(--color-muted-fg)]">
+              Sets the API key prefix. An owner can promote to production later, and that is one-way.
+            </span>
+          </label>
+        </MoreOptions>
+        {/* Pinned to the foot of the dialog's scroll area, so it stays in view with every disclosure open. */}
+        <div className="sticky -bottom-6 -mx-6 !-mb-6 flex justify-end border-t border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-3">
+          <SubmitButton pendingLabel="Creating product…">Create product</SubmitButton>
         </div>
-        <SubmitButton pendingLabel="Creating application…">Create application</SubmitButton>
       </ActionForm>
     </Modal>
   );

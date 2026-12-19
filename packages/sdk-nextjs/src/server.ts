@@ -46,6 +46,7 @@ import {
 
 export { DEFAULT_REFRESH_PATH, DEFAULT_SIGN_IN_PATH } from './paths.js';
 export { subscribeToList, subscribeInputFromForm } from './lists.js';
+export { attributeReferral } from './referrals.js';
 
 /**
  * The cookie options to actually write with, `secure` resolved against THIS
@@ -75,7 +76,7 @@ function client(): Rekey {
       '@rekey.dev/nextjs: REKEY_URL and REKEY_SECRET must be set on the server. ' +
         'REKEY_URL on Rekey Cloud is https://api.rekey.dev; self-hosted, it is your own ' +
         "deployment's public origin (locally, http://localhost:3030). REKEY_SECRET is the " +
-        'secret key (rp_…) from Panel → Application → API Keys.',
+        'secret key (rp_…) from Panel → your product → Developers → API keys.',
     );
   }
   _client = new Rekey({ apiUrl, secretKey });
@@ -222,7 +223,7 @@ export async function visitorCountryHint(): Promise<string | undefined> {
  * these calls read. A checkout does not go through this client: see
  * {@link visitorCountryHint}.
  *
- * @internal Exported for `./lists.ts` only; stripped from the published types.
+ * @internal Exported for `./lists.ts` and `./referrals.ts` only; stripped from the published types.
  */
 export async function visitorClient(clientIp?: string | null): Promise<Rekey> {
   const h = await headers();

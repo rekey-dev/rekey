@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
 #
-# Multi-stage build for Rekey (api + panel + portal + admin).
+# Multi-stage build for Rekey (api + panel + portal).
 #
 # Stages:
 #   base    — pnpm + corepack on a slim node image
 #   deps    — installs ALL workspace deps (including dev) for building
-#   build   — compiles api (tsc) + panel + portal + admin (next build)
+#   build   — compiles api (tsc) + panel + portal (next build)
 #   runtime — copies built artifacts + production-only deps into a fresh
 #             slim image. Each app is its own runtime stage; pick with `--target`.
 #
@@ -25,6 +25,11 @@
 # booting the server, so a fresh database is migrated automatically.
 
 ARG NODE_VERSION=24.22.1
+# Which runtime stage a build with no `--target` produces: api, panel,
+# portal or support. For platforms that build a Dockerfile and cannot name a stage; they
+# pass it as a build argument (render.yaml sets it per service). The compose
+# files name their target and never read it.
+ARG REKEY_SERVICE=portal
 
 # ─── base ─────────────────────────────────────────────────────────────
 FROM node:${NODE_VERSION}-slim AS base
@@ -41,6 +46,7 @@ COPY prisma ./prisma
 COPY apps/api/package.json apps/api/
 COPY apps/panel/package.json apps/panel/
 COPY apps/portal/package.json apps/portal/
+COPY apps/support/package.json apps/support/
 COPY packages/shared-types/package.json packages/shared-types/
 COPY packages/sdk-node/package.json packages/sdk-node/
 COPY packages/sdk-react/package.json packages/sdk-react/
@@ -57,12 +63,21 @@ RUN pnpm --filter @rekey.dev/api exec prisma generate --schema ../../prisma/sche
 RUN pnpm --filter @rekey.dev/shared-types build
 # SDK packages must be built before the apps that import them from dist: the
 # hosted portal imports @rekey.dev/react; @rekey.dev/nextjs (examples) depends on
-# node + react. panel and portal use raw fetch, so they need none of these.
+# node + react. The panel uses raw fetch, so it needs none of these.
 # Order matters: nextjs depends on node + react.
 RUN pnpm --filter @rekey.dev/node build
 RUN pnpm --filter @rekey.dev/react build
 RUN pnpm --filter @rekey.dev/nextjs build
+
+# Each app compiles in its own stage on top of `build`, so an image is built
+# from the one app it ships and the three compile in parallel.
+
+# ─── build-api ────────────────────────────────────────────
+FROM build AS build-api
 RUN pnpm --filter @rekey.dev/api build
+
+# ─── build-panel ──────────────────────────────────────────
+FROM build AS build-panel
 # NEXT_PUBLIC_* are baked into client bundles at BUILD time, so they must be
 # declared before any Next.js app builds (they once sat after the panel build,
 # so only marketing ever saw them).
@@ -92,7 +107,14 @@ RUN NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_AP
     NEXT_PUBLIC_PANEL_OAUTH_REKEY_LABEL=$NEXT_PUBLIC_PANEL_OAUTH_REKEY_LABEL \
     NEXT_PUBLIC_DISCORD_INVITE_URL=$NEXT_PUBLIC_DISCORD_INVITE_URL \
     pnpm --filter @rekey.dev/panel build
+
+# ─── build-portal ─────────────────────────────────────────
+FROM build AS build-portal
 RUN pnpm --filter @rekey.dev/portal build
+
+# ─── build-support ────────────────────────────────────────
+FROM build AS build-support
+RUN pnpm --filter @rekey.dev/support build
 
 
 # ─── api-runtime ──────────────────────────────────────────────────────
@@ -139,7 +161,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
 
 # Built artifacts
 COPY --from=build /app/packages/shared-types/dist packages/shared-types/dist
-COPY --from=build /app/apps/api/dist apps/api/dist
+COPY --from=build-api /app/apps/api/dist apps/api/dist
 
 # The git commit this image was built from, reported by /health/live next to
 # the release version (apps/api/src/lib/build-info.ts). Optional: unset reads
@@ -179,11 +201,11 @@ WORKDIR /app
 # Next standalone output: a self-contained server.js plus only the traced
 # node_modules. No pnpm install, no full dependency tree. The bundle is rooted
 # at the workspace root (outputFileTracingRoot), so it lands at /app as-is.
-COPY --from=build --chown=node:node /app/apps/panel/.next/standalone ./
+COPY --from=build-panel --chown=node:node /app/apps/panel/.next/standalone ./
 # Static assets and public/ (logo, brand fonts) aren't part of standalone, so
 # copy them to the paths Next expects.
-COPY --from=build --chown=node:node /app/apps/panel/.next/static apps/panel/.next/static
-COPY --from=build --chown=node:node /app/apps/panel/public apps/panel/public
+COPY --from=build-panel --chown=node:node /app/apps/panel/.next/static apps/panel/.next/static
+COPY --from=build-panel --chown=node:node /app/apps/panel/public apps/panel/public
 
 # The commit this image was built from, shown in the sidebar next to the API's
 # (apps/panel/src/lib/build-info.ts). Unset reads as `unknown`.
@@ -211,10 +233,10 @@ WORKDIR /app
 
 # Next standalone output (see panel-runtime). Bundle is rooted at the
 # workspace root, so it unpacks to /app directly.
-COPY --from=build --chown=node:node /app/apps/portal/.next/standalone ./
+COPY --from=build-portal --chown=node:node /app/apps/portal/.next/standalone ./
 # Static assets aren't part of standalone — copy them to the path Next
 # expects. (portal has no public/ dir, same as panel.)
-COPY --from=build --chown=node:node /app/apps/portal/.next/static apps/portal/.next/static
+COPY --from=build-portal --chown=node:node /app/apps/portal/.next/static apps/portal/.next/static
 
 EXPOSE 3050
 # Run as the unprivileged `node` user. --chown above gives it ownership of the
@@ -222,5 +244,27 @@ EXPOSE 3050
 USER node
 CMD ["node", "apps/portal/server.js"]
 
+# ─── support-runtime ──────────────────────────────────────────────────
+# The support portal at port 3051: operators holding a support grant sign in
+# at /<slug> and help that Application's customers. Same Next standalone
+# pattern as panel-runtime. It holds no secret of its own beyond the optional
+# caller and proxy secrets; every permission is decided by the API. Optional:
+# a deployment that does not build this stage has no support portal, and
+# nothing else changes. See docs/support-portal.md.
+FROM base AS support-runtime
+ENV NODE_ENV=production
+ENV HOSTNAME=0.0.0.0
+ENV PORT=3051
+WORKDIR /app
+
+COPY --from=build-support --chown=node:node /app/apps/support/.next/standalone ./
+COPY --from=build-support --chown=node:node /app/apps/support/.next/static apps/support/.next/static
+
+EXPOSE 3051
+USER node
+CMD ["node", "apps/support/server.js"]
 
 
+
+# ─── the stage a build with no --target produces ──────────
+FROM ${REKEY_SERVICE}-runtime AS service

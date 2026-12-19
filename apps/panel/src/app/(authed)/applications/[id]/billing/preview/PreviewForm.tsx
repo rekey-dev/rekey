@@ -1,8 +1,10 @@
 'use client';
 
+import { keepSelectDefault } from '@/lib/select-default';
 import * as React from 'react';
 import { CurrencyInput } from '@/components/CurrencyCatalog';
 import { fieldInputCls } from '@/components/Field';
+import { MoreOptions } from '@/components/MoreOptions';
 import { UNAVAILABLE_CURRENCY, type UnavailableCurrencyRule } from '@/lib/billing-config';
 import { COUNTRY_SOURCES, countryName, SERVER_ONLY_REASON, type CountrySource, type PreviewFields } from '@/lib/routing-preview';
 
@@ -84,7 +86,7 @@ export function PreviewForm({
 
       <label className="block max-w-xl space-y-1">
         <span className={labelCls}>Who opens the checkout</span>
-        <select
+        <select ref={keepSelectDefault(source)}
           name="countrySource"
           value={source}
           onChange={(e) => setSource(COUNTRY_SOURCES.find((entry) => entry.value === e.currentTarget.value)?.value ?? 'vouched')}
@@ -101,14 +103,17 @@ export function PreviewForm({
         </span>
       </label>
 
-      <details className="rounded-md border border-[var(--color-border)] px-3 py-2" open={Boolean(initial.endUserId || initial.provider || initial.currency)}>
-        <summary className="cursor-pointer text-sm text-[var(--color-fg)]">More: an existing customer, a named provider, a named currency</summary>
-        <div className="mt-3 grid items-start gap-3 sm:grid-cols-2">
+      <MoreOptions
+        form="routing-preview"
+        summary="An existing customer, a named provider, a named currency"
+        mustOpen={Boolean(initial.endUserId || initial.provider || initial.currency || initial.onUnavailableCurrency)}
+      >
+        <div className="grid items-start gap-3 sm:grid-cols-2">
           <label className="block space-y-1">
-            <span className={labelCls}>End-user id</span>
+            <span className={labelCls}>Customer ID</span>
             <input name="endUserId" defaultValue={initial.endUserId} maxLength={64} autoComplete="off" className={`${fieldInputCls} font-mono`} />
             <span className={hintCls}>
-              Previews for this customer, given what they already pay for. A subscriber is kept on their currency and their provider.
+              Paste the ID from the customer&rsquo;s page to preview for them, given what they already pay for. A subscriber is kept on their currency and their provider.
             </span>
           </label>
           <label className="block space-y-1">
@@ -141,12 +146,12 @@ export function PreviewForm({
               className={`${fieldInputCls} disabled:opacity-60`}
             >
               <option value="">
-                The request does not say: {UNAVAILABLE_CURRENCY[applicationDefault].label.toLowerCase()}, this Application&rsquo;s default
+                The request does not say: {UNAVAILABLE_CURRENCY[applicationDefault].label.toLowerCase()}, this product&rsquo;s default
               </option>
               <option value="fallback">The request says: {UNAVAILABLE_CURRENCY.fallback.label.toLowerCase()}</option>
               <option value="refuse">The request says: {UNAVAILABLE_CURRENCY.refuse.label.toLowerCase()}</option>
             </select>
-            <span className={hintCls}>A request that names its own choice wins over the Application default.</span>
+            <span className={hintCls}>A request that names its own choice wins over the product default.</span>
           </label>
           {!server && (
             <p id={serverOnlyId} className={`${hintCls} sm:col-span-2`}>
@@ -154,7 +159,7 @@ export function PreviewForm({
             </p>
           )}
         </div>
-      </details>
+      </MoreOptions>
 
       <button
         type="submit"

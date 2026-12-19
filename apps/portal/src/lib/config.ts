@@ -10,7 +10,7 @@ import 'server-only';
 import { cache } from 'react';
 import { rekeyApiUrl } from './env';
 import { API_TIMEOUT_MS, forwardedClientHeaders } from './client-ip';
-import { readableAccent, readableSurface } from './checkout-format';
+import { readableAccent, readableDarkAccent, readableDarkSurface, readableSurface, visibleDarkFill } from './checkout-format';
 
 export interface PortalBranding {
   /** Overrides the Application name in the portal header. */
@@ -42,6 +42,8 @@ export interface PortalConfig {
   billingEnabled: boolean;
   billingSubject: 'user' | 'org';
   branding: PortalBranding;
+  /** The application has a referral program, so customers get the referrals page. */
+  referrals: boolean;
   auth: PortalAuthFacts;
 }
 
@@ -90,6 +92,8 @@ export function safeCssColor(value: string | undefined): string | undefined {
  * // { '--color-primary': '#0f766e', '--color-primary-hover': 'color-mix(in srgb, #0f766e 85%, black)' }
  */
 export function brandTokens(branding: PortalBranding): Record<string, string> {
+  const darkBackground = readableDarkSurface(safeCssColor(branding.backgroundColor) ?? null);
+  if (darkBackground) return darkBrandTokens(branding, darkBackground);
   const vars: Record<string, string> = {};
   const background = readableSurface(safeCssColor(branding.backgroundColor) ?? null);
   const surface = readableSurface(safeCssColor(branding.surfaceColor) ?? null);
@@ -106,11 +110,43 @@ export function brandTokens(branding: PortalBranding): Record<string, string> {
 
 /**
  * Whether the portal may follow the visitor's dark preference. Only with no
- * operator colour at all: a brand was chosen against a light page, and the
- * contrast checks in `brandTokens` read the light tokens.
+ * operator colour or logo at all: a brand was chosen, and a logo previewed in
+ * the panel, against a light page, and the contrast checks in `brandTokens`
+ * read the light tokens. A dark logo on a dark page would vanish.
  */
 export function followsColorScheme(branding: PortalBranding): boolean {
-  return !branding.primaryColor && !branding.backgroundColor && !branding.surfaceColor;
+  return !branding.primaryColor && !branding.backgroundColor && !branding.surfaceColor && !branding.logoUrl;
+}
+
+/**
+ * On a dark page the accent is kept two ways: light enough to read against
+ * the dark surfaces, with the dark tokens' near-black label; or dark enough
+ * for white text, which the API requires of every saved accent, and 3:1 off
+ * the dark surfaces so a button or tab marker does not vanish. The second is
+ * drawn as a fill with a white label, and the focus outline switches to the
+ * text colour, since a dark accent outline would not show.
+ */
+function darkBrandTokens(branding: PortalBranding, background: string): Record<string, string> {
+  const vars: Record<string, string> = { '--color-bg': background };
+  const surface = readableDarkSurface(safeCssColor(branding.surfaceColor) ?? null);
+  if (surface) vars['--color-surface'] = surface;
+  const chosen = safeCssColor(branding.primaryColor) ?? null;
+  const light = readableDarkAccent(chosen, [background, surface]);
+  if (light) {
+    vars['--color-primary'] = light;
+    vars['--color-primary-hover'] = `color-mix(in srgb, ${light} 85%, white)`;
+  } else if (chosen && visibleDarkFill(chosen, [background, surface]) === chosen) {
+    vars['--color-primary'] = chosen;
+    vars['--color-primary-hover'] = `color-mix(in srgb, ${chosen} 85%, black)`;
+    vars['--color-primary-fg'] = '#ffffff';
+    vars['--color-focus'] = 'var(--color-fg)';
+  }
+  return vars;
+}
+
+export function brandScheme(branding: PortalBranding): 'auto' | 'light' | 'dark' {
+  if (followsColorScheme(branding)) return 'auto';
+  return readableDarkSurface(safeCssColor(branding.backgroundColor) ?? null) ? 'dark' : 'light';
 }
 
 /**

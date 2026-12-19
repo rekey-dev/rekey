@@ -35,7 +35,7 @@ export interface PanelRepair {
   register: 'Register' | 'Retry registration' | null;
 }
 
-const PROVIDERS_PAGE = 'Billing, Setup, Providers';
+const PROVIDERS_PAGE = 'Billing setup, Providers';
 
 /**
  * The panel's own repair for a blocker, by its `code`, or null for a code the

@@ -92,12 +92,12 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
   // the create-app modal, so an early click guides the user forward rather than
   // dead-ending. The hint/pill clear themselves once an app exists.
   const noApp = apps.length === 0;
-  const requiresAppHint = noApp ? 'Requires an application' : undefined;
+  const requiresAppHint = noApp ? 'Requires a product' : undefined;
   const steps: OnboardingStep[] = [
     {
       key: 'create-app',
-      label: 'Create your first application',
-      description: 'An isolated pool of end-users with its own auth, API keys, and billing.',
+      label: 'Create your first product',
+      description: 'Its own customers, sign-in, API keys and billing.',
       href: createHref,
       done: apps.length > 0,
       pill: noApp ? 'Start here' : undefined,
@@ -106,8 +106,8 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
       ? [
           {
             key: 'api-key',
-            label: 'Mint your first API key',
-            description: 'The server-side credential your backend uses to call Rekey.',
+            label: 'Create your first API key',
+            description: 'The key your server uses to talk to Rekey.',
             href: firstApp ? `/applications/${firstApp.id}/api-keys` : createHref,
             done: (firstAppKeys ?? []).some((k) => k.revokedAt === null),
             hint: requiresAppHint,
@@ -116,8 +116,8 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
       : []),
     {
       key: 'auth-method',
-      label: 'Configure an auth method',
-      description: 'Pick how end-users sign in, password, OAuth, passkeys.',
+      label: 'Choose how customers sign in',
+      description: 'Email and password, magic link, or Google and other accounts.',
       href: firstApp ? `/applications/${firstApp.id}/auth` : createHref,
       // `signInReachable`, not a methods count: an OAuth-only application has
       // no primary method and is fully configured. Counting methods called it
@@ -127,8 +127,8 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
     },
     {
       key: 'billing',
-      label: 'Enable billing and add a provider',
-      description: 'Turn on the billing surface and connect Stripe, PayPal, or Razorpay.',
+      label: 'Turn on payments and connect a provider',
+      description: 'Connect a payment provider, such as Stripe or PayPal, so customers can pay.',
       href: billingApp
         ? `/applications/${billingApp.id}/billing`
         : firstApp
@@ -138,7 +138,7 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
       hint:
         requiresAppHint ??
         (billingApp !== undefined && !providerConfigured
-          ? 'Billing is on, but no provider is configured, so checkout would fail'
+          ? 'Billing is on but no payment provider is connected, so checkout fails'
           : undefined),
     },
     ...(plans !== null
@@ -146,7 +146,7 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
           {
             key: 'plan',
             label: 'Create a plan',
-            description: 'Subscription, license, usage, or credit pricing your end-users can buy.',
+            description: 'Subscription, licence, usage or credit pricing your customers can buy.',
             href: billingApp
               ? `/applications/${billingApp.id}/plans`
               : firstApp
@@ -161,7 +161,7 @@ export async function buildOnboardingSteps(apps: ApplicationRow[]): Promise<{
       ? [
           {
             key: 'invite',
-            label: 'Invite a teammate',
+            label: 'Invite a member',
             description: 'Bring a colleague into this workspace.',
             href: '/team?newInvite=1',
             done:

@@ -162,7 +162,9 @@ describe('api() during a render', () => {
     });
     const { api } = await import('@/lib/api');
 
-    await expect(api({ method: 'GET', path: '/x' })).rejects.toThrow('NEXT_REDIRECT:/sign-out?reason=expired');
+    await expect(api({ method: 'GET', path: '/x' })).rejects.toThrow(
+      'NEXT_REDIRECT:/sign-out?reason=expired&next=%2Fapplications%2Fapp_1%2Fkeys%3Ftab%3Dlive',
+    );
     expect(refreshCalls).toBe(0);
   });
 
@@ -495,8 +497,34 @@ describe('a raced refresh (REFRESH_TOKEN_RACED)', () => {
     const { api } = await import('@/lib/api');
     await api({ method: 'POST', path: '/x', body: {} }).catch(() => undefined);
 
-    await expect(api({ method: 'POST', path: '/x', body: {} })).rejects.toThrow('NEXT_REDIRECT:/login?reason=expired');
+    await expect(api({ method: 'POST', path: '/x', body: {} })).rejects.toThrow(
+      'NEXT_REDIRECT:/login?reason=expired&next=%2Fapplications%2Fapp_1%2Fkeys%3Ftab%3Dlive',
+    );
     expect(jar.get('rekey_refresh')).toBeUndefined();
+  });
+});
+
+describe('where a refused session is sent', () => {
+  it('back to sign-in with the page it was on, never to a page that signs in or out', async () => {
+    const { signedOutPath } = await import('@/lib/session-refresh');
+    const handoff = '/support-agent/handoff?slug=acme&binding=b';
+    expect(signedOutPath('expired', handoff)).toBe(`/login?reason=expired&next=${encodeURIComponent(handoff)}`);
+    expect(signedOutPath('expired', handoff, '/sign-out')).toBe(`/sign-out?reason=expired&next=${encodeURIComponent(handoff)}`);
+    for (const loop of ['/login?next=/x', '/login', '/sign-out?reason=expired', '/session/refresh?next=/a', '/', '//evil.example', null]) {
+      expect(signedOutPath('expired', loop), String(loop)).toBe('/login?reason=expired');
+    }
+  });
+
+  it('keeps that page through the sign-out hop a render takes', async () => {
+    const { GET } = await import('@/app/sign-out/route');
+    const res = await GET(
+      new NextRequest('https://panel.test/sign-out?reason=expired&next=%2Fsupport-agent%2Fhandoff%3Fslug%3Dacme', {
+        headers: { 'sec-fetch-site': 'same-origin' },
+      }),
+    );
+    expect(res.headers.get('location')).toBe('/login?reason=expired&next=%2Fsupport-agent%2Fhandoff%3Fslug%3Dacme');
+    const offSite = await GET(new NextRequest('https://panel.test/sign-out?reason=expired&next=%2F%2Fevil.example'));
+    expect(offSite.headers.get('location')).toBe('/login?reason=expired');
   });
 });
 

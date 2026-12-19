@@ -34,7 +34,7 @@ export default function AuthedForbidden(): React.JSX.Element {
           href="/applications"
           className="inline-block rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
         >
-          Back to applications
+          Back to products
         </Link>
       </div>
     </div>

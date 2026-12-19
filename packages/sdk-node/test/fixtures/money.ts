@@ -47,6 +47,7 @@ const planCommon = {
   licenseDurationDays: null,
   meterSlug: null,
   creditsAmount: null,
+  requiresPlan: null,
 };
 
 export const PRICE_FALLBACK = {
@@ -75,6 +76,7 @@ export const OPERATOR_PLANS = PagedSchema(PlanDtoSchema).parse({
         { ...INR_PRICE, registration: { status: 'PENDING', error: null }, ...UNUSED },
       ],
       defaultPriceId: 'pp_usd',
+      priority: null,
       localPrices: 'INHERIT',
       active: true,
       registrationStatus: 'REGISTERED',
@@ -133,6 +135,7 @@ export const COUPON_QUOTE = ValidateCouponResultDtoSchema.parse({
   discountAmount: 75000,
   amountAfterDiscount: 74900,
   formatted: { discount: '₹750.00', total: '₹749.00' },
+  requirement: null,
 });
 
 const couponBase = {
@@ -351,6 +354,7 @@ export const ROUTING_PREVIEW = RoutingPreviewDtoSchema.parse({
       priceFallback: null,
       provider: 'razorpay',
       providerReason: 'country',
+      requirement: null,
       refusal: null,
       coupon: {
         code: 'FIVEOFF',

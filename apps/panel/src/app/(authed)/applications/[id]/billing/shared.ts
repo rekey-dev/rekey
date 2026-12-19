@@ -144,14 +144,23 @@ export function publicApiBase(): string | null {
   return publicHttpUrl(process.env.NEXT_PUBLIC_API_URL) ?? publicHttpUrl(process.env.REKEY_URL);
 }
 
-/** The URL a provider posts to. An inbound-only module lives on the generic ingress route. */
+/** Providers that keep their original per-provider route, the URL operators already registered with them. */
+const ALIAS_ROUTE_PROVIDERS: ReadonlySet<string> = new Set(['stripe', 'paypal', 'razorpay']);
+
+/**
+ * The URL a provider posts to: its original route for the providers that
+ * have one, the generic ingress route for every other module.
+ *
+ * @example
+ * webhookUrlFor(tebex, 'shop'); // 'https://api.example.com/api/v1/webhooks/billing/tebex/shop'
+ */
 export function webhookUrlFor(d: BillingProviderDescriptor, appSlug: string): string | null {
   const base = publicApiBase();
   if (!base) return null;
   const name = encodeURIComponent(d.name);
-  return isInboundOnly(d)
-    ? `${base}/api/v1/webhooks/billing/${name}/${appSlug}`
-    : `${base}/api/v1/billing/webhook/${name}/${appSlug}`;
+  return ALIAS_ROUTE_PROVIDERS.has(d.name)
+    ? `${base}/api/v1/billing/webhook/${name}/${appSlug}`
+    : `${base}/api/v1/webhooks/billing/${name}/${appSlug}`;
 }
 
 /**
@@ -162,6 +171,8 @@ const FALLBACK_LABEL: Record<string, string> = {
   stripe: 'Stripe',
   paypal: 'PayPal',
   razorpay: 'Razorpay',
+  tebex: 'Tebex',
+  dodo: 'Dodo Payments',
 };
 
 export function providerLabel(providers: BillingProviderDescriptor[], name: string): string {
@@ -174,13 +185,13 @@ export function providerLabel(providers: BillingProviderDescriptor[], name: stri
 
 export const BILLING_ERR: Record<string, string> = {
   reportingCurrency: 'Enter a three-letter currency code, such as USD.',
-  BILLING_CREDENTIALS_INVALID: 'Credentials format invalid for this provider. Check key prefixes.',
+  BILLING_CREDENTIALS_INVALID: 'A required field is empty, or a key is not in the format this provider uses. Check the prefix on each key.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can configure billing.',
   BILLING_CREDENTIALS_NOT_CONFIGURED: 'Save the provider credentials first, then auto-configure the webhook.',
   BILLING_WEBHOOK_BASE_NOT_PUBLIC:
     'Webhook auto-config needs a public API URL. Set PUBLIC_WEBHOOK_BASE_URL on the API deployment (or an ngrok tunnel in dev).',
   BILLING_WEBHOOK_AUTOCONFIG_UNSUPPORTED:
-    'This provider has no webhook-create API. Configure its webhook manually in the dashboard.',
+    'This provider has no API for creating webhooks. Add the webhook by hand in its dashboard, following the steps in Edit.',
   BILLING_WEBHOOK_REGISTRATION_FAILED:
     'The provider rejected webhook setup, usually wrong credentials or the wrong mode (live keys with mode=test). Re-check the API key/secret + mode, then retry.',
   INTERNAL_ERROR: 'Something went wrong. Check the API logs for the request id.',

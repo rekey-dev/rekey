@@ -37,7 +37,7 @@ export default async function WorkspaceEmailLogsPage({
             </span>
           </>
         }
-        description="What happened to mail sent to your team: operator sign-in links, password resets and invitations. Mail an Application sends to its end-users is under that Application's Email, Delivery. Only the metadata is kept, never the message body."
+        description="What happened to mail sent to your team: operator sign-in links, password resets and invitations. Mail a product sends to its customers is under that product's Emails, Delivery. Only the metadata is kept, never the message body."
         action={<EmailLogStatusFilter basePath="/email-logs" active={status} pageSize={PAGE_SIZE} />}
       />
 

@@ -170,6 +170,7 @@ const PROBES: Probe[] = [
   { subResource: 'end-users', method: 'POST', suffix: '/end-users/some-user/onboarding/complete' },
   { subResource: 'end-users', method: 'POST', suffix: '/end-users/some-user/onboarding/skip' },
   { subResource: 'end-users', method: 'GET', suffix: '/end-users/some-user/insights' },
+  { subResource: 'end-users', method: 'GET', suffix: '/end-users/some-user/license-activations' },
   // The email-control and subscription-import surfaces. Both read and write
   // per-Application configuration, and the import one reads a book of business:
   // exactly the shape that must answer 404 to a stranger rather than
@@ -201,6 +202,7 @@ const PROBES: Probe[] = [
     suffix: '/email-suppressions/stranger@example.com',
   },
   { subResource: 'subscription-imports', method: 'GET', suffix: '/subscription-imports' },
+  { subResource: 'lemon-squeezy-imports', method: 'GET', suffix: '/lemon-squeezy-imports' },
   {
     subResource: 'subscription-imports',
     method: 'POST',
@@ -210,6 +212,16 @@ const PROBES: Probe[] = [
   // Lists hold the addresses of people who never signed up. The list id is a
   // cuid, so each id-taking route is probed with one that does not exist: the
   // workspace check must refuse before anything looks the list up.
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/programs' },
+  { subResource: 'referrals', method: 'POST', suffix: '/referrals/programs', payload: { key: 'probe', name: 'Probe', commissionKind: 'PERCENT', basisPoints: 1000, appliesTo: 'FIRST_PAYMENT' } },
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/partners' },
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/partners/probe-partner' },
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/partners/probe-partner/ledger' },
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/attributions' },
+  { subResource: 'referrals', method: 'GET', suffix: '/referrals/payable' },
+  { subResource: 'referrals', method: 'POST', suffix: '/referrals/partners/probe-partner/payouts', payload: { amount: 100, currency: 'USD', method: 'bank' } },
+  { subResource: 'referrals', method: 'POST', suffix: '/referrals/payouts/probe-payout/void' },
+  { subResource: 'referrals', method: 'POST', suffix: '/referrals/attributions/probe-attribution/review', payload: { status: 'ACTIVE' } },
   { subResource: 'lists', method: 'GET', suffix: '/lists' },
   { subResource: 'lists', method: 'POST', suffix: '/lists', payload: { key: 'probe_list', name: 'Probe' } },
   { subResource: 'lists', method: 'GET', suffix: '/lists/probe-list' },
@@ -223,7 +235,57 @@ const PROBES: Probe[] = [
   // Erasure cannot be undone, so another workspace reaching it would destroy
   // data it cannot see.
   { subResource: 'contacts', method: 'DELETE', suffix: '/contacts/probe-contact' },
+  { subResource: 'app-data', method: 'GET', suffix: '/app-data' },
+  { subResource: 'app-data', method: 'PUT', suffix: '/app-data', payload: { enabled: true } },
+  {
+    subResource: 'app-data',
+    method: 'POST',
+    suffix: '/app-data/collections',
+    payload: { key: 'probe_notes', ownerScope: 'user', accessPreset: 'private', jsonSchema: { type: 'object' } },
+  },
+  { subResource: 'app-data', method: 'GET', suffix: '/app-data/collections/probe_notes' },
+  { subResource: 'app-data', method: 'PATCH', suffix: '/app-data/collections/probe_notes', payload: { description: 'Probe' } },
+  { subResource: 'app-data', method: 'DELETE', suffix: '/app-data/collections/probe_notes' },
   { subResource: 'licenses', method: 'GET', suffix: '/licenses' },
+  { subResource: 'releases', method: 'GET', suffix: '/releases' },
+  { subResource: 'releases', method: 'DELETE', suffix: '/releases/probe-release' },
+  // Download access decides whether another workspace's installers are public.
+  { subResource: 'release-settings', method: 'GET', suffix: '/release-settings' },
+  // Storage use and the public manifest addresses of another workspace's product.
+  { subResource: 'release-overview', method: 'GET', suffix: '/release-overview' },
+  // Lowering another workspace's limit would stop its uploads.
+  { subResource: 'release-storage-limit', method: 'PUT', suffix: '/release-storage-limit', payload: { maxBytes: null } },
+  // An upload address writes into the storage another workspace pays for.
+  {
+    subResource: 'release-uploads',
+    method: 'POST',
+    suffix: '/release-uploads',
+    payload: {
+      fileName: 'Probe-1.0.0.exe',
+      size: 1,
+      sha512: `${'A'.repeat(86)}==`,
+      version: '1.0.0',
+      platform: 'windows',
+      arch: 'x64',
+    },
+  },
+  // Publishing a version ships another workspace's build to its customers.
+  { subResource: 'release-versions', method: 'PATCH', suffix: '/release-versions/1.0.0', payload: { status: 'PUBLISHED' } },
+  // Writing storage credentials points another workspace's downloads at a bucket of the caller's choosing.
+  {
+    subResource: 'release-storage',
+    method: 'PUT',
+    suffix: '/release-storage',
+    payload: { host: 'probe.example.com', region: 'auto', accessKeyId: 'probe', secretAccessKey: 'probe' },
+  },
+  // Setting another workspace's signing key would let the caller sign builds that pass its check, or stop its publishing.
+  {
+    subResource: 'release-signing-key',
+    method: 'PUT',
+    suffix: '/release-signing-key',
+    payload: { format: 'MINISIGN', publicKey: 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3' },
+  },
+  { subResource: 'release-signing-key', method: 'DELETE', suffix: '/release-signing-key' },
   { subResource: 'oauth-config', method: 'DELETE', suffix: '/oauth-config/google' },
   { subResource: 'organization-roles', method: 'GET', suffix: '/organization-roles' },
   { subResource: 'organizations', method: 'GET', suffix: '/organizations' },
@@ -235,6 +297,8 @@ const PROBES: Probe[] = [
   { subResource: 'rotate-public-key', method: 'POST', suffix: '/rotate-public-key', payload: {} },
   { subResource: 'rotate-sessions', method: 'POST', suffix: '/rotate-sessions', payload: {} },
   { subResource: 'stats', method: 'GET', suffix: '/stats' },
+  { subResource: 'setup-progress', method: 'GET', suffix: '/setup-progress' },
+  { subResource: 'support-portal', method: 'GET', suffix: '/support-portal' },
   { subResource: 'settings', method: 'PATCH', suffix: '/settings', payload: { reportingTimezone: 'Europe/Berlin' } },
   { subResource: 'analytics', method: 'GET', suffix: '/analytics/users' },
   // Value leaves the building through all three POSTs, so each is probed and

@@ -110,6 +110,13 @@ or omit `SUPER_ADMIN_KEY` if the agent only needs the billing and write tools.
 | `list_refunds` | The refunds of one payment, oldest first. Args: `applicationId`, `paymentId`, `limit?`, `offset?`. Paged. |
 | `get_reporting_currency` | The currency an Application reports in. Args: `applicationId`. |
 | `get_billing_stats` | One Application's MRR, 30-day revenue, unverified payments and 12-month series, one entry per currency, never added together. Args: `applicationId`. |
+| `list_referral_programs` | Referral programs, newest first, with their commission terms and windows. Args: `applicationId`, `limit?`, `offset?`. Paged. |
+| `list_referral_partners` | Referral partners, newest first, with their codes. Args: `applicationId`, `programId?`, `status?` (`PENDING`/`APPROVED`/`SUSPENDED`), `limit?`, `offset?`. Paged. |
+| `get_referral_partner_ledger` | One partner's commission ledger, newest first: signed amounts in minor units, never added across currencies. Args: `applicationId`, `partnerId`, `limit?`, `offset?`. Paged. |
+| `get_referral_payable` | What may be paid to partners now, one row per partner and currency. Args: `applicationId`, `limit?`, `offset?`. Paged. Rekey never pays partners, and no tool records a payout. |
+| `list_releases` | The releases of an Application in every status, newest release date first. Args: `applicationId`, `limit?`, `offset?`. Each carries `status`, `rolloutPercentage` and the stored `artifactUrl`, `sha512` and `size`. |
+| `get_release` | One release. Args: `applicationId`, `releaseId`. |
+| `get_release_overview` | The newest published version per channel and platform with its `rolloutPercentage` and, during a staged rollout, the `fullRolloutVersion` everyone else is offered; the draft count; the public manifest copies. Storage usage is left out. Args: `applicationId`. |
 
 **Write tools** (authenticated with the scoped `REKEY_OPERATOR_TOKEN`):
 
@@ -121,6 +128,10 @@ or omit `SUPER_ADMIN_KEY` if the agent only needs the billing and write tools.
 | `create_coupon` | Create a coupon. Args: `applicationId`, `code`, `discountType` (`PERCENT`/`AMOUNT`), `basisPoints?`, `amounts?` (`[{currency, amountOff}]`), `currencies?`, `planSlugs?`, `startsAt?`, `endsAt?`, `maxRedemptions?`, `maxRedemptionsPerUser?`. Scope `applications:write`. |
 | `update_coupon` | Change a coupon. Args: `applicationId`, `code`, `active?`, `basisPoints?`, `amounts?`, `currencies?`, `planSlugs?`, `endsAt?`, `maxRedemptions?`, `maxRedemptionsPerUser?`. Scope `applications:write`. `amounts` replaces the whole set. `endsAt` and the two caps take a value or `null` to remove it; a cap below what is already redeemed is refused with `COUPON_LIMIT_BELOW_REDEEMED`. |
 | `set_reporting_currency` | Set the currency an Application reports in. Args: `applicationId`, `reportingCurrency`. Scope `applications:write`. Converts nothing. |
+| `create_release` | Register a release for a file that is already hosted. Args: `applicationId`, `version`, `platform`, `arch`, `artifactUrl`, `sha512`, `size`, `channel?`, `format?`, `status?` (`DRAFT`, the default, or `PUBLISHED`), `rolloutPercentage?`, `minimumVersion?`, `releaseDate?`, `notes?`, `entitlementKey?`. Scope `applications:write`. Rekey does not fetch the file. It takes no upload. Published, it is offered to every install on its next check. |
+| `publish_release` | Publish a release. Args: `applicationId`, `releaseId`. Scope `applications:write`. |
+| `withdraw_release` | Stop offering a release; its record and file are kept. Args: `applicationId`, `releaseId`. Scope `applications:write`. |
+| `set_release_rollout` | Offer a version to a share of installs. Args: `applicationId`, `releaseId`, `rolloutPercentage` (1 to 100). Scope `applications:write`. It applies to every file of the version on that channel and platform. |
 
 ### Write-tool failure modes (default-deny)
 

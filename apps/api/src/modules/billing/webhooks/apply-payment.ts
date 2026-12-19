@@ -26,6 +26,7 @@ import { kickDeliveries } from '../../webhooks/webhook.service.js';
 import { openUnappliedPaymentCase } from '../unapplied-payments.service.js';
 import { reportingCurrencyOf } from '../reporting-currency.js';
 import { snapshotSubscriptionPrice } from '../subscription-snapshot.js';
+import { completeCheckoutSession } from '../checkout/sessions.service.js';
 import { logNotRecorded } from './not-recorded.js';
 import {
   logPaymentNotApplied,
@@ -36,12 +37,16 @@ import {
 } from '../money-events.js';
 import type { PaymentSucceededEvent } from '../providers/module-types.js';
 import { enqueuePaymentEvent, enqueueSubscriptionEvent } from './billing-events.js';
+import { accrueCommission } from '../../referrals/commission-ledger.js';
+import { isolatedFromMoneyPath } from '../../referrals/isolated.js';
 import { judgeCharge, type ChargeVerdict, type JudgedPrice } from './charge-check.js';
 import {
   clearedOnReactivation,
   findOwnedSubscription,
   localSubscriptionWhere,
+  lockedSubscription,
   redeemSessionCoupon,
+  reopensForNewPurchase,
   safeAmount,
   type ApplyContext,
 } from './apply-shared.js';
@@ -210,7 +215,7 @@ export async function recordUnappliedCharge(
 /**
  * The subscription side of a verified payment, inside its transaction: the
  * price a first payment fixes, status, period anchor, the log and the outbox
- * rows. Returns delivery ids.
+ * rows. `sub` is the row read under its lock. Returns delivery ids.
  */
 async function mirrorVerifiedPayment(
   tx: Prisma.TransactionClient,
@@ -232,8 +237,11 @@ async function mirrorVerifiedPayment(
     });
   }
   // The payment is recorded either way, but a charge arriving against a
-  // CANCELED or EXPIRED row does not bring it back to life.
-  const activates = ACTIVATED_BY_PAYMENT.has(sub.status);
+  // CANCELED or EXPIRED row does not bring it back to life, unless it pays
+  // for a one-time checkout on this row not yet applied.
+  const status = sub.status;
+  const reopens = await reopensForNewPurchase(tx, sub, ev.checkoutSessionId);
+  const activates = ACTIVATED_BY_PAYMENT.has(status) || reopens;
   const subData = {
     ...(activates && { status: 'ACTIVE' as const }),
     // Forward only: an older invoice delivered late must not pull the period
@@ -246,11 +254,18 @@ async function mirrorVerifiedPayment(
     // resubscribe reuses the cancelled row, so the old dates go. Not on
     // PAST_DUE: that is dunning recovery, where a cancellation the buyer
     // scheduled is still theirs.
-    ...(activates && sub.status === 'PENDING' ? clearedOnReactivation : {}),
+    ...(activates && (status === 'PENDING' || reopens) ? clearedOnReactivation : {}),
   };
   if (Object.keys(subData).length > 0) await tx.subscription.update({ where: { id: sub.id }, data: subData });
+  // The one-time checkout this payment went live on is spent: left open, a
+  // later approval naming it would count as a purchase not yet applied. A
+  // recurring checkout is left to its own completion, which prices the row.
+  if (activates && (status === 'PENDING' || reopens) && ev.checkoutSessionId) {
+    await completeCheckoutSession(tx, ev.applicationId, ev.checkoutSessionId, origin, 'ONE_TIME');
+  }
 
   await logPaymentRecorded(tx, payment, origin);
+  await isolatedFromMoneyPath(tx, 'accrue', () => accrueCommission(tx, payment), origin.log);
   const ids = await enqueuePaymentEvent(tx, 'payment.succeeded', payment.id);
   if (activates) {
     await logSubscriptionActivated(tx, sub.id, { via: 'provider', trial: false }, origin);
@@ -330,6 +345,11 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
 
   const origin = originOf(ev, ctx, matched);
   const committed = await prisma.$transaction(async (tx) => {
+    // Locked before the payment is written, and read again under the lock: a
+    // concurrent renewal or a refund that ended the last purchase since the
+    // read above must be seen here.
+    const current = await lockedSubscription(tx, matched.id);
+    if (current === null) throw new Error(`subscription ${matched.id} was deleted while its payment ${ev.providerPaymentId} was applied; retry later.`);
     const payment = await writeSucceededPayment(
       tx,
       ev,
@@ -346,7 +366,7 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
       origin.provider ?? null,
     );
     if (payment === null) return null;
-    return { payment, deliveryIds: await mirrorVerifiedPayment(tx, payment, matched, ev, verdict, origin) };
+    return { payment, deliveryIds: await mirrorVerifiedPayment(tx, payment, current, ev, verdict, origin) };
   });
   let recorded: { id: string } | null = committed?.payment ?? null;
   if (committed === null) {
@@ -390,6 +410,7 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
       log: ctx.log,
       firstPeriod: ev.firstPeriod,
       ...(ev.checkoutSessionId !== undefined && { purchaseRef: ev.checkoutSessionId }),
+      ...(ev.periodRef !== undefined && { periodRef: ev.periodRef }),
       ...(recorded !== null && { paymentId: recorded.id }),
     });
   }

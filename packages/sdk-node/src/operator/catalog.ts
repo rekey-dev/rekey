@@ -117,7 +117,10 @@ export class OperatorPlansClient {
    * @example
    * ```ts
    * const { items } = await operator.plans.list();
-   * const broken = items.filter((plan) => plan.checkout && !plan.checkout.ready);
+   * // PROVIDER_INBOUND_ONLY alone means the plan is sold through an external billing system, not broken.
+   * const broken = items.filter(
+   *   (plan) => plan.checkout && !plan.checkout.ready && plan.checkout.blockers?.some((b) => b.code !== 'PROVIDER_INBOUND_ONLY'),
+   * );
    * const removable = items.flatMap((plan) => plan.prices).filter((price) => !price.isDefault && price.liveSubscriptions + price.openCheckouts === 0);
    * ```
    */
@@ -134,6 +137,11 @@ export class OperatorPlansClient {
    * A plan has no `amount`, `currency` or `pricePerUnitCents` of its own: a
    * body that sends one is refused with `BILLING_FIELD_REMOVED`.
    *
+   * `priority` (0 to 1,000,000, unique within the Application) ranks the
+   * plan: of the ranked plans a subject holds, only the highest counts toward
+   * features and included usage. Leave it out for an add-on, which always
+   * counts.
+   *
    * @example
    * ```ts
    * const plan = await operator.plans.create({ slug: 'pro', name: 'Pro', price: { currency: 'USD', amount: 1900 } });
@@ -142,7 +150,7 @@ export class OperatorPlansClient {
    *
    * @throws {RekeyError} `PLAN_SLUG_INVALID`, `PLAN_PRICE_CURRENCY_INVALID`,
    * `PLAN_PRICE_CURRENCY_UNSUPPORTED`, `PLAN_PRICE_AMOUNT_INVALID`, `BILLING_FIELD_REMOVED` (400);
-   * `PLAN_SLUG_TAKEN` (409).
+   * `PLAN_SLUG_TAKEN`, `PLAN_PRIORITY_TAKEN` (409).
    */
   create(input: CreatePlanRequest): Promise<PlanDto> {
     return this.transport.send('POST', `${this.transport.base}/plans`, input);
@@ -160,6 +168,8 @@ export class OperatorPlansClient {
    * names a `currency` at checkout. It can change at any time, and a change is
    * written to the billing log as `plan.local_prices_changed`.
    *
+   * `priority: null` takes the plan out of the ranking and makes it an add-on.
+   *
    * @example
    * ```ts
    * await operator.plans.update('pro', { name: 'Pro', price: { currency: 'USD', amount: 2900 } });
@@ -168,7 +178,7 @@ export class OperatorPlansClient {
    * ```
    *
    * @throws {RekeyError} `BILLING_FIELD_REMOVED`, `PLAN_PRICE_AMOUNT_INVALID` (400);
-   * `PLAN_NOT_FOUND` (404); `PLAN_PRICE_IMMUTABLE`, `PLAN_PRICE_IS_DEFAULT` (409).
+   * `PLAN_NOT_FOUND` (404); `PLAN_PRICE_IMMUTABLE`, `PLAN_PRICE_IS_DEFAULT`, `PLAN_PRIORITY_TAKEN` (409).
    */
   update(slug: string, input: UpdatePlanRequest): Promise<PlanDto> {
     return this.transport.send('PATCH', `${this.transport.base}/plans/${segment(slug)}`, input);

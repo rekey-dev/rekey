@@ -287,15 +287,15 @@ export function planLocalPricesChoices(defaultCurrency: string): PlanLocalPrices
   return [
     {
       value: 'INHERIT',
-      label: 'Follow the Application setting',
+      label: 'Follow the product setting',
       consequence:
-        'This plan does what Billing, Setup, Defaults says about local prices. When that setting changes, this plan changes with it.',
+        'This plan does what Billing setup, Defaults says about local prices. When that setting changes, this plan changes with it.',
     },
     {
       value: 'TRUSTED',
       label: 'Verified country only',
       consequence:
-        'A buyer is offered a local price only when your server passes their country or a trusted proxy vouches for it. A country the buyer states themselves is ignored, so changing it does not change their price. This holds even when the Application setting allows any country.',
+        'A buyer is offered a local price only when your server passes their country or a trusted proxy vouches for it. A country the buyer states themselves is ignored, so changing it does not change their price. This holds even when the product setting allows any country.',
     },
     {
       value: 'OFF',

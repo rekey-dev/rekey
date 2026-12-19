@@ -126,7 +126,7 @@ function OrganizationSwitcherBody({
         <h2 className={cx('rekey-title', 'title')} style={{ fontSize: '1rem' }}>{label}</h2>
         {orgRequired && !activeOrganizationId && (
           <p className={cx('rekey-subtitle', 'subtitle')}>
-            This app bills per team — select or create a team to continue.
+            This app bills per team. Select or create a team to continue.
           </p>
         )}
       </div>
@@ -136,7 +136,7 @@ function OrganizationSwitcherBody({
       {hasSwitchTargets ? (
         <form action={switchAction} className="rekey-stack">
           <label className={cx('rekey-label', 'label')} htmlFor="rekey-org-select">
-            {active ? `Current: ${active.name}` : orgRequired ? 'No team selected' : 'Personal workspace'}
+            {active ? `Current: ${active.name}` : orgRequired ? 'No team selected' : 'Personal account'}
           </label>
           <div className="rekey-row">
             <select
@@ -342,6 +342,11 @@ function canManage(role: string | undefined): boolean {
   return role === 'OWNER' || role === 'ADMIN';
 }
 
+/** Asked before a member is removed: they lose the team at once and need a new invitation to come back. */
+function removeMemberQuestion(email: string, team: string): string {
+  return `Remove ${email} from ${team}? They lose access to the team now and need a new invitation to come back.`;
+}
+
 function OrganizationProfileBody({
   organization, members, invitations = [], viewerRole,
   inviteAction, setRoleAction, removeAction, revokeInviteAction,
@@ -386,7 +391,11 @@ function OrganizationProfileBody({
                 <HiddenFields fields={hiddenFields} />
                 {/* `endUserId`, NOT `id`, see the note on OrgMember. */}
                 <input type="hidden" name="endUserId" value={m.endUserId} />
-                <button type="submit" className="rekey-link" style={{ color: 'var(--rekey-color-danger)' }}>
+                <button
+                  type="submit" className="rekey-link" style={{ color: 'var(--rekey-color-danger)' }}
+                  aria-label={`Remove ${m.email}`}
+                  onClick={(e) => { if (!window.confirm(removeMemberQuestion(m.email, organization.name))) e.preventDefault(); }}
+                >
                   Remove
                 </button>
               </form>
@@ -408,7 +417,10 @@ function OrganizationProfileBody({
                   <form action={revokeInviteAction}>
                     <HiddenFields fields={hiddenFields} />
                     <input type="hidden" name="invitationId" value={inv.id} />
-                    <button type="submit" className="rekey-link" style={{ color: 'var(--rekey-color-danger)' }}>
+                    <button
+                      type="submit" className="rekey-link" style={{ color: 'var(--rekey-color-danger)' }}
+                      aria-label={`Revoke the invitation to ${inv.email}`}
+                    >
                       Revoke
                     </button>
                   </form>
@@ -422,12 +434,12 @@ function OrganizationProfileBody({
       {/* Invite form (OWNER/ADMIN only) */}
       {manage && inviteAction && (
         <>
-          <div className={cx('rekey-divider', 'divider')}>invite a teammate</div>
+          <div className={cx('rekey-divider', 'divider')}>invite a member</div>
           <form action={inviteAction} className="rekey-row">
             <HiddenFields fields={hiddenFields} />
             <input
-              name="email" type="email" required aria-label="Invite teammate by email"
-              placeholder="teammate@example.com" className={cx('rekey-input', 'input')}
+              name="email" type="email" required aria-label="Invite a member by email"
+              placeholder="colleague@example.com" className={cx('rekey-input', 'input')}
             />
             <select name="role" defaultValue="MEMBER" aria-label="Invite role" className={cx('rekey-select', 'input')} style={{ width: 'auto', flexShrink: 0 }}>
               {ROLES.map((r) => (

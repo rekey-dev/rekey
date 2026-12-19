@@ -67,6 +67,23 @@ describe('API request logging', () => {
     expect(logged).not.toContain(SECRET);
   });
 
+  it('writes no release download token to the access log', async () => {
+    const { stream, lines } = capturingStream();
+    const app = await buildApp({ logger: { ...apiLoggerOptions('info'), stream } });
+    await app.ready();
+    try {
+      await app.inject({ method: 'GET', url: `/api/v1/releases/download/${SECRET}/App.exe` });
+      await app.inject({ method: 'GET', url: `/api/v1/releases/feed/download/${SECRET}/App.exe` });
+    } finally {
+      await app.close();
+    }
+
+    const logged = lines.join('');
+    expect(logged).toContain('/api/v1/releases/download/[REDACTED]/App.exe');
+    expect(logged).toContain('/api/v1/releases/feed/download/[REDACTED]/App.exe');
+    expect(logged).not.toContain(SECRET);
+  });
+
   it('stores no query-string token in the request-log table', async () => {
     const app = await buildApp({ logger: false });
     await app.ready();

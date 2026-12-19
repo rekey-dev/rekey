@@ -12,7 +12,7 @@ import { Banner } from './banner';
 import { SubmitButton } from './submit-button';
 
 const inputCls =
-  'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm';
+  'portal-input';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 
 export function BackupCodesReplacement({
@@ -30,7 +30,7 @@ export function BackupCodesReplacement({
   if (codes) {
     return (
       <section aria-labelledby="new-backup-codes-heading" className="space-y-3">
-        <h3 id="new-backup-codes-heading" className="text-sm font-semibold text-[var(--color-fg)]">
+        <h3 id="new-backup-codes-heading" className="portal-section-title">
           Your new backup codes
         </h3>
         <p className={mutedCls}>
@@ -67,7 +67,7 @@ export function BackupCodesReplacement({
           shows now. A backup code does not work here.
         </p>
         <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-[var(--color-fg)]">6-digit code from your app</span>
+          <span className="portal-label">6-digit code from your app</span>
           <input
             name="code"
             type="text"

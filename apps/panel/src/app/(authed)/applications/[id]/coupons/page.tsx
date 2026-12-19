@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { readErrorFlash, api, type CouponRow, getApplication, unlessBusy } from '@/lib/api';
 import { BillingDisabledState } from '@/components/BillingDisabledState';
 import { ApiErrorText } from '@/components/api-error';
@@ -16,6 +17,7 @@ import { toChargingProviders } from '@/lib/price-currencies';
 import { getBillingProviders, getPlans } from '../billing/shared';
 import { createCoupon } from './actions';
 import { CouponCreateForm } from './CouponCreateForm';
+import { checkoutTakesCoupons, couponCreateFormKey, couponsPageDescription, rekeyRunsCheckout } from '@/lib/coupon-form';
 import { COUPON_FORM_ERR, CouponsTable } from './CouponsTable';
 import type { CouponPlanOption } from './CouponTermsFields';
 
@@ -68,6 +70,9 @@ export default async function CouponsPage({
     currencies: plan.prices.map((price) => price.currency),
   }));
 
+  const takesCoupons = checkoutTakesCoupons(providers);
+  // Below, a buyer meets these codes at a checkout only when that checkout takes them.
+  const hasCheckout = rekeyRunsCheckout(providers) && takesCoupons;
   const active = coupons.filter((c) => c.active);
   const inactive = coupons.filter((c) => !c.active);
 
@@ -87,7 +92,7 @@ export default async function CouponsPage({
         <SectionHeader
           title="Coupons"
           count={`(${coupons.length})`}
-          description="Discount codes a buyer enters at checkout. A percentage works in any currency unless you limit it. A fixed amount is set per currency and is refused in a currency it has no amount for. Totals are kept per currency and never added together."
+          description={couponsPageDescription(rekeyRunsCheckout(providers), takesCoupons)}
           action={
             <Modal
               modalKey="newCoupon"
@@ -97,10 +102,12 @@ export default async function CouponsPage({
               trigger="+ New coupon"
             >
               <CouponCreateForm
-                key={created ?? 'new'}
+                key={couponCreateFormKey(page.total, coupons.map((c) => c.id))}
                 action={createCoupon.bind(null, id)}
                 plans={plans}
                 reportingCurrency={reportingCurrency}
+                hasCheckout={hasCheckout}
+                error={error}
               >
                 {error && (
                   <Banner tone="error">
@@ -120,8 +127,15 @@ export default async function CouponsPage({
 
         {coupons.length === 0 ? (
           <EmptyState
+            icon={<Icon name="ticket" size={24} />}
             title="No coupons yet"
-            description="A coupon takes a percentage or a fixed amount off at checkout. Codes are unique per Application and not case-sensitive."
+            description={
+              hasCheckout
+                ? 'A coupon takes a percentage or a fixed amount off at checkout. Codes are unique in this product and not case-sensitive.'
+                : takesCoupons
+                  ? 'Rekey runs no checkout for this product, so a coupon here takes nothing off on its own. Codes are unique in this product and not case-sensitive.'
+                  : "This product's checkout refuses Rekey coupons, so a coupon here takes nothing off. Codes are unique in this product and not case-sensitive."
+            }
             // The link carries the modal's own reopen flag rather than
             // mounting a second Modal with a duplicate modalKey.
             action={
@@ -139,6 +153,7 @@ export default async function CouponsPage({
             applicationId={id}
             plans={plans}
             reportingCurrency={reportingCurrency}
+            hasCheckout={hasCheckout}
             flash={{ code: editCoupon, error: editError, detail: errorDetail, fix: errorFix }}
           />
         )}

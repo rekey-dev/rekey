@@ -12,7 +12,7 @@ import type { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
 import { ACCESS_COOKIE, apiCallerHeaders } from '@/lib/api';
 
-const PASSTHROUGH_PARAMS = ['applicationId', 'type', 'actorType', 'from', 'to'] as const;
+const PASSTHROUGH_PARAMS = ['applicationId', 'type', 'actorType', 'actorId', 'endUserId', 'from', 'to'] as const;
 
 export async function GET(req: NextRequest): Promise<Response> {
   const base = process.env.REKEY_URL?.replace(/\/$/, '');

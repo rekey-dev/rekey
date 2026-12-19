@@ -14,20 +14,26 @@ export const EMAIL_NOT_VERIFIED_COPY =
  *
  * `sendAction` is absent on a deployment that cannot send mail. The address is
  * then confirmed by signing in with a provider, which the copy says.
+ *
+ * `unlocks` replaces the sentence about what confirming opens up. The default
+ * is an operator's; a support agent invites nobody and creates no keys, so the
+ * signed-in layout passes one that is true for them.
  */
 export function ConfirmEmailNotice({
   email,
   sendAction,
+  unlocks,
 }: {
   email: string;
+  unlocks?: string;
   sendAction?: (formData: FormData) => Promise<void>;
 }): React.JSX.Element {
   return (
     <Banner tone="warning" className="m-4 mb-0">
       <p className="font-medium">Confirm {email} to finish setting up your account.</p>
       <p className="mt-1">
-        You can look around and set up apps and plans now. Inviting people, creating keys and connecting payment or
-        email providers unlock once your email is confirmed.
+        {unlocks ??
+          'You can look around and set up products and plans now. Inviting people, creating keys and connecting payment or email providers unlock once your email is confirmed.'}
       </p>
       {sendAction ? (
         <ActionForm action={sendAction} className="mt-2 flex flex-wrap items-center gap-3">
@@ -41,8 +47,8 @@ export function ConfirmEmailNotice({
         </ActionForm>
       ) : (
         <p className="mt-1">
-          This deployment cannot send email. Sign out and sign in with Google or GitHub to confirm the address; that
-          removes your current password.
+          This deployment cannot send email. To confirm the address, sign out and sign in again with Google or GitHub.
+          If two-factor sign-in is off, that removes your password, passkeys, access tokens and MCP grants.
         </p>
       )}
     </Banner>

@@ -15,7 +15,7 @@ One client instance per Application, constructed with that Application's **secre
 
 | Key | Format | Where to get it |
 | --- | --- | --- |
-| Secret key | `rp_live_…` (production) or `rp_test_…` (sandbox) | Panel → Application → API Keys |
+| Secret key | `rp_live_…` (production) or `rp_test_…` (sandbox) | Panel → your product → Developers → API keys |
 | API URL | see below | Rekey Cloud, or your own deployment |
 
 **`REKEY_URL` is `https://api.rekey.dev` on Rekey Cloud**, and your own
@@ -68,7 +68,7 @@ Steps 1 and 2 work on a brand-new Application. Step 3 needs one thing first:
 // REQUIRES billing to be enabled on the Application. `billingConfig.enabled`
 // is false on a new one, and every billing call — this included — answers
 // 403 BILLING_DISABLED until an operator turns it on in
-// Panel → Application → Billing. Read the live value from
+// Panel → your product → Settings → Billing setup. Read the live value from
 // `rekey.applications.me()` if you need to branch on it.
 const { features, creditBalance } = await rekey.billing.getEntitlements(accessToken);
 if (features.advanced_reporting) console.log('Show the reporting tab', creditBalance);
@@ -277,6 +277,28 @@ export async function chargeForLead(user: { id: string }, leadId: string) {
 
 Retry semantics: a repeat with the same key (timeout retry, queue redelivery, double-click) is a no-op that returns the original result with `applied: false` — never a double charge and never an error. Keys never expire (the ledger is append-only for the life of the subject), so derive them from the operation, not from a timestamp or a random UUID minted per attempt — a fresh UUID per retry defeats the whole mechanism.
 
+### `rekey.releases` (update checks and downloads)
+
+| Method | Description |
+|---|---|
+| `manifest(applicationId, { platform, channel? })` | The public, signed manifest for a channel and platform: the newest published version, its `minimumVersion` and its files. `null` when there is none. Sent with no key. |
+| `changelog(applicationId, { platform, channel? })` | The newest 100 published versions with dates and notes, newest first, or `null`. |
+| `requestDownload({ platform, arch, channel?, format?, version? }, license?)` | A short-lived download link for one file: `{ url, expiresAt, fileName, size, sha512, version }`. Pass `{ licenseKey, machineFingerprint }` unless the Application's download access is `PUBLIC`. |
+| `verifyReleaseDocument(document, { publicKeys, profile, expected, maxAgeSeconds? })` | A standalone function. Checks a manifest or changelog offline against the key sets from `GET /.well-known/license-file-keys.json`, and that it is the `type` of document, for the application, channel and platform, that `expected` names. `maxAgeSeconds` refuses a document signed longer ago than that; without it the age is not checked. `profile: 'dual'` needs Node 24. |
+
+See [docs/releases.md](https://github.com/rekey-dev/rekey/blob/main/docs/releases.md).
+
+### `rekey.referrals` (partner links and commission)
+
+| Method | Description |
+|---|---|
+| `recordClick(code)` | Record a visit from `?ref=<code>` and get `{ token, expiresAt }` to keep until the visitor has an account. Better called from the browser with the publishable key: the route allows 30 calls a minute per address. |
+| `attribute({ endUserId, token })` or `attribute({ endUserId, code })` | Credit a buyer to the partner behind a link token or a code the buyer typed. Needs `billing:write`. Answers only `{ attributed }`. |
+| `partner(accessToken)` | The programs the signed-in end user is a partner in: codes, buyers referred and paying, balances per currency, recent payouts. |
+| `join(accessToken, programKey)` | Make the signed-in end user a partner in an active program, with one code. |
+
+Rekey records what partners earn and what you paid them; it never pays anyone. See [docs/referrals.md](https://github.com/rekey-dev/rekey/blob/main/docs/referrals.md).
+
 ### `rekey.lists` (waitlists, newsletters, contact forms)
 | Method | Description |
 | --- | --- |
@@ -292,7 +314,7 @@ Rekey sends no email to a list. See [docs/lists.md](https://github.com/rekey-dev
 ### `rekey.email` (custom templates)
 | Method | Description |
 | --- | --- |
-| `send({ template, to, variables?, version?, idempotencyKey? })` | Send a custom template registered and published in the panel (Application → Email → Custom templates). Needs a key minted with the **elevated** `email:send` scope, which `*` does not include. Returns `{ id, status: 'sent' \| 'suppressed', template, version, messageId? }`. |
+| `send({ template, to, variables?, version?, idempotencyKey? })` | Send a custom template registered and published in the panel (your product → Emails → Custom templates). Needs a key minted with the **elevated** `email:send` scope, which `*` does not include. Returns `{ id, status: 'sent' \| 'suppressed', template, version, messageId? }`. |
 
 <!-- snippet: no-check a fragment: no imports, and values from the surrounding code -->
 ```ts
@@ -447,7 +469,7 @@ Prefer a namespace method wherever one exists — those carry the endpoint's rea
 ## Gotchas
 
 - **Entitlements are resolved server-side.** Never gate features from client state — always read `rekey.billing.getEntitlements(...)` on the server.
-- **`billingSubject: 'org'` needs an `organizationId`.** When the Application bills per-team (Panel → Application → Billing → Setup → Defaults), an individual can't hold a subscription — pass `organizationId` (a team the user owns/admins) to `createCheckout`. Omitting it throws `BILLING_ORGANIZATION_REQUIRED`. Read the live config via `rekey.applications.me()` (`billingConfig.billingSubject`) and drive your UI from it.
+- **`billingSubject: 'org'` needs an `organizationId`.** When the Application bills per-team (Panel → your product → Settings → Billing setup → Defaults), an individual can't hold a subscription, so pass `organizationId` (a team the user owns/admins) to `createCheckout`. Omitting it throws `BILLING_ORGANIZATION_REQUIRED`. Read the live config via `rekey.applications.me()` (`billingConfig.billingSubject`) and drive your UI from it.
 - **Checkout is async.** `createCheckout` returns a *PENDING* subscription + a redirect URL; the subscription flips to ACTIVE only when the **provider's webhook to Rekey** lands (Stripe/PayPal → Rekey — configured by the operator in the panel; your code never receives or verifies it). To react to activation, re-fetch `getSubscription` / `getEntitlements` when the user returns to your `successUrl`. `verifyWebhookSignature` is for the *other* direction — webhooks Rekey sends to your app (user-lifecycle events); see [docs/billing.md](https://github.com/rekey-dev/rekey/blob/main/docs/billing.md).
 - **A checkout can charge the default price.** When no provider can charge the price selected for the buyer, `createCheckout` charges the plan's default price and sets `priceFallback`. Tell the buyer before you redirect them. Read `price` for what is charged.
 - **Switching active org returns new tokens.** `organizations.switch` / `clearActive` return a fresh `{ accessToken, refreshToken }` pair — persist both, or later reads use the stale org view.

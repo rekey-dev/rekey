@@ -68,11 +68,29 @@ import {
   type AppAccessScope,
 } from './access-context.js';
 import { NO_SCOPES } from './operator-scopes.js';
+import { SUPPORT_REASON_HEADER, SUPPORT_REASON_MAX } from '@rekey.dev/shared-types';
+import { RekeyError } from './error.js';
+import { prisma } from './prisma.js';
+import { recordSecurityEvent, recordSecurityEventIn, requestContext } from './security-events.js';
+import { deniedSupportLevel } from './support-access.js';
 import { supportEmailOf } from './email-transport.js';
 
 // These two are the request-shaped adapters over the decision in
 // ./access-context.ts; names, signatures and observable behaviour unchanged.
 export type { AppAccess, AppAccessNeed, AppAccessScope };
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /**
+     * `'exempt'`: an Application's "require a reason" setting does not apply
+     * to this support action. Only for a route whose own body is the written
+     * record (a note on a support case): asking why someone wrote a note asks
+     * for the note twice. The action is still recorded, with a reason when
+     * one is sent.
+     */
+    supportReason?: 'exempt';
+  }
+}
 
 /**
  * Assert the Application belongs to the active workspace AND the caller may
@@ -86,12 +104,47 @@ export async function ensureAppAccess(
   // The scope this route needs is its own declaration (lib/route-access.ts),
   // so the 128 call sites keep their signature and every one is gated.
   const declared = req.routeOptions?.config?.access;
-  const access = await applicationAccess(
-    await accessContextFromRequest(req),
-    applicationId,
-    need,
-    declared,
-  );
+  const supportAction = req.routeOptions?.config?.supportAction;
+  let access: AppAccess;
+  try {
+    access = await applicationAccess(
+      await accessContextFromRequest(req),
+      applicationId,
+      need,
+      declared,
+      supportAction,
+    );
+  } catch (err) {
+    const level = deniedSupportLevel(err);
+    // A refused support grant is recorded, so an owner sees the attempt.
+    if (level !== null && err instanceof RekeyError) {
+      await recordSecurityEvent(supportEvent(req, applicationId, 'operator.support_action_denied', {
+        level,
+        code: err.code,
+        ...(supportAction !== undefined && { action: supportAction }),
+      }));
+    }
+    throw err;
+  }
+  if (access.support && access.support.action !== null && need !== 'read') {
+    // The record is written BEFORE the handler runs and its failure refuses
+    // the request: a support action never happens without its entry.
+    const reason = supportReasonOf(req);
+    const exempt = req.routeOptions?.config?.supportReason === 'exempt';
+    if (reason === null && access.support.config.requireReason && !exempt) {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'SUPPORT_REASON_REQUIRED',
+        message: 'This Application requires a reason for every support action.',
+        fix: `Send the reason (1 to ${SUPPORT_REASON_MAX} characters) in the ${SUPPORT_REASON_HEADER} header.`,
+      });
+    }
+    await recordSecurityEventIn(prisma, supportEvent(req, applicationId, 'operator.support_action', {
+      level: access.level,
+      action: access.support.action,
+      ...(reason !== null && { reason }),
+    }));
+  }
   // For the request log: the scope that admitted this, if a gate ran. An
   // OWNER/ADMIN is never gated, so recording the route's scope for them
   // would claim an authority check that did not happen.
@@ -103,6 +156,42 @@ export async function ensureAppAccess(
   return access;
 }
 
+/** The reason header, URI-decoded and trimmed, or null when absent, blank, malformed or over-long. */
+function supportReasonOf(req: FastifyRequest): string | null {
+  const raw = req.headers[SUPPORT_REASON_HEADER];
+  if (typeof raw !== 'string') return null;
+  let reason: string;
+  try {
+    // Headers are ASCII; the portal percent-encodes so any language survives.
+    reason = decodeURIComponent(raw).trim();
+  } catch {
+    return null;
+  }
+  return reason.length >= 1 && reason.length <= SUPPORT_REASON_MAX ? reason : null;
+}
+
+function supportEvent(
+  req: FastifyRequest,
+  applicationId: string,
+  type: 'operator.support_action' | 'operator.support_action_denied',
+  metadata: Record<string, unknown>,
+) {
+  const euid = (req.params as { euid?: unknown } | undefined)?.euid;
+  return {
+    type,
+    actorType: 'operator' as const,
+    actorId: req.tenantUser?.id ?? null,
+    tenantId: req.tenantId ?? null,
+    applicationId,
+    ...requestContext(req),
+    metadata: {
+      ...metadata,
+      route: `${req.method} ${req.routeOptions?.url ?? ''}`,
+      ...(typeof euid === 'string' && { endUserId: euid }),
+    },
+  };
+}
+
 /**
  * Which Applications may the caller see at all? Used by the list endpoint
  * (which also feeds the panel sidebar + command palette).
@@ -111,13 +200,17 @@ export async function appAccessScope(req: FastifyRequest): Promise<AppAccessScop
   // Mirrors the old inline check: an OWNER/ADMIN, or a request with no
   // membership id, is unrestricted. The adapter's fallback lookup is not
   // wanted here, the old code never did one for the scope question.
-  if (req.tenantRole === 'OWNER' || req.tenantRole === 'ADMIN' || !req.tenantMembershipId) {
+  // A support membership never takes the unrestricted answer, whatever its
+  // role or membership id: `accessScope` narrows it to its support levels.
+  const supportAgent = req.tenantMembershipKind === 'SUPPORT';
+  if (!supportAgent && (req.tenantRole === 'OWNER' || req.tenantRole === 'ADMIN' || !req.tenantMembershipId)) {
     return { restricted: false, applicationIds: [], roleByApplicationId: new Map() };
   }
   return accessScope({
     tenantId: req.tenantId!,
     role: req.tenantRole!,
-    membershipId: req.tenantMembershipId,
+    membershipId: req.tenantMembershipId ?? null,
+    kind: req.tenantMembershipKind,
     scopes: req.tenantScopes ?? NO_SCOPES,
   });
 }
@@ -180,6 +273,17 @@ export function stripApplicationSecrets<T extends Record<string, unknown>>(appli
     ...safe
   } = application as Record<string, unknown>;
   return safe as T;
+}
+
+/**
+ * An Application as a support level sees it in the list: which one it is and
+ * the caller's access on it. None of its configuration.
+ */
+export function supportApplicationPayload<
+  T extends { id: string; name: string; slug: string; environment: unknown; tenantId: string; createdAt: unknown; access: unknown },
+>(application: T): Pick<T, 'id' | 'name' | 'slug' | 'environment' | 'tenantId' | 'createdAt' | 'access'> {
+  const { id, name, slug, environment, tenantId, createdAt, access } = application;
+  return { id, name, slug, environment, tenantId, createdAt, access };
 }
 
 /**

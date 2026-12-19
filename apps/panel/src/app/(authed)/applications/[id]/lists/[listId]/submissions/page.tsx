@@ -11,6 +11,7 @@ import { formatDateTime } from '@/lib/date';
 import { Card } from '@/components/Card';
 import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { Pager, readOffset, readPageSize } from '@/components/Pager';
 import { getList } from '../shared';
 
@@ -49,6 +50,7 @@ export default async function ListSubmissionsPage({
       ) : page.items.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="inbox" size={24} />}
           title="No submissions"
           description={
             list.fieldSchema.length === 0

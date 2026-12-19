@@ -30,6 +30,7 @@ const TENANT_ERRORS = {
 
 const LicenseParams = z.object({ id: z.string().min(1), licenseId: z.string().min(1) });
 const ActivationParams = LicenseParams.extend({ activationId: z.string().min(1) });
+const EndUserParams = z.object({ id: z.string().min(1), euid: z.string().min(1) });
 
 export async function tenantLicenseActivationRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireTenantSession);
@@ -37,7 +38,7 @@ export async function tenantLicenseActivationRoutes(app: FastifyInstance): Promi
   app.get(
     '/:id/licenses/:licenseId/activations',
     {
-      config: { access: { scope: 'billing:read' } },
+      config: { supportAction: 'licenses.release-activation', access: { scope: 'billing:read' } },
       schema: {
         tags: ['Tenant · Licenses'],
         security: [{ tenantSession: [] }],
@@ -90,10 +91,62 @@ export async function tenantLicenseActivationRoutes(app: FastifyInstance): Promi
     },
   );
 
+  app.get(
+    '/:id/end-users/:euid/license-activations',
+    {
+      config: { supportAction: 'licenses.release-activation', access: { scope: 'billing:read' } },
+      schema: {
+        tags: ['Tenant · Licenses'],
+        security: [{ tenantSession: [] }],
+        summary: "List the machines holding a seat on one end-user's licenses",
+        description:
+          'Requires **read** access to this Application. Every activation that holds a seat ' +
+          '(`releasedAt` is null) on a license this end-user holds, newest activity first, across ' +
+          'all of their licenses in one page. Released activations are left out; list one ' +
+          "license's activations for its history.",
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string' }, euid: { type: 'string' } },
+          required: ['id', 'euid'],
+        },
+        querystring: { type: 'object', properties: { ...paginationJsonSchema } },
+        response: {
+          200: okPage(ref('LicenseActivation'), "A page of the activations holding a seat on this end-user's licenses."),
+          ...errs({
+            400: 'VALIDATION_ERROR: a query parameter is out of range.',
+            401: TENANT_ERRORS[401],
+            403: TENANT_ERRORS[403],
+            404: 'APPLICATION_NOT_FOUND; or END_USER_NOT_FOUND: no end-user with that id on this Application.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { id, euid } = EndUserParams.parse(req.params);
+      await ensureAppAccess(req, id, 'read');
+      const endUser = await prisma.endUser.findFirst({ where: { id: euid, applicationId: id }, select: { id: true } });
+      if (!endUser) {
+        throw new RekeyError({
+          statusCode: 404,
+          code: 'END_USER_NOT_FOUND',
+          message: `End-user "${euid}" not found in this application.`,
+          fix: 'List end-users to see what exists.',
+        });
+      }
+      const { take, skip } = parsePagination(PaginationQuery.parse(req.query));
+      const where = { applicationId: id, releasedAt: null, license: { endUserId: euid } };
+      const [items, total] = await Promise.all([
+        prisma.licenseActivation.findMany({ where, orderBy: { lastSeenAt: 'desc' }, take, skip }),
+        prisma.licenseActivation.count({ where }),
+      ]);
+      return { success: true, data: paged(items, total, take, skip) };
+    },
+  );
+
   app.post(
     '/:id/licenses/:licenseId/activations/:activationId/release',
     {
-      config: { access: { scope: 'billing:write' } },
+      config: { supportAction: 'licenses.release-activation', access: { scope: 'billing:write' } },
       schema: {
         tags: ['Tenant · Licenses'],
         security: [{ tenantSession: [] }],

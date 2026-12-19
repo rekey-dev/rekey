@@ -125,6 +125,28 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+describe('an address that is not confirmed yet', () => {
+  it('offers a new confirmation link for the address on file, and says when it was sent', async () => {
+    api({ 'GET /api/v1/users/me': () => ok({ ...ME, emailVerified: false }) });
+    const html = await render();
+    expect(html).toContain('Not confirmed yet.');
+    expect(html).toContain('Send a new confirmation link');
+    expect(html).toContain('name="email" value="a@example.com"');
+    expect(await render({ resend: 'sent' })).toContain('If that address needs confirming, we sent a new link.');
+  });
+
+  it('offers nothing to a confirmed address', async () => {
+    api();
+    expect(await render()).not.toContain('Send a new confirmation link');
+  });
+
+  it('comes back to the profile page after sending', async () => {
+    const { resendVerificationAction } = await import('@/lib/actions');
+    api({ 'POST /api/v1/auth/resend-verification': () => ok({ emailSent: true, verificationToken: null }) });
+    expect(await redirectOf(() => resendVerificationAction('acme', 'profile', form({ email: 'a@example.com' })))).toBe('/acme/profile?resend=sent');
+  });
+});
+
 describe('the profile page', () => {
   it('sends a signed-out visitor to sign in', async () => {
     state.signedIn = false;

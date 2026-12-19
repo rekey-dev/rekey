@@ -193,6 +193,19 @@ describe('operator panel features', () => {
     };
     expect(secondPage.items.map((r) => r.providerPaymentId)).toEqual(['opf-pay-failed']);
     expect(secondPage.page).toEqual({ total: 3, limit: 1, offset: 1, hasMore: true });
+
+    // Email: any part of the payer's address, case ignored; a payment with no payer never matches.
+    const byEmail = async (email: string): Promise<string[]> => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/tenant/applications/${b.applicationId}/payments?email=${encodeURIComponent(email)}`,
+        headers: { authorization: `Bearer ${b.tenantAccess}` },
+      });
+      expect(res.statusCode).toBe(200);
+      return (res.json().data as { items: Array<{ providerPaymentId: string }> }).items.map((r) => r.providerPaymentId);
+    };
+    expect(await byEmail('PAYER-OPF')).toEqual(['opf-pay-new', 'opf-pay-old']);
+    expect(await byEmail('nobody@example.com')).toEqual([]);
   });
 
   it('payments: an operator from another workspace gets 404 (tenant scoping)', async () => {

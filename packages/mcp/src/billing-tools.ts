@@ -1,12 +1,14 @@
 /**
  * Billing tools of one Application: the billing log, the routing preview,
- * prices, coupons, the reporting currency, payments and their refunds.
+ * prices, coupons, the reporting currency, payments and their refunds, and
+ * referral programs, partners and what they are owed.
  *
  * These call the operator routes (`/api/v1/tenant/applications/:id/…`), so
  * every one of them authenticates with the scoped operator token and none
  * with the super-admin key. Reads need the `read` scope. The WRITE tools
  * need `applications:write`, and the server refuses them without it. Issuing
- * a refund needs an operator session, so there is no tool for it.
+ * a refund, and recording or correcting a referral payout, need an operator
+ * session, so there is no tool for them.
  */
 
 import { z } from 'zod';
@@ -147,6 +149,21 @@ const UpdateCouponArgs = z.object({
   maxRedemptionsPerUser: z.number().int().min(1).nullable().optional().describe('Redemptions allowed per end user. null removes the cap. Refused when one end user already holds more.'),
 });
 
+const PagedApplicationArgs = z.object({ applicationId, ...PagingArgs });
+
+const ListReferralPartnersArgs = z.object({
+  applicationId,
+  programId: z.string().optional().describe('Only partners in this program.'),
+  status: z.enum(['PENDING', 'APPROVED', 'SUSPENDED']).optional().describe('Only partners in this state. Only APPROVED partners attribute buyers and earn.'),
+  ...PagingArgs,
+});
+
+const PartnerLedgerArgs = z.object({
+  applicationId,
+  partnerId: z.string().describe('Referral partner id.'),
+  ...PagingArgs,
+});
+
 const SetReportingCurrencyArgs = z.object({
   applicationId,
   reportingCurrency: currencyCode('A currency a plan can be priced in:'),
@@ -186,7 +203,8 @@ export const billingTools: Array<ToolDefinition<z.ZodRawShape>> = [
     description:
       'Answer, for a buyer in a country, which price and currency each plan would be charged at, which provider would charge it and why, with the functions checkout itself runs. Opens no checkout, writes nothing and calls no provider. ' +
       `Each item has \`price\` (\`amount\`: ${MINOR_UNITS}; \`formatted\` is the same amount written for a person), \`priceFallback\` when the buyer's currency cannot be charged and the default price is charged instead, \`refusal\` when checkout would refuse, and a one-sentence \`summary\`. ` +
-      'With `couponCode`, each item also carries `coupon`: the `discount` it takes off, or the `refusal` a checkout carrying it would get (for example COUPON_CURRENCY_NOT_COVERED). Uses REKEY_OPERATOR_TOKEN (`read`).',
+      'With `couponCode`, each item also carries `coupon`: the `discount` it takes off, or the `refusal` a checkout carrying it would get (for example COUPON_CURRENCY_NOT_COVERED). ' +
+      'Each item carries `requirement`: the plan a buyer must already hold and `met`, judged for `endUserId` as checkout judges it, null without one; checkout refuses `met: false` with BILLING_REQUIRED_PLAN_NOT_HELD. Uses REKEY_OPERATOR_TOKEN (`read`).',
     inputSchema: PreviewArgs,
     execute: (c, args) =>
       c.requestAsOperator('POST', app(args.applicationId, '/billing/checkout/preview'), bodyOf(args, ['applicationId']), READ),
@@ -315,5 +333,47 @@ export const billingTools: Array<ToolDefinition<z.ZodRawShape>> = [
         { reportingCurrency: args.reportingCurrency.toUpperCase() },
         WRITE,
       ),
+  }),
+  defineTool({
+    name: 'list_referral_programs',
+    description:
+      "List an Application's referral programs, newest first: the commission (`PERCENT` with `basisPoints`, 2000 is 20%, or `FLAT` with `amounts` per currency, " +
+      `each ${MINOR_UNITS}), whether it pays on the first payment or recurring, the attribution and hold windows, and \`status\`. Rekey records what partners earn and never pays them. Returns \`{items, page}\`. Uses REKEY_OPERATOR_TOKEN (\`read\`).`,
+    inputSchema: PagedApplicationArgs,
+    execute: (c, args) => read(c, app(args.applicationId, `/referrals/programs${query({ limit: args.limit, offset: args.offset })}`)),
+  }),
+  defineTool({
+    name: 'list_referral_partners',
+    description:
+      'List the referral partners of an Application, newest first: the end user who earns, `status`, a rate of their own when they have one, and their codes. Returns `{items, page}`. Uses REKEY_OPERATOR_TOKEN (`read`).',
+    inputSchema: ListReferralPartnersArgs,
+    execute: (c, args) =>
+      read(
+        c,
+        app(
+          args.applicationId,
+          `/referrals/partners${query({ programId: args.programId, status: args.status, limit: args.limit, offset: args.offset })}`,
+        ),
+      ),
+  }),
+  defineTool({
+    name: 'get_referral_partner_ledger',
+    description:
+      `Read one referral partner's commission ledger, newest first. Each entry is an ACCRUAL, REVERSAL, ADJUSTMENT or PAYOUT with a signed \`amount\` (${MINOR_UNITS}): positive in the partner's favour. ` +
+      'A balance is the sum per currency; currencies are never added together. `availableAt` is when an entry counts towards what is payable. Returns `{items, page}`. Uses REKEY_OPERATOR_TOKEN (`read`).',
+    inputSchema: PartnerLedgerArgs,
+    execute: (c, args) =>
+      read(
+        c,
+        app(args.applicationId, `/referrals/partners/${encodeURIComponent(args.partnerId)}/ledger${query({ limit: args.limit, offset: args.offset })}`),
+      ),
+  }),
+  defineTool({
+    name: 'get_referral_payable',
+    description:
+      `What an Application may pay its referral partners now: one row per partner and currency with a positive \`payable\` (${MINOR_UNITS}), largest first within a currency. Held commission and commission under review are left out. ` +
+      'The operator pays on their own rails, and a workspace OWNER or ADMIN records each payout in an operator session; no tool records one. Returns `{items, page}`. Uses REKEY_OPERATOR_TOKEN (`read`).',
+    inputSchema: PagedApplicationArgs,
+    execute: (c, args) => read(c, app(args.applicationId, `/referrals/payable${query({ limit: args.limit, offset: args.offset })}`)),
   }),
 ];

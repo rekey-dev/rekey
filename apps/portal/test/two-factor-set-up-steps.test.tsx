@@ -59,7 +59,7 @@ describe('two-factor setup status', () => {
 
     (container.querySelector('input[name="code"]') as HTMLInputElement).value = '123456';
     await submit();
-    expect(container.textContent).toContain('Two-factor authentication is on.');
+    expect(container.textContent).toContain('Two-factor is on.');
     expect(container.textContent).not.toContain('Off.');
   });
 });

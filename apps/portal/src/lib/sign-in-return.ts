@@ -1,6 +1,6 @@
 /**
  * Where sign-in lands when it was started from a page other than the
- * dashboard. The page is named by a keyword (`devices`, `invitation`,
+ * dashboard. The page is named by a keyword (`devices`, `invitation`, `referrals`,
  * `plan:<planSlug>` or `authorize:<requestId>`),
  * never a path taken from the URL, so `?return=` cannot send a customer
  * anywhere the portal did not list.
@@ -10,7 +10,7 @@
 
 import { planReviewPath } from './billing-subject';
 
-export type SignInReturn = 'devices' | 'invitation' | `plan:${string}` | `authorize:${string}`;
+export type SignInReturn = 'devices' | 'invitation' | 'referrals' | `plan:${string}` | `authorize:${string}`;
 
 /** The API's own plan slug rule (`SLUG_RE` in the plans service): nothing that could make a path. */
 const PLAN_RETURN = /^plan:[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/;
@@ -26,7 +26,7 @@ const AUTHORIZE_RETURN = /^authorize:[A-Za-z0-9_-]{43}$/;
  * signInReturnPage('//evil.com'); // null
  */
 export function signInReturnPage(raw: unknown): SignInReturn | null {
-  if (raw === 'devices' || raw === 'invitation') return raw;
+  if (raw === 'devices' || raw === 'invitation' || raw === 'referrals') return raw;
   if (typeof raw === 'string' && PLAN_RETURN.test(raw)) return raw as `plan:${string}`;
   if (typeof raw === 'string' && AUTHORIZE_RETURN.test(raw)) return raw as `authorize:${string}`;
   return null;
@@ -42,6 +42,7 @@ export function afterSignInPath(slug: string, page: SignInReturn | null): string
   if (page === null) return `/${slug}`;
   if (page === 'devices') return `/${slug}/devices`;
   if (page === 'invitation') return `/${slug}/invitation`;
+  if (page === 'referrals') return `/${slug}/referrals`;
   if (page.startsWith('authorize:')) return `/${slug}/authorize/consent?request=${page.slice('authorize:'.length)}`;
   return planReviewPath(slug, page.slice('plan:'.length));
 }

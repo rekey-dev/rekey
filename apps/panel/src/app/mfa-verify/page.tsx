@@ -58,7 +58,7 @@ async function verify(formData: FormData): Promise<void> {
 
 const ERROR_MESSAGES: Record<string, string> = {
   ...API_URL_MISSING_MESSAGES,
-  missing: 'Authenticator code is required.',
+  missing: 'Enter the code from your authenticator app.',
   MFA_CODE_INVALID: 'That code didn\'t verify. Try the current 6-digit code or a backup code.',
   MFA_CODE_REUSED:
     'That code was already used. Wait for your authenticator to show the next code, then enter it.',
@@ -110,7 +110,7 @@ export default async function MfaVerifyPage({
           <h1 className="text-2xl font-semibold">Two-factor authentication</h1>
           <p className="text-sm text-[var(--color-muted-fg)]">
             Enter the current 6-digit code from your authenticator app, or one
-            of the backup codes you saved at enrollment.
+            of the backup codes you saved when you set up two-factor.
           </p>
         </div>
 

@@ -1,7 +1,7 @@
 /**
  * Plans service.
  *
- * Plans are admin-managed (Panel → Application → Plans, or `rekey plans
+ * Plans are admin-managed (Panel → your product → Products and pricing → Plans, or `rekey plans
  * create` CLI). They are *not* end-user-mutable. Each Application owns its
  * own plan catalogue; slugs are unique per-Application.
  *
@@ -54,6 +54,7 @@ import { recordPriceArchived, recordPriceSet } from './plan-prices.service.js';
 import { assertPriceAmount, priceCurrency } from './price-rules.js';
 import { recordLocalPricesChange } from './local-prices.js';
 import { hasProviderRegistration } from './price-amount-rule.js';
+import { assertRequirementAllowed, resolveRequiredPlanId } from './plan-requirement.js';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])?$/;
 
@@ -212,9 +213,47 @@ export interface CreatePlanInput {
    * charged immediately. The whole trial module was unreachable code.
    */
   trialDays?: number;
+  /** Rank among the ranked plans. Omitted: an add-on, which is not ranked. */
+  priority?: number;
+  /** Slug of a plan a buyer must hold before checkout sells this one. */
+  requiresPlan?: string | null;
   metadata?: Record<string, unknown>;
   /** The operator creating the plan, for the billing log. */
   actor?: { operatorId: string };
+}
+
+/**
+ * Refuse a priority another plan of the Application holds. Two ranked plans
+ * on one level would both count, which is what ranking is there to prevent.
+ * The unique index is the backstop for two writes that race past this.
+ */
+async function assertPriorityFree(
+  applicationId: string,
+  priority: number | null | undefined,
+  kind: PlanKind,
+  exceptPlanId?: string,
+): Promise<void> {
+  if (priority === undefined || priority === null) return;
+  if (kind !== 'SUBSCRIPTION' && kind !== 'USAGE') {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'PLAN_PRIORITY_NOT_APPLICABLE',
+      message: `A ${kind}-kind plan is a one-off purchase, not a tier, so it cannot be ranked.`,
+      fix: 'Drop `priority`. A credit pack or a licence always counts alongside whichever ranked plan the buyer holds.',
+    });
+  }
+  const holder = await prisma.plan.findFirst({
+    where: { applicationId, priority, ...(exceptPlanId !== undefined && { id: { not: exceptPlanId } }) },
+    select: { slug: true },
+  });
+  if (!holder) return;
+  throw new RekeyError({
+    statusCode: 409,
+    code: 'PLAN_PRIORITY_TAKEN',
+    message: `Plan "${holder.slug}" already has priority ${priority} in this application.`,
+    fix: 'Pick a priority no other plan has, or move the other plan first: PATCH it with a different `priority`, or {"priority": null} to take it out of the ranking.',
+    details: { planSlug: holder.slug, priority },
+  });
 }
 
 /** The filter `listForApplication` and `countForApplication` share. */
@@ -271,7 +310,7 @@ export const plansService = {
         statusCode: 404,
         code: 'PLAN_NOT_FOUND',
         message: `Plan "${slug}" not found in application "${applicationId}".`,
-        fix: `Check the slug against the plans that exist. GET /api/v1/billing/plans lists the ones on sale; the operator sees every plan in Panel → Application → Plans (/applications/${applicationId}/plans) or with GET /api/v1/tenant/applications/${applicationId}/plans, and creates one with POST there.`,
+        fix: `Check the slug against the plans that exist. GET /api/v1/billing/plans lists the ones on sale; the operator sees every plan in Panel → your product → Products and pricing → Plans (/applications/${applicationId}/plans) or with GET /api/v1/tenant/applications/${applicationId}/plans, and creates one with POST there.`,
       });
     }
     return plan;
@@ -339,7 +378,7 @@ export const plansService = {
           statusCode: 400,
           code: 'PLAN_USAGE_METER_UNKNOWN',
           message: `Meter "${input.meterSlug}" not found in this Application.`,
-          fix: 'Create the meter first on the Usage tab.',
+          fix: 'Create the meter first in Panel → your product → Developers → Meters.',
         });
       }
     }
@@ -355,6 +394,8 @@ export const plansService = {
     }
 
     const trialDays = normaliseTrialDays(input.trialDays);
+    await assertPriorityFree(input.applicationId, input.priority, input.kind ?? 'SUBSCRIPTION');
+    const requiresPlanId = await resolveRequiredPlanId(input.applicationId, input.requiresPlan ?? null, { slug: input.slug });
 
     // A trial only means something for a recurring charge. `checkout-trial.ts`
     // already refuses one on a one-off purchase and its comment says the case
@@ -418,6 +459,8 @@ export const plansService = {
           ...(input.meterSlug !== undefined && { meterSlug: input.meterSlug }),
           ...(input.creditsAmount !== undefined && { creditsAmount: input.creditsAmount }),
           trialDays,
+          ...(input.priority !== undefined && { priority: input.priority }),
+          requiresPlanId,
           // Provider-reserved keys stripped HERE, not by the callers.
           //
           // `mergeMetadata` says it is "shared by every writer so the stripping
@@ -441,6 +484,16 @@ export const plansService = {
         return created;
       });
     } catch (e) {
+      // Two creates that both passed `assertPriorityFree`: the index caught
+      // the second, and it is not the slug that is taken.
+      if ((e as { code?: string }).code === 'P2002' && String((e as { meta?: { target?: unknown } }).meta?.target).includes('priority')) {
+        throw new RekeyError({
+          statusCode: 409,
+          code: 'PLAN_PRIORITY_TAKEN',
+          message: `Another plan in this application already has priority ${input.priority}.`,
+          fix: 'Pick a priority no other plan has.',
+        });
+      }
       if ((e as { code?: string }).code === 'P2002') {
         // Retrying the create is the first thing an operator does when a plan
         // came back broken, and "pick a different slug" was the wrong advice at
@@ -472,7 +525,7 @@ export const plansService = {
           fix: broken
             ? `That plan exists but is not registered with the payment provider, so it is off the public catalogue. Fix the provider credentials if they were the problem, then repair it in place: PATCH /api/v1/tenant/applications/${input.applicationId}/plans/${input.slug} to correct name/price, and POST .../plans/${input.slug}/register to retry registration. You do not need a new slug.`
             : archived
-              ? `The slug is a public identifier your integration passes to checkout and reads back off a subscription, so it stays reserved after archiving; otherwise a new plan would inherit the old one's meaning for every caller still using it. Pick a different slug for the new plan. Reactivating the archived one and editing it in place (Panel → Plans → Reactivate, then Edit) works for its name and entitlements, but NOT for its price once it has registered with a provider, which is the usual reason for creating a replacement.`
+              ? `The slug is a public identifier your integration passes to checkout and reads back off a subscription, so it stays reserved after archiving; otherwise a new plan would inherit the old one's meaning for every caller still using it. Pick a different slug for the new plan. Reactivating the archived one and editing it in place (Panel → your product → Products and pricing → Plans → Reactivate, then Edit) works for its name and what is included, but NOT for its price once it has registered with a provider, which is the usual reason for creating a replacement.`
               : 'Pick a different slug, or edit the existing plan with PATCH /api/v1/tenant/applications/:id/plans/:slug.',
         });
       }
@@ -548,11 +601,14 @@ export const plansService = {
       licenseDurationDays?: number | null;
       creditsAmount?: number | null;
       localPrices?: PlanLocalPrices;
+      /** Rank among the ranked plans. Null takes the plan out of the ranking. */
+      priority?: number | null;
       metadata?: Record<string, unknown>;
     },
     actor?: { operatorId: string },
   ): Promise<PlanWithDefaultPrice> {
     const plan = await this.getBySlug(applicationId, slug);
+    await assertPriorityFree(applicationId, patch.priority, plan.kind, plan.id);
 
     const metadata =
       patch.metadata !== undefined ? mergeMetadata(plan, patch.metadata) : undefined;
@@ -569,6 +625,7 @@ export const plansService = {
         }),
         ...(patch.creditsAmount !== undefined && { creditsAmount: patch.creditsAmount }),
         ...(patch.localPrices !== undefined && { localPrices: patch.localPrices }),
+        ...(patch.priority !== undefined && { priority: patch.priority }),
         ...(metadata !== undefined && { metadata: metadata as object }),
       },
       { onChange: (tx, updated, _change, previous) => recordLocalPricesChange(tx, updated, previous, actor) },
@@ -614,13 +671,22 @@ export const plansService = {
        * the immutable Price object.
        */
       trialDays?: number;
+      /** Rank among the ranked plans. Null takes the plan out of the ranking. */
+      priority?: number | null;
       /** Whether a buyer's country may select one of this plan's other prices. */
       localPrices?: PlanLocalPrices;
+      /** Slug of a plan a buyer must hold before checkout sells this one. Null clears it. */
+      requiresPlan?: string | null;
       metadata?: Record<string, unknown>;
     },
     actor?: { operatorId: string },
   ): Promise<PlanWithDefaultPrice> {
     const plan = await this.getBySlug(applicationId, slug);
+    await assertPriorityFree(applicationId, patch.priority, plan.kind, plan.id);
+    const requiresPlanId =
+      patch.requiresPlan === undefined
+        ? undefined
+        : await resolveRequiredPlanId(applicationId, patch.requiresPlan, { slug, id: plan.id });
     // Same rule as create, applied to the row's ACTUAL kind rather than the
     // patch's, since `kind` is not editable here.
     const nextTrialDays =
@@ -703,11 +769,19 @@ export const plansService = {
         ...(patch.name !== undefined && { name: patch.name }),
         ...(patch.interval !== undefined && { interval: patch.interval }),
         ...(nextTrialDays !== undefined && { trialDays: nextTrialDays }),
+        ...(patch.priority !== undefined && { priority: patch.priority }),
         ...(patch.localPrices !== undefined && { localPrices: patch.localPrices }),
+        ...(requiresPlanId !== undefined && {
+          requiresPlan: requiresPlanId === null ? { disconnect: true } : { connect: { id: requiresPlanId } },
+        }),
         ...(metadata !== undefined && { metadata: metadata as object }),
       },
       {
         ...(patch.price !== undefined && { price: nextPrice }),
+        ...(typeof requiresPlanId === 'string' && {
+          beforeWrite: (tx: Prisma.TransactionClient) =>
+            assertRequirementAllowed(tx, applicationId, { id: requiresPlanId, slug: patch.requiresPlan! }, { id: plan.id, slug }),
+        }),
         onChange: async (tx, updated, change, previous) => {
           await recordDefaultPriceChange(tx, updated, change, actor);
           await recordLocalPricesChange(tx, updated, previous, actor);
@@ -831,7 +905,7 @@ async function registerAndSettle(
       statusCode: mapped.statusCode,
       code: mapped.code,
       message: mapped.message,
-      fix: `The plan was created (id ${current.id}) but is inactive and not on sale, because registering it with Stripe failed. Do not create it again: the slug is taken. Correct the Stripe credentials in Panel → Application → Billing → Setup → Providers if they are the cause, then retry registration with POST /api/v1/tenant/applications/${application.id}/plans/${current.slug}/register (Panel → Application → Plans → Register; with the super-admin key, the same path under /api/v1/admin/applications). Name and price can be corrected first with PATCH on the same plan.`,
+      fix: `The plan was created (id ${current.id}) but is inactive and not on sale, because registering it with Stripe failed. Do not create it again: the slug is taken. Correct the Stripe credentials in Panel → your product → Settings → Billing setup → Providers if they are the cause, then retry registration with POST /api/v1/tenant/applications/${application.id}/plans/${current.slug}/register (Panel → your product → Products and pricing → Plans → Register; with the super-admin key, the same path under /api/v1/admin/applications). Name and price can be corrected first with PATCH on the same plan.`,
       details: { planId: current.id, planSlug: current.slug, registrationStatus: 'FAILED' },
       cause: e,
     });

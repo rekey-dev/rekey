@@ -16,7 +16,8 @@ import {
   emailChangeErrorCopy,
 } from '@/lib/profile-copy';
 import { requestEmailChangeAction } from '@/lib/email-change-actions';
-import { parseRetryAfter } from '@/lib/auth-error-copy';
+import { parseRetryAfter, VERIFICATION_SENT_COPY, verificationResendErrorCopy } from '@/lib/auth-error-copy';
+import { resendVerificationAction } from '@/lib/actions';
 import { SubmitButton } from '@/components/submit-button';
 import { deleteAccountAction, saveProfileAction, sendDeleteCodeAction } from '@/lib/profile-actions';
 import { twoFactorStatus } from '@/lib/security';
@@ -27,10 +28,10 @@ import { ProfileForm } from '@/components/profile-form';
 
 export const dynamic = 'force-dynamic';
 
-const headingCls = 'mb-2 text-sm font-semibold text-[var(--color-fg)]';
+const headingCls = 'mb-2 portal-section-title';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
 const inputCls =
-  'w-full min-h-11 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]';
+  'portal-input';
 
 export default async function ProfilePage({
   params,
@@ -50,6 +51,7 @@ export default async function ProfilePage({
   const appName = config.branding.displayName || config.name;
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const emailError = typeof sp.email_error === 'string' ? sp.email_error : undefined;
+  const resendError = typeof sp.resend_error === 'string' ? sp.resend_error : undefined;
   const [record, fields, twoFactor] = await Promise.all([
     customerRecord(config, session.accessToken),
     profileFields(config, session.accessToken),
@@ -63,13 +65,31 @@ export default async function ProfilePage({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Profile</h1>
+      <h1 className="portal-title">Profile</h1>
       {error && <Banner tone="error">{deleteAccountErrorCopy(error, appName)}</Banner>}
 
       <Card>
         <h2 className={headingCls}>Email address</h2>
         <p className="break-all text-sm text-[var(--color-fg)]">{email}</p>
-        {record && !record.emailVerified && <p className={mutedCls}>Not confirmed yet.</p>}
+        {record && !record.emailVerified && (
+          <form action={resendVerificationAction.bind(null, slug, 'profile')} className="mt-3 space-y-3">
+            <p className={mutedCls}>Not confirmed yet. Open the link we emailed you, or get a new one.</p>
+            <input type="hidden" name="email" value={email} />
+            <SubmitButton pendingLabel="Sending…" variant="secondary">
+              Send a new confirmation link
+            </SubmitButton>
+          </form>
+        )}
+        {sp.resend === 'sent' && (
+          <div className="mt-3">
+            <Banner tone="success">{VERIFICATION_SENT_COPY}</Banner>
+          </div>
+        )}
+        {resendError && (
+          <div className="mt-3">
+            <Banner tone="error">{verificationResendErrorCopy(resendError, parseRetryAfter(sp.retry))}</Banner>
+          </div>
+        )}
         {sp.done === EMAIL_CHANGE_SENT && (
           <div className="mt-3">
             <Banner tone="success">{EMAIL_CHANGE_SENT_COPY}</Banner>
@@ -80,19 +100,19 @@ export default async function ProfilePage({
             <Banner tone="error">{emailChangeErrorCopy(emailError, parseRetryAfter(sp.retry))}</Banner>
           </div>
         )}
-        <form action={requestEmailChangeAction.bind(null, slug)} className="mt-4 space-y-3">
-          <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">New email address</span>
-            <input name="newEmail" type="email" required autoComplete="email" maxLength={254} className={inputCls} />
-          </label>
-          <p className={mutedCls}>
-            We email a link to the new address. Your address changes when you open it, and you are then signed out
-            everywhere.
-          </p>
-          <SubmitButton variant="secondary" pendingLabel="Sending…">
-            Change email address
-          </SubmitButton>
-        </form>
+        <details className="group mt-4 border-t border-[var(--color-border)] pt-4" open={emailError !== undefined}>
+          <summary className="cursor-pointer text-sm font-medium text-[var(--color-fg)]">Change email address</summary>
+          <form action={requestEmailChangeAction.bind(null, slug)} className="mt-3 space-y-3">
+            <label className="block space-y-1.5">
+              <span className="portal-label">New email address</span>
+              <input name="newEmail" type="email" required autoComplete="email" maxLength={254} className={inputCls} />
+            </label>
+            <p className={mutedCls}>We email the new address a link. Opening it changes your address and signs you out everywhere.</p>
+            <SubmitButton variant="secondary" pendingLabel="Sending…">
+              Send link
+            </SubmitButton>
+          </form>
+        </details>
       </Card>
 
       {fields === null || record === null ? (
@@ -104,15 +124,15 @@ export default async function ProfilePage({
         fields.length > 0 && (
           <Card>
             <h2 className={headingCls}>About you</h2>
-            <p className={`mb-4 ${mutedCls}`}>{appName} asks these questions. Leave one empty to clear your answer.</p>
+            <p className={`mb-4 ${mutedCls}`}>Leave one empty to clear your answer.</p>
             <ProfileForm fields={fields} stored={draftOf(fields, record.profile)} save={saveProfileAction.bind(null, slug)} />
           </Card>
         )
       )}
 
       <Card>
-        <h2 className="mb-2 text-sm font-semibold text-[var(--color-danger)]">Delete account</h2>
-        <p className={`mb-3 ${mutedCls}`}>{deleteAccountMessage(appName)}</p>
+        <h2 className="mb-1 text-sm font-semibold text-[var(--color-danger)]">Delete account</h2>
+        <p className={`mb-3 ${mutedCls}`}>Erases your account and personal details. This cannot be undone.</p>
         {sp.done === DELETE_CODE_SENT && (
           <div className="mb-3">
             <Banner tone="success">{DELETE_CODE_SENT_COPY}</Banner>
@@ -132,7 +152,7 @@ export default async function ProfilePage({
             label="Delete account"
             triggerName="Delete your account"
             title="Delete your account?"
-            message={`${deleteAccountMessage(appName)} A subscription that is still billing has to be canceled first.`}
+            message={`${deleteAccountMessage(appName)} A subscription that is still billing has to be cancelled first.`}
             confirmLabel="Delete my account"
             cancelLabel="Keep my account"
             pendingLabel="Deleting…"
@@ -140,13 +160,13 @@ export default async function ProfilePage({
             <div className="space-y-3">
               {asksPassword && (
                 <label className="block space-y-1.5">
-                  <span className="text-sm font-medium text-[var(--color-fg)]">Your password</span>
+                  <span className="portal-label">Your password</span>
                   <input name="password" type="password" autoComplete="current-password" className={inputCls} />
                 </label>
               )}
               {twoFactor?.enabled && (
                 <label className="block space-y-1.5">
-                  <span className="text-sm font-medium text-[var(--color-fg)]">
+                  <span className="portal-label">
                     {asksPassword ? 'Or a code from your authenticator app' : 'A code from your authenticator app'}
                   </span>
                   <input name="code" type="text" inputMode="numeric" autoComplete="one-time-code" className={inputCls} />
@@ -154,14 +174,14 @@ export default async function ProfilePage({
               )}
               {emailCodeOffered && (
                 <label className="block space-y-1.5">
-                  <span className="text-sm font-medium text-[var(--color-fg)]">
+                  <span className="portal-label">
                     The code from the email
                   </span>
                   <input name="emailCode" type="text" inputMode="numeric" autoComplete="one-time-code" className={inputCls} />
                 </label>
               )}
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium text-[var(--color-fg)]">Type {DELETE_CONFIRMATION} to confirm</span>
+                <span className="portal-label">Type {DELETE_CONFIRMATION} to confirm</span>
                 <input name="confirm" type="text" required autoComplete="off" className={inputCls} />
               </label>
             </div>

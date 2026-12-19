@@ -16,7 +16,7 @@
  *     end-user surface 1:1; the only change is which JWT shape we issue.
  */
 
-import type { Tenant, TenantRefreshToken, TenantRole, TenantUser } from '@prisma/client';
+import type { Tenant, TenantMembershipKind, TenantRefreshToken, TenantRole, TenantUser } from '@prisma/client';
 import { expandScopes, type Scope } from '../../lib/operator-scopes.js';
 import { invalidateOperatorAuth } from '../../lib/operator-auth-cache.js';
 import { prisma } from '../../lib/prisma.js';
@@ -90,6 +90,7 @@ function echoAuthTokensInDev(): boolean {
 import {
   assertBoundEmail,
   consumeSignupInvite,
+  invitationProvesMailbox,
   resolveSignupInvite,
 } from './operator-signup-policy.js';
 import { recordSecurityEvent } from '../../lib/security-events.js';
@@ -291,6 +292,12 @@ export interface MembershipSummary {
   tenantName: string;
   role: TenantRole;
   /**
+   * SUPPORT: this membership is for the support portal only, and the operator
+   * panel and API refuse it (`SUPPORT_PORTAL_ONLY`). A client sends such a
+   * session to its support portal instead of rendering the panel.
+   */
+  kind: TenantMembershipKind;
+  /**
    * The member's RESOLVED scopes in this workspace, lineage applied, reads
    * implied, or `null` when unrestricted (OWNER, ADMIN, and every member
    * nobody has restricted). What the panel renders navigation from.
@@ -338,6 +345,7 @@ async function loadMemberships(tenantUserId: string): Promise<MembershipSummary[
     tenantId: r.tenantId,
     tenantName: r.tenant.name,
     role: r.role,
+    kind: r.kind,
     scopes:
       r.role === 'MEMBER' && r.scopesRestricted ? [...expandScopes(r.scopes)].sort() : null,
   }));
@@ -541,6 +549,8 @@ export const tenantAuthService = {
     workspaceName?: string | undefined;
     /** Single-use invite key, required when OPERATOR_SIGNUP_MODE='invite'. */
     inviteKey?: string | undefined;
+    /** The proof an emailed invitation link carries (`mbx`): confirms the address. */
+    mailboxProof?: string | undefined;
     device?: TenantDeviceContext;
   }): Promise<AuthSessionResult> {
     await assertOperatorPasswordAcceptable(input.password);
@@ -549,6 +559,9 @@ export const tenantAuthService = {
     // a later failure (e.g. duplicate email) does not burn it.
     const invite = await resolveSignupInvite(input.inviteKey);
     if (invite?.workspace) assertBoundEmail(invite.workspace, input.email);
+    // The person opened the invitation email this system sent to this very
+    // address, so the address is theirs: nothing is left to confirm.
+    const mailboxProven = invitationProvesMailbox(invite, input.mailboxProof);
     const workspaceName = input.workspaceName?.trim();
     if (!invite?.workspace && !workspaceName) {
       throw new RekeyError({
@@ -576,6 +589,7 @@ export const tenantAuthService = {
         data: {
           email: input.email.toLowerCase(),
           passwordHash,
+          ...(mailboxProven && { emailVerified: true }),
           ...(input.name !== undefined && { name: input.name }),
         },
       });
@@ -605,14 +619,30 @@ export const tenantAuthService = {
           inviteKind: invite.kind,
           via: 'password',
           ...(invite.workspace && { joinedAs: invite.workspace.role }),
+          ...(mailboxProven && { emailConfirmed: true }),
         },
+      });
+    }
+    if (mailboxProven) {
+      void recordSecurityEvent({
+        type: 'operator.email_confirmed',
+        actorType: 'operator',
+        actorId: result.user.id,
+        tenantId: result.tenantId,
+        ip: input.device?.ip ?? null,
+        userAgent: input.device?.userAgent ?? null,
+        metadata: { via: 'invitation_email' },
       });
     }
 
     // The confirmation email, where this deployment can send one. Counted
     // against the address's allowance like any mail nobody asked for by
     // address, and never a reason for the sign-up to fail.
-    if (operatorConfirmation.ways().mail && (await mayMailUnattended(OPERATOR_EMAIL_SCOPE, result.user.email))) {
+    if (
+      !mailboxProven &&
+      operatorConfirmation.ways().mail &&
+      (await mayMailUnattended(OPERATOR_EMAIL_SCOPE, result.user.email))
+    ) {
       await mailOperatorConfirmation(result.user, result.tenantId).catch(() => undefined);
     }
 
@@ -1343,6 +1373,30 @@ export const tenantAuthService = {
       sessionsInvalidBefore: args.sessionStamp,
       refusal: operatorSessionEndedMeanwhile,
     });
+  },
+
+  /**
+   * A new session in one named workspace, for an operator whose identity was
+   * proven by something other than a credential typed here: the support
+   * portal's sign-in code, spent by `modules/support-portal/support-handoff.ts`
+   * after it checked everything else. Issued on `basis`, so it is refused when
+   * every session the operator had was ended since that proof.
+   *
+   * @example
+   *   await tenantAuthService.issueSessionIn({ tenantUserId, tenantId, basis, device });
+   */
+  async issueSessionIn(args: {
+    tenantUserId: string;
+    tenantId: string;
+    basis: SessionBasis;
+    device?: TenantDeviceContext;
+  }): Promise<AuthSessionResult> {
+    const user = await prisma.tenantUser.findUnique({ where: { id: args.tenantUserId } });
+    if (!user) throw args.basis.refusal();
+    const memberships = await loadMemberships(user.id);
+    const target = memberships.find((m) => m.tenantId === args.tenantId);
+    if (!target) throw args.basis.refusal();
+    return issueSession(user, target.tenantId, target.role, memberships, args.device, args.basis);
   },
 
   async getById(id: string): Promise<{ user: PublicTenantUser; memberships: MembershipSummary[] }> {

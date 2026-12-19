@@ -95,6 +95,11 @@ export interface OperatorToolContext {
   /** Whether this token carries admin scope (`mcp:operator:admin`), destructive/financial ops. */
   canAdmin: boolean;
   /**
+   * Whether this caller may change who is offered a release. A PAT needs
+   * `releases:publish`; an OAuth grant with write scope may. Absent means no.
+   */
+  canPublishReleases?: boolean;
+  /**
    * The caller's effective scopes: membership ceiling ∩ token authority.
    * Set by the route from `req.tenantScopes`. `toolAllowed` consults it for
    * every tool that names a scope; the per-application helpers carry it into
@@ -568,7 +573,7 @@ export const operatorTools: OperatorTool[] = [
   {
     name: 'recent_webhook_events',
     description:
-      "Recent inbound provider webhooks (Stripe / PayPal / Razorpay / external billing) received by " +
+      "Recent inbound provider webhooks (Stripe / PayPal / Razorpay / Tebex / Dodo Payments / external billing) received by " +
       "the workspace's Applications. Filter optionally by `provider` or set " +
       "`onlyFailed: true` to surface unprocessed / failed-to-process events.",
     inputSchema: {

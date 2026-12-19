@@ -93,7 +93,7 @@ export function PlanPricesSection({
         <p className="mt-1 text-xs text-[var(--color-muted-fg)]">
           A buyer in a country where one of these applies is charged that price. Everyone else is
           charged the default price in {defaultCurrency}. A subscriber keeps the currency they
-          started in. When no enabled provider can charge a price, the buyer is charged the default
+          started in. When no provider that is on can charge a price, the buyer is charged the default
           price instead and the billing log records it.
         </p>
       </div>
@@ -189,7 +189,7 @@ function PriceRow({
         ) : (
           <ActionForm action={removePlanPrice.bind(null, applicationId, planRef, price.currency)}>
             <ConfirmButton title="Remove plan price?"
-              confirm={`Remove the ${price.currency} price from ${planRef.slug}? New buyers it applied to are charged the default price in ${defaultCurrency} instead. If past subscriptions or payments used this price it is archived, so their records keep what they paid.`}
+              confirm={`Remove the ${price.currency} price from this plan? New buyers it applied to are charged the default price in ${defaultCurrency} instead. If past subscriptions or payments used this price it is archived, so their records keep what they paid.`}
             >
               Remove
             </ConfirmButton>

@@ -141,6 +141,15 @@ model TenantWebAuthnCredential {
   @@map("tenant_webauthn_credentials")
 }
 
+/// What a membership is for. STANDARD is a member of the workspace who uses the
+/// operator panel and API. SUPPORT is an account added to help customers in the
+/// support portal and nothing else: always role MEMBER, holding support-level
+/// grants only, and refused on every operator route that is not its own account
+/// or under one Application. See apps/api/src/lib/support-membership.ts.
+enum TenantMembershipKind {
+  STANDARD
+  SUPPORT
+}
 model TenantMembership {
   id           String     @id @default(cuid())
   tenantUserId String     @map("tenant_user_id")
@@ -177,6 +186,19 @@ model TenantMembership {
   scopesRestricted Boolean  @default(false) @map("scopes_restricted")
   scopes           String[] @default([])
 
+  /// STANDARD for every membership except one created from an invitation of
+  /// kind SUPPORT, or converted by an owner or admin. Stored, not derived from
+  /// the grants: taking a support agent's last grant away must leave them with
+  /// nothing, not turn them into a member of the workspace with the panel open
+  /// to them.
+  ///
+  /// A SUPPORT membership is always role MEMBER. Prisma cannot express that,
+  /// so it is a CHECK constraint in the database
+  /// (`tenant_memberships_support_is_member`, migration
+  /// 20261206130000_support_membership_invariants). A write that would break
+  /// it fails there, whatever the service checked first.
+  kind TenantMembershipKind @default(STANDARD) @map("kind")
+
   // Per-application access grants. Only consulted when role = MEMBER —
   // OWNER/ADMIN keep implicit full access to every Application. See
   // ApplicationGrant for the exact semantics.
@@ -193,6 +215,11 @@ enum ApplicationGrantRole {
   APP_ADMIN   // Full read/write on the granted Application
   APP_BILLING // Read (auth config redacted) + write on billing/plans/coupons/credits only
   APP_VIEWER  // Read-only on the granted Application
+  // Support portal levels. Reach only routes tagged with a support action, and
+  // only the actions Application.supportConfig lists for the level. See
+  // apps/api/src/lib/support-access.ts.
+  APP_SUPPORT
+  APP_SUPPORT_SENIOR
 }
 
 // Per-application team permissions for workspace MEMBERs.
@@ -241,6 +268,20 @@ model TenantInvitation {
   acceptedById String?    @map("accepted_by_id")
   revokedAt    DateTime?  @map("revoked_at")
   invitedById  String     @map("invited_by_id")
+  /// The kind of membership this invitation creates, decided when it is sent:
+  /// SUPPORT for a MEMBER invited with support-level app grants and nothing
+  /// else, STANDARD otherwise. Stored so that it does not follow the grants
+  /// afterwards: an invitation whose grants were cleared by a resend, or whose
+  /// Application was deleted, still creates a support agent. A membership that
+  /// already exists keeps its own kind. SUPPORT implies role MEMBER, by the
+  /// CHECK constraint `tenant_invitations_support_is_member`.
+  kind         TenantMembershipKind @default(STANDARD) @map("kind")
+  /// SHA-256 of a second secret that only the invitation EMAIL carries (the
+  /// inviter is shown the token, never this). Set when the system mails the
+  /// current token to `email`; cleared when a send fails; replaced by every
+  /// resend. Signing up with the token and this proof shows the person read
+  /// that mailbox, so the new account's email is confirmed.
+  mailboxProofHash String? @map("mailbox_proof_hash")
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   acceptedBy TenantUser? @relation("acceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
@@ -623,6 +664,9 @@ model Application {
   // Bumped on every write of `profileSchema`. A PUT that names the version it
   // was edited from is refused when another write landed in between.
   profileSchemaVersion Int @default(0) @map("profile_schema_version")
+  // Who may request a release download with the publishable key alone. A
+  // column for the reason `emailsEnabled` is one.
+  releaseDownloadAccess ReleaseDownloadAccess @default(LICENSE) @map("release_download_access")
 
   // --- Lifecycle: promotion + the disable switch. See docs/specs/app-lifecycle.md ---
 
@@ -699,6 +743,10 @@ model Application {
   portalDomainLapsedAt      DateTime? @map("portal_domain_lapsed_at")
   // Portal branding (logo URL, colors) — reuses the tokens-based theming shape.
   portalBranding         Json     @default("{}") @map("portal_branding")
+  // Support portal settings: on/off, title, second-factor and reason rules and
+  // the actions each support level holds. SupportConfigSchema in
+  // @rekey.dev/shared-types; `{}` parses to a portal that is off.
+  supportConfig          Json     @default("{}") @map("support_config")
   // Which checkout page buyers get, set separately for each payment mode so an
   // Application can run the Rekey page on sandbox credentials while live
   // checkouts stay on the provider's page. A checkout uses the setting for the
@@ -712,6 +760,11 @@ model Application {
   // for the per-checkout guard's portal probe, never a permission.
   checkoutReadiness      Json?               @map("checkout_readiness")
   checkoutReadinessAt    DateTime?           @map("checkout_readiness_at")
+  // App data collections answer nothing until an operator turns this on.
+  appDataEnabled         Boolean             @default(false) @map("app_data_enabled")
+  // What the owner said they sell when creating it (desktop, mobile, web,
+  // blank). Picks the panel's setup checklist; null on products made before.
+  productTemplate        String?             @map("product_template")
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
@@ -738,6 +791,10 @@ model Application {
   licenses            License[]
   licenseActivations  LicenseActivation[]
   devices             Device[]
+  releases            Release[]
+  releaseStorage      ReleaseStorage?
+  releaseStorageLimit ReleaseStorageLimit?
+  releaseSigningKey   ReleaseSigningKey?
   usageMeters         UsageMeter[]
   billingCredentials  BillingCredentials[]
   applicationRoles    ApplicationRole[]
@@ -753,6 +810,7 @@ model Application {
   contacts            Contact[]
   contactErasureTombstones ContactErasureTombstone[]
   subscriptionImports SubscriptionImportRun[]
+  lemonSqueezyImports LemonSqueezyImportRun[]
   webhookEndpoints    WebhookEndpoint[]
   organizations       Organization[]
   creditBalances      CreditBalance[]
@@ -766,6 +824,15 @@ model Application {
   freeTierClaims      FreeTierClaim[]
   orgFreeTierClaims   OrganizationFreeTierClaim[]
   checkoutSessions    CheckoutSession[]
+  appDataCollections  AppDataCollection[]
+  appDataDocuments    AppDataDocument[]
+  referralPrograms       ReferralProgram[]
+  referralProgramAmounts ReferralProgramAmount[]
+  referralPartners       ReferralPartner[]
+  referralCodes          ReferralCode[]
+  referralAttributions   ReferralAttribution[]
+  commissionEntries      CommissionEntry[]
+  referralPayouts        ReferralPayout[]
 
   @@index([tenantId])
   activityDays        ApplicationActivityDay[]
@@ -1029,6 +1096,61 @@ model ContactList {
   @@map("contact_lists")
 }
 
+/// A named set of JSON documents inside one Application (app data).
+model AppDataCollection {
+  id            String   @id @default(cuid())
+  applicationId String   @map("application_id")
+  /// `^[a-z][a-z0-9_]{1,63}$`, immutable. The document routes name the collection by it.
+  key           String
+  description   String?
+  /// JSON Schema (draft 2020-12) every document's `data` must satisfy.
+  jsonSchema    Json     @map("json_schema")
+  /// user | organization | application. Immutable: it decides what `ownerId` means.
+  ownerScope    String   @map("owner_scope")
+  /// private | organization | public_read | server_only
+  accessPreset  String   @map("access_preset")
+  /// Top-level `data` fields a list may filter on by equality.
+  indexedFields String[] @default([]) @map("indexed_fields")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  application Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  documents   AppDataDocument[]
+
+  @@unique([applicationId, key])
+  @@map("app_data_collections")
+}
+
+/// One document in an app data collection. The owner is the end-user or the
+/// organization column, by the collection's owner scope; neither for `application`.
+model AppDataDocument {
+  id             String   @id @default(cuid())
+  applicationId  String   @map("application_id")
+  collectionId   String   @map("collection_id")
+  endUserId      String?  @map("end_user_id")
+  organizationId String?  @map("organization_id")
+  data           Json
+  /// Starts at 1 and goes up by one per write; a write naming an older one is refused.
+  version        Int      @default(1)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  application  Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  // NoAction: deleting a collection that holds documents fails in the database,
+  // so a document created while the collection is being deleted is never lost.
+  collection   AppDataCollection @relation(fields: [collectionId], references: [id], onDelete: NoAction)
+  endUser      EndUser?          @relation(fields: [endUserId], references: [id], onDelete: Cascade)
+  organization Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId], map: "app_data_docs_app_idx")
+  @@index([collectionId, updatedAt, id], map: "app_data_docs_sync_idx")
+  @@index([collectionId, endUserId, updatedAt], map: "app_data_docs_user_sync_idx")
+  @@index([collectionId, organizationId, updatedAt], map: "app_data_docs_org_sync_idx")
+  @@index([endUserId], map: "app_data_docs_end_user_idx")
+  @@index([organizationId], map: "app_data_docs_org_idx")
+  @@map("app_data_documents")
+}
+
 /**
  * The exact consent text a version number stood for, kept as proof.
  */
@@ -1226,6 +1348,55 @@ model SubscriptionImportItem {
 
   @@index([runId, outcome])
   @@map("subscription_import_items")
+}
+
+// Lemon Squeezy licence-key import. Same two steps as the subscription import:
+// a dry run records what would happen to every key, an apply writes it. The
+// vendor's Lemon Squeezy API key is sent with each step and never stored, and
+// neither is a raw licence key: an item holds the key's hash, which the apply
+// checks against what it reads again so it only writes what was previewed.
+model LemonSqueezyImportRun {
+  id            String    @id @default(cuid())
+  applicationId String    @map("application_id")
+  /** ready | applying | applied | failed */
+  status        String    @default("ready")
+  startedBy     String    @map("started_by")
+  /** The Lemon Squeezy store the dry run read, so the apply reads the same one. */
+  storeId       Int?      @map("store_id")
+  counts        Json      @default("{}")
+  error         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  completedAt   DateTime? @map("completed_at")
+
+  application Application              @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  items       LemonSqueezyImportItem[]
+
+  @@index([applicationId, createdAt])
+  @@map("lemon_squeezy_import_runs")
+}
+
+model LemonSqueezyImportItem {
+  id            String  @id @default(cuid())
+  runId         String  @map("run_id")
+  applicationId String  @map("application_id")
+  /** Lemon Squeezy's licence key id. */
+  externalId    String  @map("external_id")
+  keyHash       String  @map("key_hash")
+  keyPrefix     String  @map("key_prefix")
+  /** Cleared when the end-user it names is erased. */
+  email         String?
+  /** create | skip_exists | skip_conflict | skip_invalid | skip_unverified_holder | error */
+  outcome       String
+  endUserId     String? @map("end_user_id")
+  /** Set by the apply that wrote the licence. */
+  licenseId     String? @map("license_id")
+  detail        Json    @default("{}")
+
+  run LemonSqueezyImportRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, outcome])
+  @@index([applicationId, endUserId])
+  @@map("lemon_squeezy_import_items")
 }
 
 // ============================================================================
@@ -1473,6 +1644,7 @@ model Organization {
   licenses                   License[]
   activeInRefreshTokens      RefreshToken[]
   freeTierClaims             OrganizationFreeTierClaim[]
+  appDataDocuments           AppDataDocument[]
 
   @@unique([applicationId, slug])
   @@index([applicationId])
@@ -1934,6 +2106,9 @@ model EndUser {
   trialRedemptions        TrialRedemption[]
   freeTierClaims          FreeTierClaim[]
   checkoutSessions        CheckoutSession[]
+  appDataDocuments        AppDataDocument[]
+  referralPartners        ReferralPartner[]
+  referredBy              ReferralAttribution[] @relation("ReferralReferee")
 
   @@unique([applicationId, email])
   @@index([applicationId])
@@ -2614,6 +2789,17 @@ model Plan {
   // for a trial the panel promised was free.
   trialDays     Int?         @map("trial_days")
 
+  // Where this plan stands against the Application's other ranked plans: of
+  // the ranked plans a subject holds, only the highest number counts toward
+  // features and included usage. Null: not ranked, an add-on that always
+  // counts alongside. Unique per Application, so two plans never tie.
+  priority      Int?
+
+  // A plan in the same Application a buyer must hold before checkout sells
+  // this one. Numbers merge by the highest value held, so a ladder of steps is
+  // sold by requiring the previous step, not by adding up.
+  requiresPlanId String?     @map("requires_plan_id")
+
   // ── LICENSE-kind config ─────────────────────────────────────────
   // Set when kind = LICENSE. Mirrors LicenseKind on `licenses` — webhook
   // handler reads these to construct the auto-issued License on payment.
@@ -2660,6 +2846,11 @@ model Plan {
   // NoAction, not Restrict: deleting an Application cascades to both tables,
   // and Restrict is checked before the plan row itself has gone.
   defaultPrice  PlanPrice?     @relation("PlanDefaultPrice", fields: [defaultPriceId, id], references: [id, planId], onDelete: NoAction, onUpdate: NoAction)
+  // NoAction: deleting a plan another plan requires fails instead of silently
+  // dropping the requirement. Checked at statement end, so an Application's
+  // cascade, which removes both plans at once, still goes through.
+  requiresPlan  Plan?          @relation("PlanRequiresPlan", fields: [requiresPlanId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  requiredBy    Plan[]         @relation("PlanRequiresPlan")
   subscriptions Subscription[]
   licenses      License[]
   entitlements  PlanEntitlement[]
@@ -2669,6 +2860,7 @@ model Plan {
   prices        PlanPrice[]    @relation("PlanPrices")
 
   @@unique([applicationId, slug])
+  @@unique([applicationId, priority])
   @@index([applicationId])
   @@map("plans")
 }
@@ -2813,6 +3005,12 @@ model Subscription {
   trialWillEndNotifiedFor DateTime? @map("trial_will_end_notified_for")
   cancelAt         DateTime?       @map("cancel_at")
   canceledAt       DateTime?       @map("canceled_at")
+  // When this subscription stops entitling if nothing renews it. Null: no
+  // end. Written only for a subscription an external billing system
+  // activated, as the period end it sent plus the Application's
+  // `billingConfig.externalExpiryGraceDays`. Not `cancelAt`: nobody cancelled,
+  // and an immediate cancellation must still be able to end it sooner.
+  accessEndsAt     DateTime?       @map("access_ends_at")
   /** Why the subscriber cancelled, when they said: one of CANCEL_REASONS. */
   cancelReason     String?         @map("cancel_reason")
   /** The subscriber's own words. Nulled by erasure. */
@@ -3856,6 +4054,25 @@ model SigningKey {
   @@map("signing_keys")
 }
 
+// One Ed25519 key and one ML-DSA-65 key that sign offline licence files
+// together under one `kid`. Deployment-level like `signing_keys`, with the same
+// rotation: the newest row with `rotatedAt = null` signs, and every row stays
+// published so files signed before a rotation keep verifying.
+model LicenseFileKeySet {
+  id                    String    @id @default(cuid())
+  kid                   String    @unique
+  /** Raw public keys, base64url: 32 bytes for Ed25519, 1952 for ML-DSA-65. */
+  ed25519PublicKey      String    @map("ed25519_public_key")
+  mlDsa65PublicKey      String    @map("ml_dsa_65_public_key")
+  /** Both PKCS#8 private key PEMs, encrypted together with encryptJson. */
+  privateKeysCiphertext String    @map("private_keys_ciphertext")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  rotatedAt             DateTime? @map("rotated_at")
+
+  @@index([rotatedAt, createdAt])
+  @@map("license_file_key_sets")
+}
+
 // ============================================================================
 // Security audit log — append-only record of security-relevant events for
 // incident forensics ("who rotated sessions, when, from where").
@@ -4215,4 +4432,457 @@ model ApplicationPopulationSnapshot {
 
   @@id([applicationId, takenOn])
   @@map("application_population_snapshots")
+}
+
+/// Only `PUBLISHED` releases are offered: in the update feed, the public
+/// manifest, account downloads and download requests.
+enum ReleaseStatus {
+  DRAFT
+  PUBLISHED
+  WITHDRAWN
+}
+
+/// Who may request a download with the publishable key alone. `LICENSE`: only
+/// a licence activated on the calling machine. `PUBLIC`: anyone.
+enum ReleaseDownloadAccess {
+  LICENSE
+  PUBLIC
+}
+
+/// One downloadable build of an operator's app: a single artefact for one
+/// platform and architecture. Rekey stores where it lives, never the bytes.
+model Release {
+  id             String   @id @default(cuid())
+  applicationId  String   @map("application_id")
+  version        String
+  /// The channel this build is offered on, e.g. `latest` or `beta`.
+  channel        String   @default("latest")
+  /// `windows`, `mac`, `linux` or `android`.
+  platform       String
+  /// `x64`, `arm64`, `ia32`, `armv7l` or `universal`.
+  arch           String
+  /// The installer kind, e.g. `exe`, `dmg` or `apk`, so one version can carry several files.
+  format         String   @default("other")
+  status         ReleaseStatus @default(PUBLISHED)
+  /// When it last became `PUBLISHED`. Null for a draft that never was.
+  publishedAt    DateTime? @map("published_at")
+  /// An installed app below this version must update. Null: no floor.
+  minimumVersion String?  @map("minimum_version")
+  /// Percentage of installs offered this version, 1 to 100. Kept equal on every file of a version on one channel and platform.
+  rolloutPercentage Int   @default(100) @map("rollout_percentage")
+  /// https URL of the artefact in the operator's own storage.
+  artifactUrl    String   @map("artifact_url")
+  /// Base64 SHA-512 of the artefact, as electron-builder writes it.
+  sha512         String
+  size           BigInt
+  /// The operator's own detached signature over the file, as text: a minisign `.sig` (Tauri), a Sparkle EdDSA value or an armoured `.asc`. Served as given; Rekey holds no key that could make one. Checked against the Application's `ReleaseSigningKey`, when one is set, before the file is published.
+  signature      String?
+  releaseDate    DateTime @map("release_date")
+  notes          String?
+  /// When set, only licences issued for this plan LICENSE entitlement key receive the build.
+  entitlementKey String?  @map("entitlement_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  // Named by hand: the generated name is 64 characters and Postgres cuts names at 63.
+  @@unique([applicationId, channel, platform, arch, version, format], map: "releases_app_channel_platform_arch_version_format_key")
+  @@index([applicationId, channel, platform, releaseDate])
+  @@map("releases")
+}
+
+/// Which bucket an uploaded installer went to: the deployment's managed
+/// bucket, or the Application's own (`ReleaseStorage`).
+enum ReleaseUploadStorage {
+  MANAGED
+  OWN
+}
+
+/// `ISSUED`: an upload address was handed out. `PENDING`: a release names the
+/// upload and its bytes are being checked. `VERIFIED`: the stored object has
+/// the declared size and SHA-512. `FAILED`: it does not.
+enum ReleaseUploadStatus {
+  ISSUED
+  PENDING
+  VERIFIED
+  FAILED
+  /// Being deleted: its objects first, then this row.
+  DISCARDING
+}
+
+/// One installer uploaded through Rekey, from the address being issued to the
+/// object being deleted. No relation to Application or Release on purpose:
+/// the row has to outlive them, because it is the only record that an object
+/// in the bucket still needs deleting.
+model ReleaseUpload {
+  id                  String               @id @default(cuid())
+  applicationId       String               @map("application_id")
+  storage             ReleaseUploadStorage
+  /// Where the client PUTs the file.
+  uploadUrl           String               @map("upload_url")
+  /// Where the checked file lives. For managed storage, a key no upload address can write to.
+  objectUrl           String               @map("object_url")
+  fileName            String               @map("file_name")
+  size                BigInt
+  sha512              String
+  status              ReleaseUploadStatus  @default(ISSUED)
+  /// Why the check failed, or why its last attempt could not finish.
+  failure             String?
+  /// Publish the release the moment the check passes.
+  publishWhenVerified Boolean              @default(false) @map("publish_when_verified")
+  releaseId           String?              @unique @map("release_id")
+  /// One checker at a time: a claim that has passed is free to take.
+  claimedUntil        DateTime?            @map("claimed_until")
+  /// When an upload no release has named is abandoned and deleted.
+  expiresAt           DateTime             @map("expires_at")
+  /// Checks that could not finish. The upload fails when they run out.
+  checkAttempts       Int                  @default(0) @map("check_attempts")
+  /// Base64 BLAKE2b-512 of the stored file, taken in the same read as `sha512`. What a prehashed minisign signature (`ED`) signs.
+  blake2b512          String?
+  /// A legacy minisign signature (`Ed`) signs the file itself, so it is checked during that read: the signature text that passed, if any.
+  checkedLegacySignature String?           @map("checked_legacy_signature")
+  /// Deletes the bucket refused. After a few, the next try waits a day.
+  discardAttempts     Int                  @default(0) @map("discard_attempts")
+  /// Not deleted before this time. Null means now.
+  discardAfter        DateTime?            @map("discard_after")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+
+  @@index([applicationId, storage])
+  @@index([status, expiresAt])
+  @@map("release_uploads")
+}
+
+/// The copy of one channel and platform's manifest and changelog in the
+/// public manifest bucket. No relation to Application, so the row survives
+/// the Application and the copy can still be removed.
+model ReleaseManifestMirror {
+  applicationId String    @map("application_id")
+  channel       String
+  platform      String
+  /// When the copy was last signed and written.
+  writtenAt     DateTime? @map("written_at")
+  /// The last write or removal failed, so the copy does not match the releases.
+  outOfDate     Boolean   @default(false) @map("out_of_date")
+  error         String?
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@id([applicationId, channel, platform])
+  @@map("release_manifest_mirrors")
+}
+
+/// Credentials for presigning release downloads from the operator's
+/// S3-compatible bucket. One per Application.
+model ReleaseStorage {
+  applicationId         String   @id @map("application_id")
+  /// Only artefact URLs on this host are presigned.
+  host                  String
+  region                String
+  /// `encryptJson({ accessKeyId, secretAccessKey })`. Never returned.
+  credentialsCiphertext String   @map("credentials_ciphertext")
+  /// When a file uploaded with this key last passed its check, so the key is known to write. Null for a key that has not.
+  uploadedAt            DateTime? @map("uploaded_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@map("release_storage")
+}
+
+/// How a release signing key is written. Only minisign today, the format Tauri's updater checks.
+enum ReleaseSigningKeyFormat {
+  MINISIGN
+}
+
+/// The public key an Application's release files must be signed with. While
+/// one is set, a file is published only when its `signature` verifies against
+/// it. Set from a signed-in session only, so a leaked CI token cannot swap it.
+model ReleaseSigningKey {
+  applicationId String                  @id @map("application_id")
+  format        ReleaseSigningKeyFormat
+  /// The key line, e.g. minisign's `RW...` base64.
+  publicKey     String                  @map("public_key")
+  createdAt     DateTime                @default(now()) @map("created_at")
+  updatedAt     DateTime                @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@map("release_signing_keys")
+}
+
+/// The most one Application may hold in the managed release storage, set by a
+/// workspace owner so one Application cannot use the whole workspace's
+/// storage. No row: only the deployment's ceiling applies. In a table of its
+/// own so the number never rides along with an Application row.
+model ReleaseStorageLimit {
+  applicationId String   @id @map("application_id")
+  maxBytes      BigInt   @map("max_bytes")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@map("release_storage_limits")
+}
+
+// ============================================================================
+// Referrals: programs an operator runs to reward the people who bring paying
+// buyers. Design and threat model: docs/specs/referrals-and-affiliates.md.
+//
+// Rekey never moves a partner's money. The ledger says what was earned, taken
+// back and recorded as paid; the operator pays on their own rails.
+// ============================================================================
+
+enum ReferralProgramStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum ReferralCommissionKind {
+  PERCENT
+  FLAT
+}
+
+enum ReferralCommissionScope {
+  FIRST_PAYMENT
+  RECURRING
+}
+
+enum ReferralAttributionModel {
+  FIRST_TOUCH
+  LAST_TOUCH
+}
+
+enum ReferralPartnerStatus {
+  PENDING
+  APPROVED
+  SUSPENDED
+}
+
+enum ReferralAttributionSource {
+  LINK
+  CODE
+  API
+}
+
+enum ReferralAttributionStatus {
+  ACTIVE
+  IN_REVIEW
+  REJECTED
+  EXPIRED
+}
+
+enum CommissionEntryKind {
+  ACCRUAL
+  REVERSAL
+  ADJUSTMENT
+  PAYOUT
+}
+
+enum ReferralPayoutStatus {
+  RECORDED
+  VOIDED
+}
+
+model ReferralProgram {
+  id                      String                   @id @default(cuid())
+  applicationId           String                   @map("application_id")
+  key                     String
+  name                    String
+  status                  ReferralProgramStatus    @default(ACTIVE)
+  commissionKind          ReferralCommissionKind   @map("commission_kind")
+  /// PERCENT only: 2000 is 20%. A FLAT program's amounts are its `amounts` rows.
+  basisPoints             Int?                     @map("basis_points")
+  appliesTo               ReferralCommissionScope  @map("applies_to")
+  /// RECURRING only: the most payments that earn commission. Null is no cap.
+  maxCommissionedPayments Int?                     @map("max_commissioned_payments")
+  /// RECURRING only: months after the first paid payment that still earn. Null is no cap.
+  commissionMonths        Int?                     @map("commission_months")
+  attributionModel        ReferralAttributionModel @default(FIRST_TOUCH) @map("attribution_model")
+  /// From the referral link's click to sign-up.
+  attributionWindowDays   Int                      @default(60) @map("attribution_window_days")
+  /// From attribution to the first payment. Null is no limit.
+  conversionWindowDays    Int?                     @map("conversion_window_days")
+  /// From a payment to its commission being payable.
+  holdDays                Int                      @default(30) @map("hold_days")
+  /// Plans that earn commission. Empty is every plan.
+  planSlugs               String[]                 @default([]) @map("plan_slugs")
+  /// New partners wait for an operator's approval before their codes work.
+  partnerApproval         Boolean                  @default(true) @map("partner_approval")
+  createdAt               DateTime                 @default(now()) @map("created_at")
+  updatedAt               DateTime                 @updatedAt @map("updated_at")
+
+  application  Application             @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  amounts      ReferralProgramAmount[]
+  partners     ReferralPartner[]
+  attributions ReferralAttribution[]
+
+  @@unique([applicationId, key])
+  @@index([applicationId])
+  @@map("referral_programs")
+}
+
+/// A FLAT program's commission in one currency. Never converted: a payment in
+/// a currency with no row earns nothing.
+model ReferralProgramAmount {
+  id            String @id @default(cuid())
+  applicationId String @map("application_id")
+  programId     String @map("program_id")
+  /// Upper-case ISO 4217.
+  currency      String
+  /// Minor units of `currency`.
+  amount        Int
+
+  application Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  program     ReferralProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@unique([programId, currency])
+  @@index([applicationId])
+  @@map("referral_program_amounts")
+}
+
+model ReferralPartner {
+  id            String                @id @default(cuid())
+  applicationId String                @map("application_id")
+  programId     String                @map("program_id")
+  /// The end user who earns. Null once that end user is erased: the partner's
+  /// ledger is a money record and outlives them.
+  endUserId     String?               @map("end_user_id")
+  status        ReferralPartnerStatus @default(PENDING)
+  /// Replaces the program's rate for this partner. PERCENT programs only.
+  basisPoints   Int?                  @map("basis_points")
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+
+  application  Application           @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  program      ReferralProgram       @relation(fields: [programId], references: [id], onDelete: Restrict)
+  endUser      EndUser?              @relation(fields: [endUserId], references: [id], onDelete: SetNull)
+  codes        ReferralCode[]
+  attributions ReferralAttribution[]
+  entries      CommissionEntry[]
+  payouts      ReferralPayout[]
+
+  @@unique([programId, endUserId])
+  @@index([applicationId, status])
+  @@index([endUserId])
+  @@map("referral_partners")
+}
+
+model ReferralCode {
+  id            String    @id @default(cuid())
+  applicationId String    @map("application_id")
+  partnerId     String    @map("partner_id")
+  /// Stored lowercase. Random unless an operator set it.
+  code          String
+  disabledAt    DateTime? @map("disabled_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  application  Application           @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  partner      ReferralPartner       @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  attributions ReferralAttribution[]
+
+  @@unique([applicationId, code])
+  @@index([partnerId])
+  @@map("referral_codes")
+}
+
+/// Who referred one buyer into one program. One per buyer and program.
+model ReferralAttribution {
+  id                   String                    @id @default(cuid())
+  applicationId        String                    @map("application_id")
+  programId            String                    @map("program_id")
+  partnerId            String                    @map("partner_id")
+  codeId               String?                   @map("code_id")
+  refereeEndUserId     String                    @map("referee_end_user_id")
+  source               ReferralAttributionSource
+  status               ReferralAttributionStatus
+  /// Why it is REJECTED or IN_REVIEW: `self_referral`, `same_device`, `chargeback`.
+  reason               String?
+  clickedAt            DateTime?                 @map("clicked_at")
+  attributedAt         DateTime                  @default(now()) @map("attributed_at")
+  firstPaidAt          DateTime?                 @map("first_paid_at")
+  commissionedPayments Int                       @default(0) @map("commissioned_payments")
+  updatedAt            DateTime                  @updatedAt @map("updated_at")
+
+  application Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  program     ReferralProgram   @relation(fields: [programId], references: [id], onDelete: Cascade)
+  partner     ReferralPartner   @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  code        ReferralCode?     @relation(fields: [codeId], references: [id], onDelete: SetNull)
+  referee     EndUser           @relation("ReferralReferee", fields: [refereeEndUserId], references: [id], onDelete: Cascade)
+  entries     CommissionEntry[]
+
+  @@unique([programId, refereeEndUserId])
+  @@index([applicationId, refereeEndUserId])
+  @@index([partnerId, attributedAt])
+  @@index([applicationId, status])
+  @@map("referral_attributions")
+}
+
+/// The commission ledger. Append-only: a mistake is corrected by a new entry.
+/// `amount` is signed: accruals and adjustments in the partner's favour are
+/// positive, reversals and payouts negative. A balance is the sum.
+model CommissionEntry {
+  id            String              @id @default(cuid())
+  applicationId String              @map("application_id")
+  partnerId     String              @map("partner_id")
+  attributionId String?             @map("attribution_id")
+  kind          CommissionEntryKind
+  amount        Int
+  /// Upper-case ISO 4217.
+  currency      String
+  paymentId     String?             @map("payment_id")
+  refundId      String?             @map("refund_id")
+  payoutId      String?             @map("payout_id")
+  /// One entry per fact: `accrual:<paymentId>`, `reversal:<refundId>`,
+  /// `restore:<refundId>`, `payout:<payoutId>`, `void:<payoutId>`, `adjustment:<id>`.
+  /// A replayed webhook or a retried request writes nothing new.
+  dedupeKey     String              @map("dedupe_key")
+  /// When the entry counts towards what is payable. Holds apply to accruals.
+  availableAt   DateTime            @map("available_at")
+  /// The operator's words on an adjustment.
+  note          String?
+  /// The operator who wrote an adjustment or payout.
+  actorId       String?             @map("actor_id")
+  createdAt     DateTime            @default(now()) @map("created_at")
+
+  application Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  partner     ReferralPartner      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  attribution ReferralAttribution? @relation(fields: [attributionId], references: [id], onDelete: SetNull)
+  payout      ReferralPayout?      @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, dedupeKey])
+  @@index([partnerId, currency, availableAt])
+  @@index([applicationId, paymentId])
+  @@index([applicationId, createdAt])
+  @@map("commission_entries")
+}
+
+/// A payment the operator made to a partner outside Rekey, recorded so the
+/// ledger shows it.
+model ReferralPayout {
+  id                String               @id @default(cuid())
+  applicationId     String               @map("application_id")
+  partnerId         String               @map("partner_id")
+  amount            Int
+  currency          String
+  /// How the operator paid, in their words: "PayPal", "bank transfer".
+  method            String
+  /// The operator's own id for the transfer.
+  externalReference String?              @map("external_reference")
+  status            ReferralPayoutStatus @default(RECORDED)
+  recordedBy        String               @map("recorded_by")
+  voidedBy          String?              @map("voided_by")
+  voidedAt          DateTime?            @map("voided_at")
+  createdAt         DateTime             @default(now()) @map("created_at")
+
+  application Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  partner     ReferralPartner   @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  entries     CommissionEntry[]
+
+  @@index([partnerId, createdAt])
+  @@index([applicationId, createdAt])
+  @@map("referral_payouts")
 }

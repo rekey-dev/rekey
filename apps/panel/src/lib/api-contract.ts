@@ -22,6 +22,7 @@ import type {
   RefundDto,
   RefundResultDto,
   ResolvedPriceDto,
+  TenantPaymentDetailDto,
   TenantPaymentDto,
 } from '@rekey.dev/shared-types';
 import type {
@@ -30,6 +31,7 @@ import type {
   BillingProviderDescriptor,
   BillingStatsRow,
   CouponRow,
+  PaymentDetail,
   PaymentRow,
   PlanBlocker,
   PlanPrice,
@@ -49,6 +51,7 @@ type Fits<Wire, Panel> = [Wire] extends [Panel] ? true : { wire: Wire; doesNotFi
 type WirePlan = Omit<PlanDto, 'kind'> & { kind: PlanRow['kind'] };
 /** A payment's `status` is an open string on the wire for the same reason. */
 type WirePayment = Omit<TenantPaymentDto, 'status'> & { status: PaymentRow['status'] };
+type WirePaymentDetail = Omit<TenantPaymentDetailDto, 'status'> & { status: PaymentRow['status'] };
 
 export const CONTRACT: {
   plan: Fits<WirePlan, PlanRow>;
@@ -58,6 +61,7 @@ export const CONTRACT: {
   coupon: Fits<CouponWithStatsDto, CouponRow>;
   billingStats: Fits<BillingStatsDto, BillingStatsRow>;
   payment: Fits<WirePayment, PaymentRow>;
+  paymentDetail: Fits<WirePaymentDetail, PaymentDetail>;
   refund: Fits<RefundDto, RefundRow>;
   refundResult: Fits<RefundResultDto, RefundResult>;
   credential: Fits<BillingCredentialDto, BillingCredentialRow>;
@@ -80,6 +84,7 @@ export const CONTRACT: {
   coupon: true,
   billingStats: true,
   payment: true,
+  paymentDetail: true,
   refund: true,
   refundResult: true,
   credential: true,

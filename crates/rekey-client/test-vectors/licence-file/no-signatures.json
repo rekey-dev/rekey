@@ -1,0 +1,33 @@
+{
+  "description": "No `sig` at all. Every profile reports the Ed25519 signature, the first one it checks.",
+  "now": "2026-12-12T00:00:00Z",
+  "fingerprint": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+  "file": {
+    "v": 1,
+    "kid": "lrH4p4hmInWND638bZh26yQh1eDRYa4wfQT5hsz3stg",
+    "licenseId": "lic_vector",
+    "applicationId": "app_vector",
+    "subject": "user:usr_vector",
+    "fingerprint": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "policy": "default",
+    "entitlements": {
+      "max_devices": 3,
+      "pro": true,
+      "tier": "gold"
+    },
+    "issuedAt": "2026-12-11T10:00:00Z",
+    "leaseUntil": "2026-12-25T10:00:00Z",
+    "graceUntil": "2027-01-01T10:00:00Z",
+    "updatesUntil": null
+  },
+  "expected": {
+    "dual": {
+      "ok": false,
+      "code": "LICENSE_FILE_BAD_ED25519_SIGNATURE"
+    },
+    "ed25519": {
+      "ok": false,
+      "code": "LICENSE_FILE_BAD_ED25519_SIGNATURE"
+    }
+  }
+}

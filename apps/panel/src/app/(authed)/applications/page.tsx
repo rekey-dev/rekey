@@ -4,6 +4,7 @@ import { Pager, readPageSize } from '@/components/Pager';
 import type { Page } from '@/lib/paginate';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { OnboardingChecklist } from '@/components/OnboardingChecklist';
 import { ReadyToGoLive } from '@/components/ReadyToGoLive';
 import { FilterChips } from '@/components/FilterChips';
@@ -44,7 +45,7 @@ function Toolbar({ filters, disabledCount }: { filters: AppListFilters; disabled
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <label htmlFor="app-search" className="sr-only">
-          Search applications
+          Search products
         </label>
         <input
           id="app-search"
@@ -100,9 +101,9 @@ function Toolbar({ filters, disabledCount }: { filters: AppListFilters; disabled
                   : 'border-[var(--color-border)]'
               }`}
             >
-              {filters.showDisabled ? '✓' : ''}
+              {filters.showDisabled ? <Icon name="check" size={14} /> : null}
             </span>
-            Show disabled{disabledCount !== null && <span className="tabular-nums">({disabledCount})</span>}
+            Show products that are off{disabledCount !== null && <span className="tabular-nums">({disabledCount})</span>}
           </a>
         )}
       </div>
@@ -112,7 +113,7 @@ function Toolbar({ filters, disabledCount }: { filters: AppListFilters; disabled
 
 function describeFilters(f: AppListFilters): string {
   const env = f.environment ? `${f.environment.toLowerCase()} ` : '';
-  return f.q ? `No ${env}application has “${f.q}” in its name or slug.` : `There are no ${env}applications.`;
+  return f.q ? `No ${env}product has “${f.q}” in its name or slug.` : `There are no ${env}products.`;
 }
 
 export default async function ApplicationsPage({
@@ -172,18 +173,18 @@ export default async function ApplicationsPage({
           storageKey={`rekey.ready.dismissed.${onboarding.tenantId}`}
           links={[
             {
-              label: 'Quick start',
-              description: 'The app overview walks through wiring the SDK into your backend.',
+              label: 'Product overview',
+              description: 'Check what is set up, with a link to each setting.',
               href: `/applications/${firstRunning.id}`,
             },
             {
               label: 'API keys',
-              description: 'Keys inherit the application’s environment, check you are on the right one.',
+              description: 'Each key works for one product only. Check you are using the production product’s keys.',
               href: `/applications/${firstRunning.id}/api-keys`,
             },
             {
               label: 'Billing providers',
-              description: 'A production application needs your provider’s live credentials.',
+              description: 'A production product needs your provider’s live credentials.',
               href: `/applications/${firstRunning.id}/billing`,
             },
           ]}
@@ -203,12 +204,13 @@ export default async function ApplicationsPage({
   if (!workspaceHasApps && !canManageApps) {
     body = (
       <EmptyState
-        title="No applications shared with you yet"
+        icon={<Icon name="package" size={24} />}
+        title="No products shared with you yet"
         description={
           <>
-            You&apos;re a <strong>member</strong> of this workspace. Members only see the applications they have been
+            You&apos;re a <strong>member</strong> of this workspace. Members only see the products they have been
             granted access to, and you don&apos;t have any yet. Ask an owner or admin to grant you access under{' '}
-            <strong>Team → Application access</strong>.
+            <strong>Team, Product access</strong>.
           </>
         }
       />
@@ -216,35 +218,36 @@ export default async function ApplicationsPage({
   } else if (!workspaceHasApps) {
     body = (
       <EmptyState
-        title="No applications yet"
+        icon={<Icon name="package" size={24} />}
+        title="No products yet"
         description={
           <>
-            An application is one product&apos;s end-users, sign-in settings, API keys and, if you want it, billing.
+            A product holds its own customers, sign-in settings, API keys and, if you want it, billing.
             Most teams make one per environment, such as <code>acme-prod</code> and <code>acme-dev</code>.
           </>
         }
-        action={newApp({ triggerLabel: 'Create your first application', triggerSize: 'md' })}
+        action={newApp({ triggerLabel: 'Create your first product', triggerSize: 'md' })}
       />
     );
   } else if (apps.length === 0 && total === 0 && !filtered && !filters.showDisabled) {
     body = (
       <EmptyState
         title={disabledCount === null
-            ? 'No running applications to show'
+            ? 'No running products to show'
             : disabledCount === 1
-              ? 'Your only application is disabled'
-              : `All ${disabledCount} applications are disabled`}
+              ? 'Your only product is off'
+              : `All ${disabledCount} products are off`}
         description={
           disabledCount === null
-            ? 'The number of disabled applications could not be read. Show them to check.'
-            : 'A disabled application refuses end-user traffic but keeps all its data. Show them to review or re-enable one.'
+            ? 'The number of products that are off could not be read. Show them to check.'
+            : 'A product that is off refuses customer requests but keeps all its data. Show them to review or turn one back on.'
         }
         action={
           <a
             href={appListHref(filters, { showDisabled: true })}
             className="inline-block rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]"
           >
-            Show disabled applications
+            Show products that are off
           </a>
         }
       />
@@ -253,14 +256,15 @@ export default async function ApplicationsPage({
     const hiddenMatches = !filters.showDisabled && (disabledCount ?? 0) > 0;
     body = (
       <EmptyState
-        title="No applications match these filters"
+        icon={<Icon name="search" size={24} />}
+        title="No products match these filters"
         description={
           <>
             {describeFilters(filters)}
             {hiddenMatches && (
               <>
                 {' '}
-                {disabledCount} disabled {disabledCount === 1 ? 'one matches' : 'ones match'}, and they are hidden.
+                {disabledCount} {disabledCount === 1 ? 'product that is off matches' : 'products that are off match'}, and they are hidden.
               </>
             )}
           </>
@@ -278,7 +282,7 @@ export default async function ApplicationsPage({
                 href={appListHref(filters, { showDisabled: true })}
                 className="inline-block rounded-md px-3 py-1.5 text-sm text-[var(--color-primary)] hover:underline"
               >
-                Show disabled
+                Show products that are off
               </a>
             )}
           </div>
@@ -292,8 +296,8 @@ export default async function ApplicationsPage({
   return (
     <section className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
       <PageHeader
-        title="Applications"
-        description="Each application has its own end-users, API keys, sign-in settings and, optionally, billing."
+        title="Products"
+        description="Each product has its own customers, API keys, sign-in settings and, optionally, billing."
         // The empty state carries its own create button; two triggers on one
         // modalKey would open the dialog twice.
         action={workspaceHasApps && canManageApps ? newApp({}) : undefined}
@@ -306,9 +310,9 @@ export default async function ApplicationsPage({
           <Toolbar filters={filters} disabledCount={disabledCount} />
           {total > 0 && (
             <p className="text-xs text-[var(--color-muted-fg)]" aria-live="polite">
-              <span className="tabular-nums">{total}</span> {filtered ? (total === 1 ? 'match' : 'matches') : total === 1 ? 'application' : 'applications'}
+              <span className="tabular-nums">{total}</span> {filtered ? (total === 1 ? 'match' : 'matches') : total === 1 ? 'product' : 'products'}
               {!filters.showDisabled && (disabledCount ?? 0) > 0 && !filtered && (
-                <>, {disabledCount} disabled hidden</>
+                <>, {disabledCount} turned off and hidden</>
               )}
               {filtered && (
                 <>

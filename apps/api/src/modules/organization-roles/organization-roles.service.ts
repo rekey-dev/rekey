@@ -65,19 +65,19 @@ export const BUILT_IN_ROLES: ReadonlyArray<{
 }> = [
   {
     name: 'OWNER',
-    description: 'Full control: manage the organization, its members and ownership transfer.',
+    description: 'Full control: manage the team account, its members and who owns it.',
     baseRole: 'OWNER',
     isDefault: false,
   },
   {
     name: 'ADMIN',
-    description: 'Manage members below OWNER, and the organization profile.',
+    description: 'Manage members below OWNER, and the team account details.',
     baseRole: 'ADMIN',
     isDefault: false,
   },
   {
     name: 'MEMBER',
-    description: 'Read-only access to the organization.',
+    description: 'Read-only access to the team account.',
     baseRole: 'MEMBER',
     isDefault: true,
   },
@@ -130,7 +130,7 @@ export const organizationRolesService = {
         statusCode: 400,
         code: 'ORGANIZATION_ROLE_UNKNOWN',
         message: `Organization role "${name}" is not defined for this Application.`,
-        fix: 'GET /api/v1/users/me/organizations/roles lists the assignable names. An operator creates new ones in the panel (Application → Users → Roles).',
+        fix: 'GET /api/v1/users/me/organizations/roles lists the assignable names. An operator creates new ones in the panel (your product → Settings → Roles).',
       });
     }
     // A disabled role is still in the catalog, so it resolves, but it must not
@@ -141,7 +141,7 @@ export const organizationRolesService = {
         statusCode: 400,
         code: 'ORGANIZATION_ROLE_DISABLED',
         message: `Organization role "${name}" is disabled and cannot be assigned.`,
-        fix: 'Re-enable it in the panel (Application → Users → Roles), or pick another role.',
+        fix: 'Re-enable it in the panel (your product → Settings → Roles), or pick another role.',
       });
     }
     return row;
@@ -236,7 +236,7 @@ export const organizationRolesService = {
       statusCode: 500,
       code: 'NO_ORGANIZATION_ROLES',
       message: 'This Application has no organization roles defined.',
-      fix: 'Re-seed the built-in roles from the panel (Application → Organizations → Roles).',
+      fix: 'Contact support. The three built-in roles are created with the Application, so one that has none is damaged.',
     });
   },
 

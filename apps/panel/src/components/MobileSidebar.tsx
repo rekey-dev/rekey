@@ -16,6 +16,7 @@
  * server-action props (sign-out, switch-workspace) keep working unchanged.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 import { usePathname } from 'next/navigation';
 
@@ -70,11 +71,7 @@ export function MobileSidebar({ sidebar }: { sidebar: React.ReactNode }): React.
           onClick={() => setOpen(true)}
           className="rounded-md p-1.5 text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
         >
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
+          <Icon name="menu" />
         </button>
         <span className="inline-flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -108,10 +105,7 @@ export function MobileSidebar({ sidebar }: { sidebar: React.ReactNode }): React.
               onClick={() => setOpen(false)}
               className="mt-3 ml-2 h-8 w-8 self-start rounded-md bg-[var(--color-surface)] border border-[var(--color-border)] text-[var(--color-fg)] grid place-items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
             >
-              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
+              <Icon name="x" size={14} />
             </button>
           </div>
         )}

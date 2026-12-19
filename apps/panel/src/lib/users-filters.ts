@@ -209,8 +209,8 @@ export function parseUsersQuery(
   }
   const org = get('org');
   if (org !== undefined) {
-    if (!hasScope(scopes, 'organizations:read')) bad('org', 'needs organizations read access');
-    else if (!ID.test(org)) bad('org', 'not an organization id');
+    if (!hasScope(scopes, 'organizations:read')) bad('org', 'needs team accounts read access');
+    else if (!ID.test(org)) bad('org', 'not a team account id');
     else filters.org = org;
   }
 
@@ -221,7 +221,7 @@ export function parseUsersQuery(
   const view: UsersView = { metric };
   if (field !== undefined) {
     // The API refuses the whole request for profile answers without it.
-    if (!hasScope(scopes, 'end-users:read')) bad('field', 'needs end-users read access');
+    if (!hasScope(scopes, 'end-users:read')) bad('field', 'needs customers read access');
     else if (FIELD_KEY.test(field)) view.field = field;
     else bad('field', 'not a profile field key');
   }
@@ -329,10 +329,10 @@ export function filterChips(f: UsersFilters): Array<{ key: string; label: string
   if (f.createdVia.length) add('createdVia', `Signed up via: ${f.createdVia.map(createdViaName).join(', ')}`, { createdVia: [] });
   if (f.onboarding) add('onboarding', `Onboarding: ${f.onboarding}`, { onboarding: undefined });
   if (f.verified !== undefined) add('verified', `Email ${f.verified ? 'verified' : 'not verified'}`, { verified: undefined });
-  if (f.mfa !== undefined) add('mfa', `MFA ${f.mfa ? 'on' : 'off'}`, { mfa: undefined });
+  if (f.mfa !== undefined) add('mfa', `Two-step sign-in ${f.mfa ? 'on' : 'off'}`, { mfa: undefined });
   if (f.plan) add('plan', `Plan: ${f.plan}`, { plan: undefined });
-  if (f.paying) add('paying', 'Paying users', { paying: undefined });
-  if (f.org) add('org', `Organization: ${f.org}`, { org: undefined });
+  if (f.paying) add('paying', 'Paying customers', { paying: undefined });
+  if (f.org) add('org', `Team account: ${f.org}`, { org: undefined });
   return chips;
 }
 
@@ -357,7 +357,7 @@ const VIA_NAME: Record<string, string> = {
   magic_link: 'Magic link',
   oauth: 'OAuth',
   passkey: 'Passkey',
-  mfa: 'Password + MFA',
+  mfa: 'Password + two-step',
 };
 export function viaName(v: string): string {
   const name = VIA_NAME[v];

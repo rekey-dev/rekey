@@ -12,6 +12,7 @@
 import type { CheckoutSession, PlanPrice, Subscription } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { WITH_DEFAULT_PRICE, withDefaultPrice } from '../../plans/default-price.js';
+import { getModule } from '../providers/registry.js';
 import { providerRegistration } from '../priced-plan.js';
 import { reportingCurrencyOf } from '../reporting-currency.js';
 import { planPriceIn, pricedByCheckout, type SubscriptionPriceColumns } from '../unpriced-subscription.js';
@@ -65,6 +66,8 @@ export interface JudgedCharge {
   providerPaymentId: string;
   /** The provider's id for the price billed, when the event names exactly one. */
   providerPriceId?: string | undefined;
+  /** Every product the charge paid for, when the provider maps plans to products. See `ProviderModule.mappedProduct`. */
+  providerProductIds?: readonly string[] | undefined;
   /** The provider session or order the charge pays, when the event names it. */
   providerSessionId?: string | undefined;
 }
@@ -239,17 +242,20 @@ export async function judgeCharge(
     };
   }
 
-  const exact = viaSession !== null && viaSession.kind === 'ONE_TIME' && viaSession.chargeAmount !== null ? viaSession.chargeAmount : null;
+  const oneTimeAmount = viaSession !== null && viaSession.kind === 'ONE_TIME' && viaSession.chargeAmount !== null ? viaSession.chargeAmount : null;
+  const exactPriceProvider = getModule(ctx.provider ?? subscription.provider ?? '')?.capabilities.chargesExactPrice === true;
+  const exact = oneTimeAmount ?? (exactPriceProvider ? expected.amount : null);
   if (exact !== null && charge.amount !== exact) {
-    ctx.log.error({ ...context, amount: charge.amount, expectedAmount: exact }, 'webhook charge is not the amount its one-time checkout was opened at; recorded unverified, not applied');
+    ctx.log.error({ ...context, amount: charge.amount, expectedAmount: exact }, 'webhook charge is not the exact amount it was priced at; recorded unverified, not applied');
     return {
       kind: 'not_applied',
       reason: 'amount_out_of_band',
       currency,
       expected,
       note:
-        `Payment "${charge.providerPaymentId}" is ${charge.amount} ${currency} (smallest unit), and the checkout it pays was opened at ` +
-        `${exact}. It was recorded as unverified and nothing was granted for it.`,
+        `Payment "${charge.providerPaymentId}" is ${charge.amount} ${currency} (smallest unit), and ` +
+        `${oneTimeAmount !== null ? 'the checkout it pays was opened at' : 'the price it pays is'} ${exact}. ` +
+        'It was recorded as unverified and nothing was granted for it.',
     };
   }
   // The larger of the two prices: a plan repriced upward is bought again at
@@ -270,6 +276,20 @@ export async function judgeCharge(
   }
 
   const provider = ctx.provider ?? subscription.provider;
+  const mapped = plan === null || !provider ? null : (getModule(provider)?.mappedProduct?.(plan) ?? null);
+  const products = charge.providerProductIds;
+  if (mapped !== null && (products === undefined || !(products.length === 1 && products[0] === mapped))) {
+    ctx.log.error({ ...context, provider, mappedProduct: mapped, products }, 'webhook charge is not for the one product its plan is mapped to; recorded unverified, not applied');
+    return {
+      kind: 'not_applied',
+      reason: 'price_not_on_plan',
+      currency,
+      expected,
+      note:
+        `Payment "${charge.providerPaymentId}" is for ${provider} product ${products === undefined || products.length === 0 ? '(none named)' : products.map((id) => `"${id}"`).join(', ')}, ` +
+        `and plan "${plan?.slug ?? ''}" is sold as product "${mapped}" alone. It was recorded as unverified and nothing was granted for it.`,
+    };
+  }
   if (charge.providerPriceId !== undefined && provider) {
     const compared = await priceRowBilled(subscription.planId, subscription.applicationId, expected.planPriceId, provider, charge.providerPriceId);
     const billed = compared === 'unregistered' ? 'unregistered' : compared.billed;

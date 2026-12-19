@@ -4,6 +4,783 @@ Notable changes to Rekey, covering the self-hosted stack as well as the
 `@rekey.dev/*` SDK packages. The packages share one version and release together
 with the API, panel and portal.
 
+## 3.0.0
+
+3.0 is for software that is installed on a computer: a desktop app checks its
+licence without a network, updates itself from Rekey, and keeps its own records
+in Rekey. It also adds referral programs, Dodo Payments and Tebex, and the
+operator panel is regrouped around the jobs of a software owner.
+
+Fifteen migrations. Thirteen only add tables, columns and indexes.
+`20261213114307_release_states_formats_download_access` replaces the unique
+index on releases with one that includes `format`, and
+`20261216233904_referral_ledger_restrict_deletes` turns three referral foreign
+keys from cascade to restrict. Run `prisma migrate deploy`, then deploy the
+API, panel and portal together. Step by step, with every
+breaking change: [docs/migrating-to-3.0.md](docs/migrating-to-3.0.md).
+
+### Added
+
+- **Offline licence files, signed twice.** `POST /api/v1/licenses/verify`
+  now returns `licenseFile` with `ok: true`: a JSON document bound to the
+  machine fingerprint, carrying the licence, its holder (`user:<id>` or
+  `org:<id>`), the holder's entitlements at issue time, `issuedAt`,
+  `leaseUntil` (14 days) and `graceUntil` (lease plus 7 days). Ed25519 and
+  ML-DSA-65 both sign the RFC 8785 bytes of the document. A verifier checks
+  one signature or both, as it was built to; the file has no field that asks
+  for a weaker check. Lease and grace never run past a timed licence's
+  `expiresAt`. `policy` is `"default"` and `updatesUntil` is `null` for now.
+- **`POST /api/v1/licenses/refresh`** signs a new file for a machine that
+  holds a seat. It never takes a seat: a machine with no live activation gets
+  `not_activated`, a blocked machine `device_blocked`, and a revoked, expired
+  or suspended licence no file.
+- **`GET /.well-known/license-file-keys.json`** lists every signing key set's
+  raw public keys, newest first, with no auth. Key sets are made on first use
+  and stored encrypted (`license_file_key_sets`); rotating one keeps the old
+  keys listed, so files it signed still verify.
+- **Shared test vectors** for licence files in
+  `packages/shared-types/test-vectors/licence-file/`: valid, tampered, wrong
+  fingerprint, each signature broken alone, expired lease, unknown `kid`,
+  unknown version, and the order checks run in. Each gives the expected result
+  for both profiles.
+- **A Rust client core**, `crates/rekey-client` (MIT). `check()` reads the
+  cached licence file and never touches the network, answering `Licensed`,
+  `Trial`, `Grace` or `Unlicensed`. `activate`, `refresh` and `release` call
+  the API. It makes the machine fingerprint (`MachineGuid` on Windows,
+  `IOPlatformUUID` on macOS, `/etc/machine-id` on Linux, hashed with the
+  Application id) and refuses a clock set back more than 24 hours. Every error
+  has a stable `code()` and a `fix()`. It verifies Ed25519 by default; the
+  `dual` cargo feature adds ML-DSA-65. On iOS a licence file must not unlock
+  features in a consumer App Store app (Apple guideline 3.1.1); the crate's
+  README says so.
+- **Releases and an update feed for electron-updater.** Register each
+  installer under the Application (version, channel, `windows`, `mac` or
+  `linux`, architecture, https address, SHA-512, size, notes, and an optional
+  `entitlementKey` that limits it to licences from one plan). The feed at
+  `/api/v1/releases/feed/{channel}.yml` (and `-mac`, `-linux`,
+  `-linux-{arch}`) answers in electron-updater's update-info shape with the
+  newest build the caller's licence may install. The licence key and machine
+  fingerprint travel as `X-Rekey-License-Key` and
+  `X-Rekey-Machine-Fingerprint`. Only a machine that already activated is
+  served. Downloads redirect to the stored address, or to a 5-minute presigned
+  URL when the file is in the private bucket you set under `release-storage`
+  (the bucket key is stored encrypted and never returned).
+- **Installer storage out of the box.** Local `docker compose up -d` runs
+  MinIO with a private installer bucket and a public-read manifest bucket, and
+  `.env.example` points managed release storage at it. `docker-compose.prod.yml`
+  can run the same MinIO under the `storage` profile, at `STORAGE_HOST`. Rekey
+  Cloud provides managed storage, 10 GiB per Application.
+- **Downloads in the customer portal.** When a product has a release and the
+  signed-in customer holds a live licence that allows one, portal home leads
+  with a download button for the visitor's system (the others one click away),
+  the licence, and the machines using it with the release-a-seat action.
+  `GET /api/v1/users/me/releases` lists the builds, each with a 15-minute
+  download link that checks the licence again when it is used. Only the
+  `latest` channel is offered there.
+- **Portal logo and accent colour from the panel**, with a live preview. A
+  logo must be https and not SVG (`PORTAL_LOGO_URL_INVALID`); an accent must
+  be six-digit hex with white text on it at 4.5:1 or better
+  (`PORTAL_ACCENT_COLOR_INVALID`).
+- **App data.** An optional store for an Application's own JSON documents,
+  off by default per Application. Collections have a permanent key, an owner
+  (each customer, each team account, or the product), a JSON Schema, up to 8
+  fields you can filter by, and one of four access presets: `private`,
+  `organization`, `public_read`, `server_only`. Documents are read and written
+  at `/api/v1/data/:collection/documents`, up to 64 KB each, and a replace
+  that names a stale `version` gets 409 `APP_DATA_VERSION_CONFLICT`. A request
+  with an end-user token acts as that customer whatever key sent it. Deleting
+  a customer deletes the documents they own, and their data export includes
+  them. Schemas may not use `pattern`, `patternProperties`, remote `$ref` or
+  `$id`. Per-Application caps `maxAppDataCollections` and
+  `maxAppDataDocuments` live in the workspace limits.
+- **`data:read` and `data:write` API key scopes.** Both are elevated: a `*`
+  key cannot reach app data, and a key needs the scope named.
+- **Lemon Squeezy licence import.** Preview, then apply, every licence key
+  and its activations from the Lemon Squeezy API
+  (`/tenant/applications/:id/lemon-squeezy-imports`). Each key keeps its
+  original string (stored as a hash), activation limit, expiry and status,
+  and customers are matched by email. The API key is never stored. A second
+  import of the same store changes nothing.
+- **A Lemon Squeezy-compatible License API** at
+  `/api/v1/lemon-squeezy/<application slug>/v1/licenses/{activate,validate,deactivate}`,
+  with the same request and response bodies, so a shipped app keeps working
+  after one base URL change. Seat limits, revocation, expiry and bans apply.
+- **Tebex as a checkout provider**, beside Stripe, PayPal and Razorpay.
+  Caller-priced checkout through Tebex's Checkout API (which Tebex enables per
+  store), or a mapped package for one-time plans. Webhooks at
+  `/api/v1/webhooks/billing/tebex/:slug`, checked by signature. Every charge
+  must match the plan's price exactly. Full refunds only; trials, coupons,
+  partial refunds and mapped subscription packages are refused before Tebex
+  is called; disputes are ignored. It has not yet been run against a real
+  Tebex store.
+- **Product templates.** Creating a product asks "What are you selling?":
+  desktop app with licence keys, mobile app, web app with subscriptions, or
+  blank. A template only decides whether payments start on and which setup
+  checklist Home shows; it creates no plan, price or key.
+- **A setup checklist on Home** whose ticks come from what exists, not from a
+  stored flag.
+- **Licensed computers on the customer page.** The Devices tab lists the
+  computers using the customer's licences, with "Free this seat", above the
+  sign-in devices (`GET /tenant/applications/:id/end-users/:euid/license-activations`).
+  The licences list filters by customer.
+- **Payment list filters by payer email** (`email` on
+  `GET /tenant/applications/:id/payments`, at most 500 matching customers).
+  A customer search that finds nobody suggests near matches.
+- **A plan can require another plan.** `requiresPlan` (a plan slug, or null)
+  on plan create and edit. Checkout refuses a buyer who does not currently
+  hold the required plan with `BILLING_REQUIRED_PLAN_NOT_HELD` (409), before
+  the provider is called, and the self-serve free tier refuses a free plan the
+  same way. Numbers take the highest value a customer holds and
+  never add up, so this is how to sell a number in steps, such as one extra
+  device at a time. Both plan lists return `requiresPlan`; a self reference, a
+  loop or a slug from another Application is refused with
+  `PLAN_REQUIREMENT_INVALID`. Operator grants, imports and external billing
+  are not gated. The panel calls it "Can only be bought after". The routing
+  preview (tenant route, operator MCP tool, panel page) and the coupon quote
+  carry `requirement`: the plan to hold first and whether the buyer holds it,
+  `met` null when the preview names no end user. The provider list and trial
+  eligibility do not judge it. One migration,
+  `20261212154512_plan_requires_plan`, adds the nullable column. See
+  [docs/devices.md](docs/devices.md#selling-extra-devices).
+- **The operator plan list warns about steps a customer can skip.** Each active
+  plan carries `ladderWarnings`. A `SKIPPABLE_STEP` entry names an active plan
+  with no rank that grants less of a number feature and costs at least as much
+  in a currency both are priced in, and names that currency. A
+  `REQUIRED_PLAN_NOT_ON_SALE` entry says the required plan is archived, so only
+  customers who already hold it can buy this one. The Plans page shows both on
+  the row. Neither blocks a save.
+- **The default plan cannot have a requirement.** Giving the Application's
+  default plan a `requiresPlan`, or nominating a plan that has one as the
+  default, is refused with `DEFAULT_PLAN_HAS_REQUIREMENT` (409).
+- **Dodo Payments as a billing provider.** Dodo is a merchant of record: it
+  works out and remits the tax. Save an API key and the endpoint's webhook
+  signing secret under Providers (or `configure_billing_provider` over MCP);
+  the recorded mode picks Dodo's test or live host. Each price is registered
+  once as a tax-inclusive Dodo product, so the buyer pays exactly the price
+  set in Rekey. Webhooks arrive at `/api/v1/webhooks/billing/dodo/<slug>`,
+  signed by the Standard Webhooks scheme: the signature covers the webhook
+  id, a timestamp more than five minutes off is refused, and the webhook id
+  is the idempotency key. An optional previous secret covers Dodo's 24-hour
+  secret rotation. A subscription activates on its first payment, held to the
+  exact price, currency, product and Application; a payment in another
+  currency or for another amount is recorded and grants nothing, and the
+  checkout turns Dodo's discount codes and currency choice off. Each renewal
+  grants once whichever of its events arrives first, and a retried old event
+  does not undo a newer one. Full and partial refunds within Dodo's 30 days,
+  and cancellation now or at period end. No coupons, trials, embedded
+  checkout, pause or dispute handling yet. See `docs/billing.md`.
+- **Referral programs.** A partner shares a link or a code; Rekey credits
+  each new buyer to the partner who brought them, works out the commission on
+  every payment that buyer makes, on any provider, and takes it back in
+  proportion when a payment is refunded or charged back. A program pays a
+  percentage or a flat amount per currency, on the first payment only or on
+  every payment up to a cap, first touch or last touch, with a hold before
+  commission is payable (`holdDays`, default 30). A self-referral is rejected,
+  and a buyer who shares a device with the partner is held for review.
+  Rekey never pays a partner: record each payout you make, and it comes off
+  what they are owed. Operator routes under
+  `/api/v1/tenant/applications/:id/referrals/`; public routes `POST
+  /referrals/clicks` (publishable key, returns a signed token), `POST
+  /referrals/attribution` (the buyer's own token), `POST /referrals/attribute`
+  (secret key), `GET /referrals/me` and `POST /referrals/programs/:key/join`.
+  The panel has Referrals under Products and pricing (programs, review queue,
+  partners, payouts, ledger); the portal has a referrals page for partners
+  while the Application has a program. SDKs: `rekey.referrals` in
+  `@rekey.dev/node`, `captureReferral` in `@rekey.dev/react`,
+  `attributeReferral` in `@rekey.dev/nextjs/server`, and four read-only tools
+  in `@rekey.dev/mcp`; no tool moves money. Not built: click counts, outbound
+  webhooks for referral events, and credit rewards. Migration
+  `20261216201013_referral_programs_and_commission_ledger`. See
+  [docs/referrals.md](docs/referrals.md).
+- **Tauri's updater, served from Rekey releases.** Point the updater plugin at
+  `GET /api/v1/releases/tauri/{channel}/{{target}}/{{arch}}/{{current_version}}`.
+  It picks the version the electron-updater feed would offer, with the same
+  licence check, plan entitlement and staged rollout, and answers Tauri's
+  `platforms` form with signed download links and `minimumVersion` as an
+  extra field. Only files that carry a `signature` are offered, and
+  `204 No Content` means no update. Migration
+  `20261217144540_release_file_signature`. See
+  [docs/releases.md](docs/releases.md#the-tauri-updater-endpoint).
+- **Release signature checks.** Set one minisign public key per Application
+  at `/api/v1/tenant/applications/:id/release-signing-key` (Releases Setup in
+  the panel, signed-in session only). While it is set, publishing is refused
+  unless every file carries a signature by that key:
+  `RELEASE_SIGNATURE_MISSING`, `RELEASE_SIGNATURE_INVALID`, or
+  `RELEASE_SIGNATURE_UNVERIFIABLE` for a file Rekey has not read, such as one
+  registered by address. No key, no change. Migration
+  `20261217193859_release_signing_key`.
+
+### Changed
+
+- **The panel is grouped by job.** A product has eight items: Home,
+  Customers, Products and pricing, Licences and devices, Payments, Emails,
+  Developers and Settings. No URL moved. The interface says Product,
+  Customer, Team account, What is included and Failed-payment recovery where
+  it said Application, End-user, Organization, Entitlements and Dunning; API
+  fields, routes, scopes and event names keep their names. The command
+  palette still finds a section by its old name.
+- **Forms fold less-used fields under "More options".** The block opens by
+  itself for a field with a non-default value or one the server refused, and
+  remembers per browser whether you left it open.
+- **The panel takes the ember accent and graphite dark theme** of the
+  marketing site. Red is kept for destructive actions.
+- **Saving a paid plan's price as 0 asks first**, and the server refuses it
+  unless the owner confirmed.
+- **Payments opens the payment list**; Revenue is the second tab. A top-level
+  item always opens its first section.
+- **Twelve super-admin metrics routes are off unless you turn them on.**
+  `GET /api/v1/admin/metrics/overview`, `services`, `retention`,
+  `applications`, `security-events`, `api-requests`, `webhook-events`,
+  `webhook-deliveries`, `webhook-endpoint-health`, `credit-liability`,
+  `locked-accounts` and `email-deliverability` were read only by the removed
+  dashboard. They now answer 404 unless the API runs with
+  `ADMIN_DEPLOYMENT_METRICS_ENABLED=true`, and they are left out of the
+  published OpenAPI document; a deployment that turns them on lists them at
+  its own `/docs`. **Breaking** for monitoring or scripts that read one of
+  them: set the variable. `tenants`, `end-users`, `tenant-users`,
+  `subscriptions`, `payments`, `payments-by-app` and `billing-outbox` are
+  unchanged.
+- **Staged rollouts for releases.** A release takes `rolloutPercentage`, a
+  whole number from 1 to 100, on create and on `PATCH`, and it can be raised
+  or lowered at any time. It belongs to the version: setting it on one file
+  sets it on every file of that version on the channel and platform, and a
+  file registered without one takes its version's percentage (100 for the
+  version's first file). The install decides whether it is inside, with one documented
+  function: the first four bytes, as a big-endian integer, of SHA-256 over
+  `applicationId`, channel, platform, version and an install id joined by
+  newlines, modulo 100, compared with the percentage. Shared vectors are in
+  `packages/shared-types/test-vectors/release-rollout/`. The feed and
+  `POST /api/v1/releases/downloads` apply the same function with the machine
+  fingerprint; a download with no licence headers takes an optional
+  `installId`, and without one gets the newest version at 100. Both decide
+  the version over every architecture before they pick a file, so an
+  architecture the offered version has no file for gets a 404. A download
+  that names a `version` gets it whatever its percentage. A customer's
+  account downloads list the newest version at 100 only. To halt a rollout,
+  lower the percentage or withdraw the release. See
+  [docs/releases.md](docs/releases.md#staged-rollouts).
+- **The release manifest names a staged version beside the one everyone
+  gets, and `v` is still 1.** The top level is the newest version at 100. A
+  `rollout` member, present during a staged rollout, is the newer version
+  with its `rolloutPercentage`. A partly rolled out version is never at the
+  top level: when no version is at 100 the top level is `version: null` with
+  no files and no floor. Each offer carries its own `minimumVersion`, so a
+  floor set on a staged version does not force installs that are not offered
+  it. The release overview's `newest` entries gained `rolloutPercentage`,
+  `fullRolloutVersion` and `publishedVersions`.
+- **Node SDK and CLI.** `rolloutBucket()`, `offeredRelease()` and
+  `compareVersions()` are exported from `@rekey.dev/node`, `rolloutPercentage` is accepted where a release is
+  created or updated, and `requestDownload` takes `installId`. The CLI adds
+  `rekey releases rollout <releaseId> --app <id> --percentage <n>` and
+  `--rollout-percentage` on `releases publish`.
+- **The Rust client reads release documents.** `rekey-client` fetches and
+  verifies the manifest and the changelog, answers whether an installed
+  version has an optional or a mandatory update, requests a download with a
+  licence or with the publishable key, and streams the file to disk checking
+  its size and SHA-512 against the verified manifest. No new dependency.
+- **Release tools over MCP.** The operator MCP endpoint and `@rekey.dev/mcp`
+  gain `list_releases`, `get_release`, `get_release_overview`,
+  `create_release` (by address), `publish_release`, `withdraw_release` and
+  `set_release_rollout`. The write tools sit behind write access, the
+  `billing:write` scope and the ADMIN role; `create_release` registers a
+  draft unless told to publish. Bucket credentials, the download
+  access setting, uploads and deleting a release have no tool.
+- **The panel sets a rollout.** Rollout on a release's row sets the share,
+  with one-click steps and Release to everyone, and the Releases overview
+  marks a product whose newest version is staged.
+- **Upload installers through Rekey.** `POST
+  /api/v1/tenant/applications/{id}/release-uploads` names the release a file
+  is for and returns a presigned PUT for it, good for fifteen minutes; a
+  release that already exists is refused there, before any bytes move.
+  Registering the release then names the `uploadId`, once and within a day,
+  in place of `artifactUrl`, `sha512` and `size`. The bytes go straight from
+  the browser or CI to the bucket. The release stays a `DRAFT` until Rekey
+  has read the stored file once and confirmed its size and SHA-512
+  (`upload.status` on the release: `PENDING`, `VERIFIED` or `FAILED`), and a
+  file that fails, or cannot be read in five attempts, can never be
+  published. Uploads go to the Application's own bucket when it has one (its
+  key must be allowed to write and delete), otherwise to the deployment's
+  managed storage. Rekey calls an own bucket's host only at a public address,
+  follows no redirect from it, and reports its HTTP status and nothing else
+  it answered. The panel's New release dialog uploads with a progress bar, and
+  `rekey releases publish <file>`, `releases list` and `releases withdraw`
+  do the same from CI with an operator personal access token, which the
+  release list, read, register, update, upload and overview routes now
+  accept. Deleting a release deletes the file that was uploaded for it.
+- **Managed release storage for self-hosted deployments.** Set
+  `RELEASE_STORAGE_S3_ENDPOINT`, `RELEASE_STORAGE_S3_BUCKET`,
+  `RELEASE_STORAGE_S3_ACCESS_KEY_ID` and `RELEASE_STORAGE_S3_SECRET_ACCESS_KEY`
+  (and optionally `RELEASE_STORAGE_S3_REGION`) to give every Application
+  without a bucket of its own somewhere to upload installers. Off unless set;
+  a partial set stops the API at boot. `RELEASE_STORAGE_MAX_FILE_BYTES`
+  (default 2 GiB) and `RELEASE_STORAGE_MAX_APPLICATION_BYTES` (default 10
+  GiB) bound it. `GET /api/v1/tenant/applications/{id}/release-overview`
+  reports which storage applies, the bytes used, the newest published version
+  per channel and platform, and drafts waiting; the panel has a workspace
+  Releases page built on it. Every upload counts towards the limit until its
+  file is deleted; one that no release names frees itself after a day.
+  Requires the migrations `20261213123827_release_uploads_and_manifest_mirrors`
+  and `20261213164110_release_upload_cleanup_state`. See
+  [docs/releases.md](docs/releases.md).
+- **Managed release storage has a workspace limit, and a limit per
+  Application under it.** An upload now has to fit the largest file, the
+  Application's limit and what its workspace has left. The workspace limit is
+  the new `maxReleaseStorageBytes` in the workspace limits
+  (`PUT /api/v1/admin/tenants/:id/limits`, `DEFAULT_TENANT_LIMITS`), counted
+  across every Application; an upload over it is refused with
+  `RELEASE_STORAGE_WORKSPACE_QUOTA_EXCEEDED`. A workspace owner or admin can
+  give one Application a lower limit with
+  `PUT /api/v1/tenant/applications/{id}/release-storage-limit`, in the panel
+  under "This product's limit". `RELEASE_STORAGE_MAX_FILE_BYTES` and
+  `RELEASE_STORAGE_MAX_APPLICATION_BYTES` stay as ceilings, and are the only
+  limits on a deployment that sets no workspace limits, so nothing changes
+  there. Lowering a limit deletes nothing: uploads are refused until the
+  workspace or Application holds less. Uploads asked for at the same moment,
+  in one Application or several, are counted one after another. The release
+  overview reports what is left and which limit runs out first, and to an
+  owner or admin also the workspace's limit and what it has left;
+  `GET /api/v1/tenant/applications/release-overviews?ids=` answers up to 25
+  overviews at once; `GET /api/v1/tenant/workspace/limits` reports
+  `usage.releaseStorageBytes`; the panel shows them, with a warning when
+  storage is nearly full or full. More storage is a higher
+  `maxReleaseStorageBytes`: see "Raising a workspace's limit, and selling
+  storage" in [docs/releases.md](docs/releases.md#limits). Requires the
+  migration `20261213172812_release_storage_limits`. **Deploy order:** an API
+  older than this refuses a limits body carrying `maxReleaseStorageBytes`
+  with `400 INVALID_TENANT_LIMITS` and writes none of it, so deploy the API
+  before any provisioning code that sends the key.
+- **Public copies of the update manifest.** With
+  `RELEASE_STORAGE_MANIFEST_BUCKET` and `RELEASE_STORAGE_MANIFEST_PUBLIC_URL`
+  set, each signed `latest.yml` and `changelog.yml` is also written to a
+  public bucket, rewritten on every change, removed when nothing public is
+  left or the Application is disabled, and signed again once it is 15 minutes
+  old, by a pass that runs every minute. Give a verifier a `maxAgeSeconds`
+  of 30 minutes or more. It must be a different bucket from the installers.
+- **Update checks for any app, not only Electron.** Each Application now
+  publishes a signed manifest and changelog per channel and platform at
+  `GET /api/v1/releases/manifest/{applicationId}/{channel}/{platform}/latest.yml`
+  and `/changelog.yml`, readable with no key. The manifest names the newest
+  published version, its `minimumVersion` and its files with sizes and
+  SHA-512, and carries no download link; a release with an entitlement key is
+  never listed. Both documents are signed with the offline licence file key
+  sets (Ed25519 and ML-DSA-65), so an app verifies them against the keys it
+  already embeds. `POST /api/v1/releases/downloads` returns a short-lived
+  link to one file. By default it needs a licence activated on the calling
+  machine; an operator can set the new per-Application
+  `releaseDownloadAccess` to `PUBLIC` (`PATCH
+  /api/v1/tenant/applications/:id/release-settings`), which lets anyone
+  holding the publishable key download releases that have no entitlement key.
+  Both documents carry `issuedAt`, inside the signed bytes, so a verifier can
+  refuse an old copy replayed at it. The manifest's `minimumVersion` is the
+  highest any published release on the channel and platform sets, so a floor
+  outlives the next release. The Node SDK gains `rekey.releases.manifest`,
+  `changelog` and `requestDownload`, and `verifyReleaseDocument`, which takes
+  the expected document type and an optional `maxAgeSeconds`. New guide:
+  `docs/releases.md`.
+- **Releases have a state, a format and a minimum version.** A release is
+  `DRAFT`, `PUBLISHED` or `WITHDRAWN`; only a published one is offered in the
+  feed, the manifest and account downloads, or can be downloaded. New
+  releases are published unless registered with `status: "DRAFT"`, and
+  existing ones are migrated to published. `format` (`exe`, `msi`, `dmg`,
+  `zip`, `pkg`, `appimage`, `deb`, `rpm`, `apk`, `aab`, `tar.gz`, `other`) is
+  read from the artefact's file extension when not sent and is now part of
+  what identifies a release, so one version can carry several installer kinds
+  for the same platform and architecture. `android` is a platform.
+  `minimumVersion` marks an update as mandatory for older installs. The panel's
+  Releases page shows and changes all of these. A `version` with build
+  metadata (`1.4.0+build.7`) is now refused with
+  `RELEASE_VERSION_BUILD_METADATA`, and a `PATCH` that points a release at a
+  file of another format with `RELEASE_ARTIFACT_FORMAT_CHANGED`.
+  **Breaking** for a client that assumed one file per architecture: the
+  electron-updater feed lists every format of a version, and
+  `GET /api/v1/users/me/releases` returns one item per format, each with a new
+  `format` field, and now includes `android`. The hosted portal names the
+  format on a download when two share a system and architecture. Requires the migration
+  `20261213114307_release_states_formats_download_access`.
+- **A link address without `{token}` is refused.** `verifyUrl`, `resetUrl`,
+  `signInUrl` and `confirmUrl` were accepted without the placeholder, and the
+  email went out with a link that carried no token. They now answer
+  `AUTH_URL_INVALID` with the fix, as `inviteUrl` already did. **Breaking** for
+  a caller that sent such an address; its emails were already broken.
+  `docs/auth.md` has a new section, "Where emailed links go", listing each
+  field, its default page and how the token is placed.
+- **A full refund ends the one-time purchase it paid for.** When a payment's
+  settled refunds reach its amount, by a provider webhook, a refund issued
+  through Rekey or an external billing system's `payment.refunded`, and the
+  payment bought a credit pack or a licence that is not timed, the purchase
+  is canceled at once (`subscription.canceled`), the licences it issued are
+  revoked, and the credits it granted are taken back (`credit.adjusted`,
+  reason `REFUND`), even below zero. A negative balance refuses every consume
+  with `CREDITS_INSUFFICIENT` until it is topped up. Only what that payment
+  bought ends, and only once. A partial refund, a chargeback and a refund of a
+  renewing subscription's payment end nothing, as before. Every outcome is in
+  the billing log as `payment.refund_outcome`. Reading one payment now answers
+  `fullRefundEnds`, and the panel's payment page and refund confirmation say
+  what a full refund would end. Buying the same licence plan again after a
+  refund issues a new licence. PayPal reversals and Tebex chargebacks are now
+  told apart from refunds. A refund later reported failed restores nothing and
+  writes `payment.refund_outcome` with `outcome: not_restored`. Razorpay's
+  `refund.processed` and `refund.failed` are now read, so a Razorpay refund
+  settles; add both to your Razorpay webhook. A checkout already open for a
+  one-time plan whose last purchase is refunded or canceled meanwhile still
+  completes and entitles, instead of taking the money and granting nothing.
+  A refunded or canceled plan that was the only one granting `max_devices`
+  leaves the customer with no device limit unless the default plan sets one.
+  See [docs/billing.md](docs/billing.md#refunds).
+
+- **A desktop or mobile app can use the publishable key when the Application
+  lists allowed origins.** The allowlist is checked only when a request
+  carries an `Origin` header. A browser sends one on every cross-origin
+  request, which is how a website on another origin reaches the API, so
+  websites are still held to the list, and `Origin: null` is still refused. Before, any listed origin locked out every
+  app that sends no `Origin`, with `403 ORIGIN_NOT_ALLOWED`.
+- **The panel uses one icon set and plainer interface text**, and a
+  customer's Delete is shown to the workspace owner only, the one role the API
+  lets delete a customer.
+
+- **Interface words follow one glossary** across the panel, customer portal,
+  support portal and React components: Turn on and Turn off, two-factor, sign
+  in, sign-in link, licence, cancelled, and "team" in the customer portal. See
+  [docs/ui-glossary.md](docs/ui-glossary.md). Routes, API fields and error
+  codes are unchanged; only visible text and the typed two-factor confirmation
+  change.
+- **Secret-key sign-ups are counted per visitor or per key.** A secret key
+  that sends `X-Rekey-Client-Ip` is held to 10 sign-ups a minute per visitor;
+  one that names no visitor is held to 120 a minute per key
+  (`RATE_LIMIT_SIGN_UP_KEY_MAX`). Before, every sign-up from one backend
+  shared a single 10 a minute bucket for its server address.
+- **Hot paths do less work under load**: the JWT signing key is derived once
+  per Application, an app-data create skips the full document count while far
+  below `maxAppDataDocuments`, and `GET /api/v1/users/me/releases` reads the
+  release registry once per plan instead of once per licence. Capacity
+  numbers and what to change at what scale are in
+  [docs/scaling.md](docs/scaling.md).
+
+### Removed
+
+- **The super-admin dashboard is removed.** `apps/admin` (`@rekey.dev/admin`,
+  port 3034) and its `admin-runtime` Docker target are gone. It was a
+  read-only, local-only view over `/api/v1/admin/metrics/*`. Use the operator
+  panel for a workspace's
+  applications, users, billing, webhooks and audit log, and the operator MCP
+  server ([docs/mcp.md](docs/mcp.md)) to read the same data from an agent.
+  **Breaking** for a deployment that built or ran the dashboard: drop the
+  `admin-runtime` build and the container. The API's `/api/v1/admin/*` routes,
+  `SUPER_ADMIN_KEY` and `ADMIN_IP_ALLOWLIST` are unchanged, so bootstrap and
+  the CLI work as before.
+
+### Fixed
+
+- **A Dodo Payments previous webhook secret stops verifying 24 hours after it
+  is saved**, the window in which Dodo still signs with it. A previous secret
+  left in place after a rotation used to verify forever. One saved before this
+  release has no expiry and is refused. Mid-rotation, clear it and save it
+  again to get the 24 hours.
+- **A lost or accepted Dodo Payments dispute is recorded as a chargeback**
+  against the payment, which takes back the referral commission and puts the
+  referral in review. Add `dispute.lost` and `dispute.accepted` to your Dodo
+  webhook.
+- **An older subscription hold or failed payment no longer overrides a newer
+  recovery that arrives at the same moment.** The status and failure checks
+  now run on the locked subscription.
+- **A full refund and a renewal of the same subscription no longer deadlock**
+  when the buyer was referred.
+- **A refund after a rejected referral no longer takes the commission back
+  twice.** Rejecting a referral now takes back what it earned one payment at
+  a time, and refunds and failed refunds leave a rejected referral's entries
+  alone, so the partner's commission from other buyers is untouched.
+- **Applying an unapplied payment now accrues referral commission**, as a
+  payment applied when it arrived does.
+- **A deadlock in referral bookkeeping fails the money transaction** so its
+  source retries it, whatever form Prisma reports it in (P2034 included),
+  instead of committing the payment without its ledger entry.
+- **A partner, a program and a payout with ledger history can no longer be
+  deleted** by a foreign-key cascade. Migration
+  `20261216233904_referral_ledger_restrict_deletes`.
+- **Deleting a team account or a custom email template shows the success
+  banner** that the redirect asked for and neither page displayed.
+- **"Confirm your email" on the panel's support agent page sends the email.**
+  It used to open the "email sent" page without sending one.
+
+### Breaking
+
+What an upgrade from 2.x must change. There are no compatibility shims.
+
+- **The super-admin dashboard is gone.** Drop the `admin-runtime` build and
+  the `admin` container (see Removed).
+- **Twelve super-admin metrics routes answer 404** unless the API runs with
+  `ADMIN_DEPLOYMENT_METRICS_ENABLED=true` (see Changed). Set it if your
+  monitoring reads one of them.
+- **An emailed link address without `{token}` is refused** with
+  `AUTH_URL_INVALID` (see Changed). Add the placeholder to every
+  `verifyUrl`, `resetUrl`, `signInUrl` and `confirmUrl` you send.
+- **A full refund ends the one-time purchase it paid for** (see Changed). A
+  customer whose credit pack is refunded can go below zero and is refused
+  every consume until topped up. Add `refund.processed` and `refund.failed`
+  to your Razorpay webhook.
+- **A stored portal logo on http or in SVG is no longer shown**, and a saved
+  logo or accent that breaks the new rules is refused the next time that
+  field is saved.
+- **Licence files need Node 24 on the API**, which signs ML-DSA-65 natively.
+  The Docker image already runs Node 24. On Node 22 the key endpoint and
+  refresh fail and verify answers without a file.
+- **One release version can carry several installer formats** (see Changed).
+  A client that read one file per architecture from the electron-updater feed
+  or from `GET /api/v1/users/me/releases` must pick by the new `format` field.
+  A release `version` with build metadata (`1.4.0+build.7`) is refused.
+
+### Security
+
+- **Deleting an end user whose referral is held for review rejects it first**
+  and takes back its commission, which would otherwise have become payable
+  with nobody left to review it.
+- **The browser attribution route takes only a signed link token.** A typed
+  code is accepted from your server with the secret key only, on
+  `POST /referrals/attribute`; the browser route answers
+  `REFERRAL_TOKEN_REQUIRED`. The React client's `attributeReferral` takes
+  `{ token }`.
+- **A partner's dashboard counts every referral, rejected ones included**, so
+  the count no longer shows which account was caught.
+- **Only a workspace OWNER or ADMIN may set what partners earn**: creating or
+  changing a program, and setting a partner's rate. A member with billing
+  access gets `TENANT_ROLE_INSUFFICIENT`, as on payouts. The panel shows
+  program, review, payout and adjustment controls to an OWNER or ADMIN only.
+
+- **A Tebex payment for a plan mapped to a package must name exactly that
+  package.** A buyer could edit the basket to swap in another package of the
+  same price. A payment that names another product, more than one, or none is
+  recorded as unverified with an open unapplied case, and nothing is granted.
+- **The Lemon Squeezy-compatible licence routes hold one address to 300
+  requests a minute across all slugs** before any slug is looked up, and a
+  slug that does not answer now counts toward the 60 a minute per
+  (Application, address).
+
+## 2.5.0
+
+Never published on its own: these changes ship in 3.0.0.
+
+- **Plans can be ranked.** A plan can carry a `priority`, unique within its
+  Application. Of the ranked plans a customer holds, only the highest decides
+  features and included usage; a plan with no priority is an add-on and still
+  counts alongside it. An Application that ranks nothing resolves as before.
+- **Devices over a lowered limit.** `authConfig.deviceOverLimit` decides what
+  happens to a customer's devices beyond `max_devices` once that limit drops:
+  keep them (the default), or release the oldest or the newest by first use.
+  It runs the next time any of that customer's devices signs in or refreshes,
+  and each release is announced with `releasedBy: system`.
+- **Subscriptions from an external billing system can lapse on their own.**
+  Before, such a subscription stayed entitled until that system posted a
+  cancellation, so a cancellation that never arrived left the subscriber
+  entitled for good. `billingConfig.externalExpiryGraceDays` turns the period
+  end into a lease: entitlement stops at the period end plus the grace, and a
+  later activation restores it. Null, the default, keeps the old behaviour.
+  The reply to an event from that system now says whether Rekey applied or
+  ignored it, with the reason, and returns the subscription Rekey holds.
+- **Billing webhooks have their own rate limit**,
+  `RATE_LIMIT_BILLING_WEBHOOK_MAX`, 1200 a minute per address by default and
+  never below `RATE_LIMIT_MAX`, so a first sync of a large customer base is
+  not throttled by the general limit.
+
+- **An Application can trust every email address its own OIDC issuer
+  returns.** An issuer that sends no `email_verified` claim, such as your own
+  website, had every new identity refused with `OAUTH_EMAIL_NOT_VERIFIED`.
+  `trustIssuerEmails` on the `oidc` provider config (a checkbox on the
+  Application's OAuth page) makes an address from that issuer count as
+  verified when the issuer says nothing; an explicit `email_verified: false`
+  is still refused. It lets that issuer's identities link to, and take over,
+  any end-user holding the same address, so turn it on only for an issuer
+  where nobody can hold an address they do not own. Saving a different issuer
+  URL turns it off. See
+  [docs/oauth-token-exchange.md](docs/oauth-token-exchange.md).
+- **Support portal**: a separate, optional app (`apps/support`) where your
+  support team helps one Application's customers. Two new per-application
+  grants, `APP_SUPPORT` and `APP_SUPPORT_SENIOR`, reach only the actions an
+  owner or admin lists for each level, only from a browser session, and only
+  while the portal is switched on for the Application. Two rules, both on by
+  default, cover every action on the Application: the agent must have a second
+  factor, and each action must carry a reason. Every action is recorded before
+  it runs.
+  One migration, `20261204120000_support_portal`, adds the two grant values
+  and `applications.support_config`; no existing row or grant changes. See
+  [docs/support-portal.md](docs/support-portal.md).
+- **A support agent's account works in the support portal only.** A workspace
+  membership now has a `kind`: `STANDARD`, or `SUPPORT` for someone invited
+  with support levels and nothing else. A `SUPPORT` membership is refused
+  everywhere in the operator API except its own account routes and the routes
+  of an Application it has a level on (403 `SUPPORT_PORTAL_ONLY`), cannot use
+  a personal access token or MCP, and cannot create a workspace. It is always
+  a Member and holds only the two support levels. Owners and admins change the
+  kind on Team → Support agents or with
+  `PUT /tenant/workspace/members/:id/kind`. `kind` is on each membership in
+  `GET /tenant/auth/me` and on each row of `GET /tenant/workspace/members`.
+  A second migration, `20261206120000_support_membership_kind`, adds the
+  column and marks as `SUPPORT` every Member who holds at least one grant,
+  all of them support levels, and has no workspace-wide read access carried
+  over from before grants; every other membership stays `STANDARD`. Check
+  Team → Support agents after upgrading: anyone listed there with no panel
+  access who should keep it is one click from being a workspace member again.
+  - Making a member a support agent revokes their personal access tokens and
+    connected MCP clients for that workspace, for good; making them a
+    workspace member again does not bring them back. Approving an MCP
+    connection for a workspace where the account is a support agent is
+    refused.
+  - An invitation stores the kind it creates (`kind` on the invitation, in
+    `GET /tenant/workspace/invitations` and the resend response). Resending
+    keeps it. A person already in the workspace keeps their own kind, so a
+    support agent who accepts an owner's or admin's invitation is not
+    promoted by it.
+  - A support agent keeps its account pages in the operator panel (two-factor,
+    passkeys, password, sessions, confirming its email), under a plain header.
+    Every other panel page sends it to its portal. Set the optional
+    `PANEL_URL` on the support portal and it links agents to those pages.
+  - A third migration, `20261206130000_support_membership_invariants`, adds
+    `tenant_invitations.kind` and two check constraints: a `SUPPORT`
+    membership, and an invitation for one, has role `MEMBER`. Pending
+    invitations for a Member whose grants are all support levels are marked
+    `SUPPORT`. A release that only ever ran the migration above has no row
+    the constraints reject. Should one exist, the migration repairs it first:
+    a `SUPPORT` owner with no other owner in the workspace becomes a
+    `STANDARD` owner, any other `SUPPORT` owner or admin becomes a Member,
+    and a `SUPPORT` membership loses grants that are not support levels.
+  - The limit is on the membership, not the person. Where anyone may sign up
+    (`OPERATOR_SIGNUP_MODE=open`), a person you invited as a support agent
+    can still create an operator account and a workspace of their own.
+- **The support portal says "the service is busy" while the API restarts.**
+  A request that never reached the API (connection refused, no DNS answer, a
+  connect timeout) is the same retryable error as a 503, on every page,
+  the sign-in form and the panel sign-in included. The pages outside the
+  signed-in area now have an error page of their own.
+- **Pages are sent `no-transform`, so a CDN does not rewrite them.** Behind
+  Cloudflare with Email Address Obfuscation on, every panel, portal and
+  support portal page that showed an email address failed hydration and was
+  rendered a second time in the browser. The three apps now mark each page
+  `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate,
+  no-transform`. See "A CDN in front of the web apps" in
+  [DEPLOY.md](DEPLOY.md).
+- **The panel says when a password is refused for being in a known breach.**
+  Sign-up, the password reset and the password change had no message for it:
+  sign-up answered "Could not create your workspace", to an invited teammate
+  too, and the same password failed the same way on every try. All three now
+  name the password as the problem.
+- **The Support team page is one place to run an Application's support
+  team.** Four tabs: Agents, Permissions, Settings and Activity. The Agents tab
+  shows each agent's level, panel access and whether they have a second
+  factor, and invitations not yet accepted with their expiry; an expired one
+  can be sent again. Under "Require two-factor" the page says which agents the
+  rule refuses. Giving the support level to someone with other access to the
+  app asks for a confirmation first. Errors from the Add agent dialog show in
+  the dialog, and each action confirms what it did. The tab is offered to
+  workspace owners and admins only, which is who the API lets use it.
+  - `GET /tenant/workspace/members` carries `hasSecondFactor` on each row for
+    owners and admins: an authenticator app or a passkey, the test the support
+    portal's two-factor rule applies.
+  - Team → Support agents lists one row per person, and links each app to
+    its Support team page. A member who is not an owner or admin is told the
+    levels are not theirs to see, instead of an empty list.
+  - Invite people says when the role and apps chosen make an account for the
+    support portal only, and warns when the installation creates no accounts.
+    Such invitations are marked "Support portal only" on Team → People.
+  - Panel wording: the `APP_SUPPORT` level is now called "Support" (was
+    "Support agent"), and an account for the portal alone is "Support portal
+    only". No API value changes.
+  - In `docker-compose.prod.yml` the `support` service has a health check
+    (`/healthz`) and refuses to start when `SUPPORT_HOST` is unset.
+- **An agent signs in to the support portal with their panel session.** The
+  portal's sign-in page offers "Sign in another way" and "Forgot password?",
+  for agents who joined with a provider, a passkey or an email link and have
+  no password. The panel issues a one-time code
+  (`POST /tenant/support-portal/handoff`, browser sessions only) that the
+  portal spends for a session of its own
+  (`POST /tenant/auth/support-handoff`); the code is single use, lives 60
+  seconds, is bound to the portal and to a state only the browser that
+  started the sign-in holds, and every check of a sign-in runs again when it
+  is spent. New security events `operator.support_handoff_issued` and
+  `operator.support_handoff_redeemed`, new error `SUPPORT_HANDOFF_INVALID`.
+  Needs `PANEL_URL` on the portal and `SUPPORT_PORTAL_URL` on the panel.
+  - `/support-agent` in the panel is a checklist: confirm the email address,
+    set up two-factor sign-in where a portal requires it, then open each
+    portal, signed in, including portals in other workspaces. It forwards on
+    its own only when nothing is left to do and there is one portal.
+    Accepting a support invitation lands there.
+  - `GET /tenant/support-portal/mine` adds `hasSecondFactor`, `requireMfa` on
+    each portal, and `elsewhere`: portals in the account's other workspaces
+    where it is a support agent.
+  - `GET /tenant/support-portal/resolve` tells apart a caller in the
+    workspace who may not use the portal (403 `SUPPORT_PORTAL_NO_LEVEL`, with
+    no details, the same answer whether the portal is on or off) and a portal
+    that is switched off (403 `SUPPORT_PORTAL_DISABLED`, only to those who
+    could use it, with `details.portalName`, the portal's public title);
+    anyone else still gets 404.
+  - One rule decides who may use a portal, for `resolve`, `mine` and both
+    steps of the sign-in: owners, admins, `APP_ADMIN` and the two support
+    levels; a portal-only account by its support level alone. Viewer and
+    billing grants are refused.
+  - The code never travels in a URL. The panel answers with a page that posts
+    it to the portal (`no-store`, `Referrer-Policy: no-referrer`, a nonce
+    Content-Security-Policy with `form-action` set to the portal's origin);
+    the portal's `/<slug>/session/handoff` takes it as a POST, spends every
+    well-formed code it is sent even when the browser holds no state for it,
+    and spends and refuses one that arrives in a URL. The state cookie is
+    `__Host-rk_support_handoff` (`Secure`, `SameSite=None`) and names the
+    portal it was made for; plain-HTTP `localhost` development uses
+    `rk_support_handoff` (`SameSite=Lax`). `SUPPORT_PORTAL_URL` must be the
+    exact origin the portal is served from.
+  - Issuing a code is rate limited per account rather than per IP address.
+    With no Redis, a production API refuses the sign-in (503
+    `DEPENDENCY_UNAVAILABLE`) instead of keeping codes in one instance's
+    memory.
+  - Signed out, the panel's pages send the visitor to `/login?next=<page>`,
+    and the login page takes a signed-in visitor straight to `next`. The
+    portal's links to an agent's security page go through it. A session that
+    expires on a page, the sign-in to the portal included, goes to
+    `/login?reason=expired&next=<page>`, so signing in again carries on.
+  - The portal labels the `APP_SUPPORT` level "Support", and its refusal
+    pages have their own titles. The panel's Account → Security page tells a
+    support agent whether their portal requires two-factor sign-in.
+  - Creating a personal access token, an MCP authorization code or an MCP
+    refresh token takes a lock on the membership and reads its kind under it,
+    so one cannot be written for a membership that is being made portal-only
+    at the same moment.
+  - **On upgrade:** migration
+    `20261206150000_revoke_support_membership_credentials` revokes every
+    personal access token and MCP refresh token, and deletes every unused MCP
+    authorization code, held by a `SUPPORT` membership for its workspace.
+    Members whose only access is support levels became portal-only in the
+    migration above, and their tokens are revoked here; the API already
+    refused them. Making such a person a workspace member again does not
+    bring them back.
+- **Workspace invitations say what they are for.** The invitation email and
+  `GET /tenant/invitations/preview` (new `kind` and `applications`) tell a
+  support agent which apps' customers they will help and that the account is
+  for the support portal only. A custom `workspace_invitation` template keeps
+  working; the default one uses the new variables `invitationTitle`,
+  `invitationSummary` and `nextStep`. The accept page says when the browser
+  is signed in to another account than the one invited, with "Sign out and
+  continue".
+- **An emailed invitation confirms the address it was sent to.** The link in
+  the email carries a second secret, and an account created with it starts
+  with its address confirmed. A link copied from the panel does not. One
+  migration, `20261206140000_invitation_mailbox_proof`, adds
+  `tenant_invitations.mailbox_proof_hash`; resending an invitation replaces
+  it.
+- Support portal fixes: adding a note to a support case no longer asks for a
+  reason (the note is the record); a refund refunds the amount the dialog
+  shows (what is left of the payment) and is refused if that changed since;
+  refund and credit dialogs keep one idempotency key per opening, so a retry
+  after an error is the same request; after a timeout the dialog offers a
+  reload instead of a second try; email actions hold the reason to the 280
+  characters their route takes. Visible focus rings, link and focus colours
+  that stay readable on a pale brand colour, a loading state and a pending
+  search button. `GET /tenant/applications/:id/end-users/:euid/billing` adds
+  `refundedAmount` on each payment.
+- `GET /tenant/applications/:id/licenses` takes `endUserId`, so one
+  customer's licences can be listed.
+- `GET /tenant/security-events` takes `actorId`, so the activity log can be
+  read per operator.
+- `GET /tenant/applications/:id/end-users?search=` also matches an exact
+  end-user id, device id, subscription id or linked sign-in provider account
+  id, besides an email fragment.
+
 ## 2.4.0
 
 The hosted portal becomes your customers' account page: they can create an

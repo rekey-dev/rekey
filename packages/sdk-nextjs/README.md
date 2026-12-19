@@ -16,7 +16,7 @@ Two credentials, two homes. The **secret key** powers the server (`auth()`, API 
 ```bash
 # Server-only (never NEXT_PUBLIC_):
 REKEY_URL=https://api.rekey.dev
-REKEY_SECRET=rp_live_…              # Application secret key (Panel → Application → API Keys)
+REKEY_SECRET=rp_live_…              # Application secret key (Panel → your product → Developers → API keys)
 
 # Browser-safe (exposed to client bundle):
 NEXT_PUBLIC_REKEY_URL=https://api.rekey.dev
@@ -514,7 +514,7 @@ need the same decision for a cookie of your own.
 
 - Docs: [/docs](https://rekey.dev/docs) · [SDK guide](https://rekey.dev/docs/sdk) · [API reference](https://rekey.dev/docs/api) · [agent prompt](https://rekey.dev/docs/prompt)
 - Component reference: [docs/react-components.md](https://github.com/rekey-dev/rekey/blob/main/docs/react-components.md), the `<SignIn>` / `<PricingTable>` family these helpers pair with, including the matching Server Actions.
-- Walkthrough: [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart), a free Rekey Cloud workspace to a signed-in user with these helpers and `<SignIn>`.
+- Walkthrough: [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart), a Rekey Cloud workspace to a signed-in user with these helpers and `<SignIn>`.
 - Working apps: [nextjs-starter](https://github.com/rekey-dev/nextjs-starter) and [nextjs-commerce](https://github.com/rekey-dev/nextjs-commerce).
 
 ## License

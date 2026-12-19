@@ -19,6 +19,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { RekeyError } from '../lib/error.js';
 import { isOperatorToken } from '../lib/operator-token.js';
 import { patTokenScopes } from '../lib/operator-scopes.js';
+import { READ_METHODS } from '../lib/read-methods.js';
 import { resolveOperatorToken } from './operator-token-auth.js';
 import { requireTenantSession } from './tenant-session.js';
 
@@ -72,8 +73,6 @@ function bearsOperatorToken(request: FastifyRequest): boolean {
   const header = request.headers.authorization ?? '';
   return header.startsWith('Bearer ') && isOperatorToken(header.slice(7));
 }
-
-const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function assertTokenCoversRoute(request: FastifyRequest, tokenScopes: readonly string[]): void {
   const access = request.routeOptions.config.access;

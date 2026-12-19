@@ -12,6 +12,7 @@ import Link from '@/components/Link';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { errorMessage } from '@/lib/error-message';
+import { PASSWORD_BREACHED_MESSAGES } from '@/lib/error-code';
 import { errorQuery, readErrorFlash, api, PanelApiError, type OperatorSessionRow, getMe, unlessBusy, apiGet } from '@/lib/api';
 import { describeUserAgent } from '@/lib/format';
 import { QrCode } from '@/components/QrCode';
@@ -30,6 +31,7 @@ import { Banner } from '@/components/Banner';
 import { EMAIL_NOT_VERIFIED_COPY } from '@/components/ConfirmEmailNotice';
 import { cookieSecure } from '@/lib/cookie-secure';
 import type { Page } from '@/lib/paginate';
+import { getMySupportPortals } from '@/lib/support-portal';
 
 const inputCls =
   'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]';
@@ -154,10 +156,11 @@ async function signOutEverywhere(): Promise<void> {
 const ERR: Record<string, string> = {
   MFA_CODE_INVALID: 'That code did not verify. Make sure your authenticator clock is in sync, then enter the current 6-digit code.',
   MFA_CODE_REUSED: 'That code was already used. Wait for your authenticator to show the next code, then enter it.',
-  MFA_NOT_INITIATED: 'Click "Set up MFA" first.',
+  MFA_NOT_INITIATED: 'Press "Set up two-factor" first.',
   EMAIL_NOT_VERIFIED: EMAIL_NOT_VERIFIED_COPY,
   INVALID_CREDENTIALS: 'Current password is incorrect.',
   PASSWORD_TOO_SHORT: 'New password must be at least 8 characters.',
+  ...PASSWORD_BREACHED_MESSAGES,
 };
 
 export default async function SecurityPage({
@@ -192,7 +195,7 @@ export default async function SecurityPage({
   const confirmed = sp.confirmed === '1';
   const disabled = sp.disabled === '1';
 
-  const [status, { items: sessions }, operator, passkeyCount] = await Promise.all([
+  const [status, { items: sessions }, operator, passkeyCount, mine] = await Promise.all([
     api<MfaStatus>({ method: 'GET', path: '/api/v1/tenant/auth/mfa/status' }),
     api<Page<OperatorSessionRow>>({ method: 'GET', path: '/api/v1/tenant/auth/sessions' }),
     // For the change-password form's hidden username field, best-effort: the
@@ -205,7 +208,13 @@ export default async function SecurityPage({
     apiGet<{ passkeys: unknown[] }>('/api/v1/tenant/auth/passkeys', { interruptOnAccessError: false })
       .then((r) => r.passkeys.length)
       .catch(unlessBusy(() => null)),
+    // A support agent (an account whose only access is support portals) is
+    // told what its portals ask for, not the advice meant for owners and
+    // admins. A refusal reads as "not an agent, no portals".
+    getMySupportPortals(),
   ]);
+  const agent = mine.supportOnly;
+  const portalNeedsMfa = mine.portals.some((p) => p.enabled && p.requireMfa);
   const operatorEmail = operator?.email ?? null;
   const sessionRevoked = sp.session_revoked === '1';
   const signedOutAll = sp.signed_out_all === '1';
@@ -238,7 +247,11 @@ export default async function SecurityPage({
           note={
             status.enabled
               ? `${status.remainingBackupCodes ?? 0} backup codes left`
-              : 'Recommended for owners and admins'
+              : !agent
+                ? 'Recommended for owners and admins'
+                : portalNeedsMfa
+                  ? 'Required by your support portal'
+                  : 'A code at every sign-in'
           }
         />
         <SummaryTile
@@ -259,7 +272,7 @@ export default async function SecurityPage({
           label="Active sessions"
           value={String(sessions.length)}
           tone="idle"
-          note="Devices signed in to the panel"
+          note={agent ? 'Devices signed in to this account' : 'Devices signed in to the panel'}
         />
       </nav>
 
@@ -280,11 +293,13 @@ export default async function SecurityPage({
             )}
             <ActionForm action={disableMfa} className="border-t border-[var(--color-border)] pt-4">
               <TypedConfirmButton
-                expected="disable mfa"
-                title="Disable two-factor authentication?"
-                description="Your operator account will be protected by password only until you re-enroll. Backup codes are invalidated immediately."
-                triggerLabel="Disable MFA"
-                confirmLabel="Disable MFA"
+                expected="turn off two-factor"
+                title="Turn off two-factor authentication?"
+                description={`Until you set it up again, your password alone signs you in. Your backup codes stop working now.${
+                  agent && portalNeedsMfa && !passkeyCount ? ' Your support portal requires a second factor and will refuse you until you add one again.' : ''
+                }`}
+                triggerLabel="Turn off two-factor"
+                confirmLabel="Turn off two-factor"
               />
             </ActionForm>
           </Card>
@@ -297,7 +312,7 @@ export default async function SecurityPage({
               <CardHeading
                 title="Two-factor authentication"
                 badge={<StatusPill enabled={false} setupInProgress />}
-                description="Three steps. The code and backup codes below are shown only on this screen."
+                description="Three steps. The secret and backup codes below are shown only on this screen."
               />
             </div>
             {/* Step 1, Scan */}
@@ -379,7 +394,7 @@ export default async function SecurityPage({
                       className="w-32 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-center font-mono text-base tracking-widest text-[var(--color-fg)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                     />
                   </label>
-                  <SubmitButton pendingLabel="Verifying…">Enable MFA</SubmitButton>
+                  <SubmitButton pendingLabel="Verifying…">Turn on two-factor</SubmitButton>
                 </div>
               </ActionForm>
             </div>
@@ -392,10 +407,16 @@ export default async function SecurityPage({
             <CardHeading
               title="Two-factor authentication"
               badge={<StatusPill enabled={false} setupInProgress={false} />}
-              description="Ask for a code from an authenticator app (1Password, Authy, Google Authenticator) at every sign-in, with backup codes for a lost device. Turn it on if you are a workspace owner or admin."
+              description={`Ask for a code from an authenticator app (1Password, Authy, Google Authenticator) at every sign-in, with backup codes for a lost device. ${
+                !agent
+                  ? 'Turn it on if you are a workspace owner or admin.'
+                  : portalNeedsMfa
+                    ? 'Your support portal refuses you until you set it up (or register a passkey).'
+                    : 'It protects your support portal sign-in too.'
+              }`}
             />
             <ActionForm action={setupMfa}>
-              <SubmitButton pendingLabel="Starting setup…">Set up MFA</SubmitButton>
+              <SubmitButton pendingLabel="Starting setup…">Set up two-factor</SubmitButton>
             </ActionForm>
           </Card>
         )}
@@ -431,11 +452,15 @@ export default async function SecurityPage({
         <SectionHeader
           title={<span id="sessions-heading">Active sessions</span>}
           count={`(${sessions.length})`}
-          description="Devices signed in to your operator account. Revoke any you don't recognize."
+          description={
+            agent
+              ? "Devices signed in to your account, in this panel or in a support portal. Revoke any you don't recognize."
+              : "Devices signed in to your operator account. Revoke any you don't recognize."
+          }
           action={
             sessions.length > 0 ? (
               <ActionForm action={signOutEverywhere} className="shrink-0">
-                <ConfirmButton title="Sign out of every device?" confirm="Sign out of every device, including this one?">
+                <ConfirmButton title="Sign out of every device?" confirm="Every device is signed out, this one included. AI assistants connected through the browser sign-in have to connect again.">
                   Sign out everywhere
                 </ConfirmButton>
               </ActionForm>
@@ -466,7 +491,7 @@ export default async function SecurityPage({
                   </div>
                   <ActionForm action={revokeSession} className="shrink-0">
                     <input type="hidden" name="sessionId" value={s.id} />
-                    <ConfirmButton title="Revoke session?" confirm="Revoke this session? That device is signed out immediately and has to log in again.">Revoke</ConfirmButton>
+                    <ConfirmButton title="Revoke session?" confirm="Revoke this session? That device is signed out immediately and has to sign in again.">Revoke</ConfirmButton>
                   </ActionForm>
                 </div>
               );
@@ -479,7 +504,7 @@ export default async function SecurityPage({
       <Card as="section" className="space-y-4">
         <CardHeading
           title="Change password"
-          description="Every session is signed out when the password changes, this one included, so you sign in again with the new one."
+          description="Changing it signs you out on every device, this one included, and disconnects AI assistants connected through the browser sign-in. You then sign in with the new password."
         />
         <ActionForm action={changePassword} className="max-w-md space-y-3">
           {pwerror && <Banner tone="error">{errorMessage(ERR, pwerror)}</Banner>}

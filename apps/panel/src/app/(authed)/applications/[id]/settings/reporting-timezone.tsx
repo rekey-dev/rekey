@@ -71,8 +71,8 @@ export function ReportingTimezone({
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-4">
       <h3 className="text-sm font-medium text-[var(--color-fg)]">Reporting timezone</h3>
       <p className="mt-1 max-w-prose text-xs text-[var(--color-muted-fg)]">
-        The day boundary Users &gt; Insights counts in. A change applies to days counted from now on; history
-        already recorded keeps the zone it was counted in, and the last 63 days of live activity are always UTC.
+        The timezone Customers, Insights uses to decide when each day starts. A change applies to days counted
+        from now on. Days already recorded keep their zone, and the last 63 days of live activity are always UTC.
       </p>
       {!canWrite && (
         <p className="mt-3 text-sm text-[var(--color-fg)]">

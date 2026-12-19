@@ -103,7 +103,7 @@ export async function signInWithLinkAction(slug: string): Promise<void> {
   }
 }
 
-const RESEND_RETURN_PATHS = { login: 'login', link: 'verify-email/confirm', 'sign-up': 'sign-up' } as const;
+const RESEND_RETURN_PATHS = { login: 'login', link: 'verify-email/confirm', 'sign-up': 'sign-up', profile: 'profile' } as const;
 
 /** Ends on the same neutral state whatever the address, unless every address would fail alike. */
 export async function resendVerificationAction(

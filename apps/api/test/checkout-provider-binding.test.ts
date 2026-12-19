@@ -290,6 +290,19 @@ describe('a subscription binds its buyer to one payment provider', () => {
     expect(err.message).toContain('bill them twice');
   });
 
+  it('binds on a subscription paused at its processor however long ago, since it resumes billing there', async () => {
+    await boundProviderAlsoEnabled();
+    const { basic, pro } = await twoPlans();
+    const user = await signUp();
+    const paused = await seedSub({ endUserId: user.id, planSlug: basic, status: 'PENDING', providerSubId: 'I-PAUSED', createdAt: new Date('2024-01-01T00:00:00Z') });
+    await prisma.subscription.update({ where: { id: paused.id }, data: { updatedAt: new Date('2024-01-01T00:00:00Z') } });
+
+    const res = await checkout(user.token, pro, 'stripe');
+
+    expect(res.statusCode, res.body).toBe(409);
+    expect(errorOf(res).code).toBe('BILLING_PROVIDER_SWITCH_BLOCKED');
+  });
+
   it('pins to the bound processor when no provider was asked for, rather than letting the router drift', async () => {
     // Nobody asked, so refusing would be wrong: the buyer did nothing. But
     // letting the geo router pick freely is how this bug happens silently, on a

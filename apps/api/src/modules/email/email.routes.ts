@@ -1168,7 +1168,7 @@ export async function tenantEmailRoutes(app: FastifyInstance): Promise<void> {
           statusCode: 403,
           code: 'EMAIL_TEST_RECIPIENT_NOT_ALLOWED',
           message: 'This Application has no email provider of its own, so a test send can only go to your own address.',
-          fix: `Send the test to ${own}, or connect this Application's own email provider (PUT /api/v1/tenant/applications/${id}/email-credentials, or Panel → Application → Email) to test with other addresses.`,
+          fix: `Send the test to ${own}, or connect this Application's own email provider (PUT /api/v1/tenant/applications/${id}/email-credentials, or Panel → your product → Settings → Email sending) to test with other addresses.`,
         });
       }
       // A test send deliberately IGNORES the Application's master switch and

@@ -20,7 +20,7 @@
 import * as React from 'react';
 import { useActionPending } from './ActionForm';
 import { dangerButtonClass } from './Button';
-import { ModalHeader, dialogChromeCls } from '@/components/Modal';
+import { ModalHeader, dialogChromeCls, focusFirstField } from '@/components/Modal';
 
 interface Props {
   /** The exact string the operator must type to confirm. Usually the slug or name. */
@@ -37,6 +37,8 @@ interface Props {
   triggerClassName?: string;
   /** Trigger label while the action runs. Defaults to `triggerLabel`. */
   pendingLabel?: React.ReactNode;
+  /** Submits the typed phrase under this name, so the server can check it too. */
+  name?: string;
 }
 
 export function TypedConfirmButton({
@@ -47,8 +49,10 @@ export function TypedConfirmButton({
   confirmLabel,
   triggerClassName,
   pendingLabel,
+  name,
 }: Props): React.JSX.Element {
   const dialogRef = React.useRef<HTMLDialogElement | null>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
   const [typed, setTyped] = React.useState('');
   const matches = typed === expected;
 
@@ -64,6 +68,7 @@ export function TypedConfirmButton({
   const open = (): void => {
     setTyped('');
     dialogRef.current?.showModal();
+    focusFirstField(bodyRef.current);
   };
   const close = (): void => {
     dialogRef.current?.close();
@@ -115,7 +120,7 @@ export function TypedConfirmButton({
           description={description}
           onClose={close}
         />
-        <div className="p-6">
+        <div ref={bodyRef} className="p-6">
         <p className="text-sm">
           Type{' '}
           <code className="font-mono px-1.5 py-0.5 rounded bg-[var(--color-surface-muted)] border border-[var(--color-border)]">
@@ -125,6 +130,7 @@ export function TypedConfirmButton({
         </p>
         <input
           type="text"
+          name={name}
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
           autoComplete="off"

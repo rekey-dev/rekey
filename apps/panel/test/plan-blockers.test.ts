@@ -64,10 +64,10 @@ describe('panelRepair', () => {
 
   it('leads a failed registration with the panel action and the register control, and names no route', () => {
     const repair = panelRepair(failed, 'app_1')!;
-    expect(repair.action).toContain("Fix the provider's credentials under Billing, Setup, Providers");
+    expect(repair.action).toContain("Fix the provider's credentials under Billing setup, Providers");
     expect(repair.action).toContain('press Retry registration');
     expect(repair.action).not.toMatch(/POST|\/api\//);
-    expect(repair.link).toEqual({ href: '/applications/app_1/billing/providers', label: 'Billing, Setup, Providers' });
+    expect(repair.link).toEqual({ href: '/applications/app_1/billing/providers', label: 'Billing setup, Providers' });
     expect(repair.register).toBe('Retry registration');
   });
 

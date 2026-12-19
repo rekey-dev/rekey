@@ -32,6 +32,7 @@
  *   api       the API suite, the migration checks, the OpenAPI spec
  *   packages  the workspaces ci.yml's package-test step covers
  *   build     the Next builds
+ *   rust      the Rust crates under crates/
  *   full      everything ran, because the change was unclassifiable or forced
  *
  * Force a full run, any of:
@@ -95,7 +96,7 @@ const GLOBAL_PATHS = [
   /^docker-compose/,
 ];
 
-const ALL = { api: true, packages: true, build: true, full: true };
+const ALL = { api: true, packages: true, build: true, rust: true, full: true };
 
 /**
  * Which workspaces the "Run package + app tests" step actually covers.
@@ -153,6 +154,7 @@ export function buildAreas(tested) {
     api: [/^apps\/api\//, /^prisma\//, /^packages\//],
     packages: tested ?? [/^packages\//, /^apps\/(?!api\/)/],
     build: [/^apps\//, /^packages\//],
+    rust: [/^crates\//],
   };
 }
 
@@ -172,13 +174,13 @@ export function classify(files, opts = {}) {
   if (files.length === 0) {
     return opts.sawInertOnly
       ? {
-          result: { api: false, packages: false, build: false, full: false },
+          result: { api: false, packages: false, build: false, rust: false, full: false },
           reason: 'every changed file was inert',
         }
       : { result: { ...ALL }, reason: 'empty diff, so nothing is known' };
   }
 
-  const result = { api: false, packages: false, build: false, full: false };
+  const result = { api: false, packages: false, build: false, rust: false, full: false };
   const unclassified = [];
 
   for (const file of files) {
@@ -318,13 +320,20 @@ function selfTest() {
       { api: false, packages: false, build: false },
     ],
     ['panel UI only', ['apps/panel/src/app/page.tsx'], { api: false, packages: false, build: true }],
-    ['api source', ['apps/api/src/app.ts'], { api: true, packages: false, build: true }],
+    ['api source', ['apps/api/src/app.ts'], { api: true, packages: false, build: true, rust: false }],
+    // A Rust crate runs its own job and nothing that is built with pnpm.
+    [
+      'a rust crate',
+      ['crates/rekey-client/src/lib.rs', 'crates/rekey-client/Cargo.toml'],
+      { api: false, packages: false, build: false, rust: true, full: false },
+    ],
+    ['a rust crate readme', ['crates/rekey-client/README.md'], { rust: true, full: false }],
     [
       'migration',
       ['prisma/migrations/1_x/migration.sql'],
       { api: true, packages: false, build: false },
     ],
-    ['a package', ['packages/react/src/index.ts'], { api: true, packages: true, build: true }],
+    ['a package', ['packages/react/src/index.ts'], { api: true, packages: true, build: true, rust: false }],
     // An app that ci.yml's package-test step covers: its suite must run, and it
     // still cannot affect the API.
     ['a tested app', ['apps/tested/src/lib/session.ts'], { api: false, packages: true, build: true }],
@@ -333,7 +342,7 @@ function selfTest() {
       ['docs/auth.md', 'apps/api/src/app.ts'],
       { api: true, packages: true, build: true },
     ],
-    ['workflow edit', ['.github/workflows/ci.yml'], { full: true }],
+    ['workflow edit', ['.github/workflows/ci.yml'], { full: true, rust: true }],
     ['this script', ['.github/scripts/changed-areas.mjs'], { full: true }],
     ['lockfile', ['pnpm-lock.yaml'], { full: true }],
     ['unknown top-level dir', ['newthing/index.ts'], { full: true }],

@@ -102,7 +102,7 @@ export class BoundCurrencyUnchargeableError extends RekeyError {
 
 function providersPath(onlyProvider: string | undefined, currency: string): string {
   const whose = onlyProvider === undefined ? "a provider's currencies" : `the currencies of "${onlyProvider}"`;
-  return `Add ${currency} to ${whose} in Panel → Application → Billing → Setup → Providers → Edit`;
+  return `Add ${currency} to ${whose} in Panel → your product → Settings → Billing setup → Providers → Edit`;
 }
 
 /**
@@ -170,7 +170,7 @@ export function selectCheckoutPrice(input: SelectCheckoutPriceInput): CheckoutPr
       statusCode: 400,
       code: 'BILLING_PLAN_CURRENCY_UNAVAILABLE',
       message: `Plan "${planSlug}" has no price in ${requested}.`,
-      fix: `Pass one of the currencies this plan is priced in (${sold}), or omit \`currency\` to let the buyer's country decide. Add a ${requested} price in Panel → Application → Plans → Edit, or with PUT /api/v1/tenant/applications/:id/plans/${planSlug}/prices/${requested}.`,
+      fix: `Pass one of the currencies this plan is priced in (${sold}), or omit \`currency\` to let the buyer's country decide. Add a ${requested} price in Panel → your product → Products and pricing → Plans → Edit, or with PUT /api/v1/tenant/applications/:id/plans/${planSlug}/prices/${requested}.`,
     });
   }
 
@@ -203,7 +203,7 @@ export function selectCheckoutPrice(input: SelectCheckoutPriceInput): CheckoutPr
         statusCode: 400,
         code: 'BILLING_NO_PROVIDER_FOR_CURRENCY',
         message: `No provider this checkout can use is set up to charge ${requestedPrice.currency}, the currency requested.`,
-        fix: `${providersPath(input.onlyProvider, requestedPrice.currency)}${input.onlyProvider === undefined ? '' : ', or drop `provider` from the request'}. To charge the plan's default price instead, send \`onUnavailableCurrency: "fallback"\` with this request, or make that the Application's default: PATCH /api/v1/tenant/applications/:id/billing-config with {"onUnavailableCurrency": "fallback"} (Panel → Application → Billing → Setup → Defaults → When a currency cannot be charged).`,
+        fix: `${providersPath(input.onlyProvider, requestedPrice.currency)}${input.onlyProvider === undefined ? '' : ', or drop `provider` from the request'}. To charge the plan's default price instead, send \`onUnavailableCurrency: "fallback"\` with this request, or make that the Application's default: PATCH /api/v1/tenant/applications/:id/billing-config with {"onUnavailableCurrency": "fallback"} (Panel → your product → Settings → Billing setup → Defaults → When a currency cannot be charged).`,
       });
     }
     return fallBack(standard, requestedPrice, 'requested');

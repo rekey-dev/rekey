@@ -207,7 +207,7 @@ function keysFor(scope: string): { fail: string; lock: string } {
 /**
  * Scope prefix for end-user password sign-in lockouts.
  *
- * Kept here so the super-admin dashboard can ENUMERATE active end-user locks,
+ * Kept here so the locked-accounts report can ENUMERATE active end-user locks,
  * the individual `bf:lock:*` TTL keys aren't otherwise discoverable, which is
  * why the old `EndUser.lockedUntil` KPI silently read zero after lockout moved
  * to Redis.
@@ -277,7 +277,7 @@ export interface ActiveOperatorLock {
  * locked out of theirs.
  *
  * Fail-open like its twin: no Redis (including NODE_ENV=test) reads as "no
- * locks". This drives a dashboard, not a gate.
+ * locks". This drives a report, not a gate.
  */
 export async function scanActiveOperatorLoginLocks(
   limit: number,
@@ -303,7 +303,7 @@ export async function scanActiveOperatorLoginLocks(
     slice.map(async (key): Promise<ActiveOperatorLock> => {
       // key === `bf:lock:op:login:${email}`, the remainder IS the email.
       const email = key.slice(LOCK_KEY_PREFIX.length + OP_LOGIN_LOCK_SCOPE_PREFIX.length);
-      let ttlSec = 0;
+      let ttlSec: number;
       try {
         const t = await r.ttl(key);
         ttlSec = t > 0 ? t : 0;
@@ -412,7 +412,7 @@ export async function scanActiveLoginLocks(
       if (sep === -1) return null;
       const applicationId = rest.slice(0, sep);
       const email = rest.slice(sep + 1);
-      let ttlSec = 0;
+      let ttlSec: number;
       try {
         const t = await r.ttl(key);
         ttlSec = t > 0 ? t : 0;

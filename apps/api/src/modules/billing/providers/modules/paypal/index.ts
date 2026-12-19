@@ -443,6 +443,7 @@ function translate(payload: unknown, ctx: TranslateCtx): DomainBillingEvent[] | 
           providerPaymentId: refundedCapture ?? resource?.id ?? providerEventId,
           ...(refundedCapture !== null && resource?.id !== undefined && { providerRefundId: resource.id }),
           ...(refundedCapture !== null && { refundStatus: paypalRefundStatus(resource?.status) }),
+          ...(event.event_type !== 'PAYMENT.CAPTURE.REFUNDED' && { chargeback: true as const }),
           providerSubscriptionId: resource?.billing_agreement_id ?? null,
           // A reversal or a denial that names no amount is for nothing.
           ...(parsed ?? { amount: 0 }),

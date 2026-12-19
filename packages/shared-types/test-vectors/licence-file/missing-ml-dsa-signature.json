@@ -1,0 +1,35 @@
+{
+  "description": "The ML-DSA-65 signature is absent. A dual verifier rejects it; an ed25519 verifier never reads it.",
+  "now": "2026-12-12T00:00:00Z",
+  "fingerprint": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+  "file": {
+    "v": 1,
+    "kid": "lrH4p4hmInWND638bZh26yQh1eDRYa4wfQT5hsz3stg",
+    "licenseId": "lic_vector",
+    "applicationId": "app_vector",
+    "subject": "user:usr_vector",
+    "fingerprint": "sha256:3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "policy": "default",
+    "entitlements": {
+      "max_devices": 3,
+      "pro": true,
+      "tier": "gold"
+    },
+    "issuedAt": "2026-12-11T10:00:00Z",
+    "leaseUntil": "2026-12-25T10:00:00Z",
+    "graceUntil": "2027-01-01T10:00:00Z",
+    "updatesUntil": null,
+    "sig": {
+      "ed25519": "v3Ds1_NkEuNzDcA3cuUCers2MTP_QV48DgRceeyobQPUII_IqoOnS8laiZfL65maictWLOVyH6JH10Eo4D6WDA"
+    }
+  },
+  "expected": {
+    "dual": {
+      "ok": false,
+      "code": "LICENSE_FILE_BAD_ML_DSA_SIGNATURE"
+    },
+    "ed25519": {
+      "ok": true
+    }
+  }
+}

@@ -35,8 +35,8 @@ export default async function ResetPasswordPage({
 
   if (!(await getResetPasswordLink())) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Set a new password</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Set a new password</h1>
         <Banner tone="error">
           This page needs the link from your reset email. Follow the link in the email, or
           request a new one.
@@ -44,7 +44,7 @@ export default async function ResetPasswordPage({
         <p className="text-sm text-[var(--color-muted-fg)]">
           <Link
             href={`/${slug}/forgot-password`}
-            className="underline hover:text-[var(--color-fg)]"
+            className="portal-link"
           >
             Request a reset link
           </Link>
@@ -54,8 +54,8 @@ export default async function ResetPasswordPage({
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Set a new password</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Set a new password</h1>
       {error && (
         <Banner tone="error">{resetPasswordErrorCopy(error, parseRetryAfter(sp.retry))}</Banner>
       )}
@@ -66,7 +66,7 @@ export default async function ResetPasswordPage({
         </SubmitButton>
       </form>
       <p className="text-sm text-[var(--color-muted-fg)]">
-        <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+        <Link href={`/${slug}/login`} className="portal-link">
           Back to sign in
         </Link>
       </p>

@@ -36,6 +36,8 @@ const CREDS: Record<BillingProviderName, Record<string, string>> = {
   stripe: { apiKey: 'sk_test_router', webhookSecret: 'whsec_router' },
   paypal: { clientId: 'pp_router', clientSecret: 'pp_secret', webhookId: 'WH-router' },
   razorpay: { keyId: 'rzp_test_router', keySecret: 'rzp_secret', webhookSecret: 'rzp_whsec' },
+  tebex: { projectId: '1000001', privateKey: 'tebex_private', publicToken: 'abcd-router', webhookSecret: 'tebex_whsec' },
+  dodo: { apiKey: 'dodo_router_key', webhookSecret: 'whsec_cm91dGVy' },
   external: { webhookSecret: 'ext_whsec_router' },
 };
 

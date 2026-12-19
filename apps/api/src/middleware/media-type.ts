@@ -26,8 +26,9 @@ import { RekeyError } from '../lib/error.js';
 declare module 'fastify' {
   interface FastifyContextConfig {
     /**
-     * Route accepts `application/x-www-form-urlencoded`. Set only on the MCP
-     * OAuth endpoints, where the spec mandates form encoding.
+     * Route accepts `application/x-www-form-urlencoded`. Set on the MCP OAuth
+     * endpoints, where the spec mandates form encoding, and on the Lemon
+     * Squeezy License API, whose clients send forms.
      */
     acceptsForm?: boolean;
     /**

@@ -10,7 +10,7 @@
  *
  * Only the values that differ from Unlayer's own defaults are set; the editor
  * fills in the rest when it loads the document. Blocks Unlayer has no native
- * shape for (the security callout, the details table, the header logo) travel
+ * shape for (the security callout, the one-time code, the details table, the header logo) travel
  * as html blocks carrying the same markup the default HTML uses.
  */
 
@@ -84,10 +84,10 @@ function contents(ids: IdSource, t: Theme, block: EmailBlock): UnlayerContent[] 
           values: {
             headingType: 'h1',
             text: block.text,
-            fontSize: '24px',
-            fontWeight: 700,
-            lineHeight: '133%',
-            letterSpacing: '-0.3px',
+            fontSize: '26px',
+            fontWeight: 600,
+            lineHeight: '131%',
+            letterSpacing: '-0.5px',
             textAlign: 'left',
             color: t.light.text,
             containerPadding: '0px 0px 16px',
@@ -108,6 +108,7 @@ function contents(ids: IdSource, t: Theme, block: EmailBlock): UnlayerContent[] 
         }),
       ];
     case 'alert':
+    case 'code':
     case 'details':
       return [htmlContent(ids, blockHtml(t, block))];
     case 'button': {
@@ -130,17 +131,17 @@ function contents(ids: IdSource, t: Theme, block: EmailBlock): UnlayerContent[] 
             fontWeight: 600,
             lineHeight: '133%',
             textAlign: 'left',
-            padding: '13px 28px',
+            padding: '13px 26px',
             borderRadius: '8px',
             text: block.label,
-            containerPadding: '8px 0px 24px',
+            containerPadding: '12px 0px 28px',
             _meta: meta,
           },
         },
         textContent(
           ids,
-          `<p>{{#if ${block.hrefVar}}}${BUTTON_FALLBACK_TEXT}<br><a href="${href}" style="color:${t.link};word-break:break-all;">${href}</a>{{/if}}</p>`,
-          { fontSize: '13px', lineHeight: '154%', color: t.light.muted, containerPadding: '0px 0px 24px' },
+          `<p>{{#if ${block.hrefVar}}}${BUTTON_FALLBACK_TEXT}<br><a href="${href}" style="color:${t.light.muted};word-break:break-all;">${href}</a>{{/if}}</p>`,
+          { fontSize: '12px', lineHeight: '150%', color: t.light.muted, containerPadding: '0px 0px 28px' },
         ),
       ];
     }
@@ -154,7 +155,7 @@ function contents(ids: IdSource, t: Theme, block: EmailBlock): UnlayerContent[] 
             width: '100%',
             border: { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: t.light.border },
             textAlign: 'center',
-            containerPadding: '8px 0px 20px',
+            containerPadding: '16px 0px 24px',
             _meta: meta,
           },
         },
@@ -193,18 +194,18 @@ export function specToUnlayerDesign(spec: EmailSpec, brand: EmailBrand): Unlayer
   const t = themeFor(brand);
   const ids = new IdSource();
   const top = brand.logoUrl === null
-    ? textContent(ids, `<p>${header(t, brand)}</p>`, { containerPadding: '0px 40px 24px' })
-    : htmlContent(ids, `<div style="padding:0 40px 24px;">${header(t, brand)}</div>`);
+    ? textContent(ids, `<p>${header(t, brand)}</p>`, { containerPadding: '0px 48px 20px' })
+    : htmlContent(ids, `<div style="padding:0 48px 20px;">${header(t, brand)}</div>`);
   const headerRow = row(ids, [top], { backgroundColor: '', padding: '0px' });
   const card = row(
     ids,
     spec.blocks.flatMap((b) => contents(ids, t, b)),
     {
       backgroundColor: t.light.card,
-      padding: '36px 40px 20px',
-      borderRadius: '12px',
+      padding: '44px 48px 28px',
+      borderRadius: '14px',
       border: {
-        ...side('4px', t.accent, 'Top'),
+        ...side('1px', t.light.border, 'Top'),
         ...side('1px', t.light.border, 'Left'),
         ...side('1px', t.light.border, 'Right'),
         ...side('1px', t.light.border, 'Bottom'),
@@ -213,7 +214,7 @@ export function specToUnlayerDesign(spec: EmailSpec, brand: EmailBrand): Unlayer
   );
   const footerRow = row(
     ids,
-    [textContent(ids, footer(t, brand, spec.reason), { containerPadding: '24px 40px 0px' })],
+    [textContent(ids, footer(t, brand, spec.reason), { containerPadding: '28px 48px 0px' })],
     { backgroundColor: '', padding: '0px' },
   );
   return {
@@ -227,7 +228,7 @@ export function specToUnlayerDesign(spec: EmailSpec, brand: EmailBrand): Unlayer
         backgroundColor: t.light.canvas,
         contentWidth: `${CONTENT_WIDTH}px`,
         contentAlign: 'center',
-        padding: '40px 16px',
+        padding: '48px 16px',
         fontFamily: { label: 'System', value: FONT_STACK },
         textColor: t.light.body,
         preheaderText: spec.preheader,

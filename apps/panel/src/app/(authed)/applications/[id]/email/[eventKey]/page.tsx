@@ -38,7 +38,7 @@ const ERR: Record<string, string> = {
   'missing-to': 'Enter an email address to send the test to.',
   EMAIL_EVENT_UNKNOWN: 'Unknown email event. This template no longer exists.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can edit email templates.',
-  APPLICATION_NOT_FOUND: 'Application not found.',
+  APPLICATION_NOT_FOUND: 'Product not found.',
 };
 
 async function saveTemplate(applicationId: string, eventKey: string, formData: FormData): Promise<void> {
@@ -175,13 +175,13 @@ export default async function TemplateEditorPage({
           )}
           <p className="text-xs text-[var(--color-muted-fg)]">
             {template.customised
-              ? 'Customized for this Application. Revert to drop your changes.'
-              : 'Showing the Rekey default. Save to customize.'}
+              ? 'Customised for this product. Revert to go back to the Rekey default.'
+              : 'This is the Rekey default. Save to customise it for this product.'}
           </p>
         </div>
         {template.customised && (
           <ActionForm action={revertBound}>
-            <ConfirmButton title="Revert email template?" confirm="Revert this template to the Rekey default? Your custom subject + body will be lost.">
+            <ConfirmButton title="Revert email template?" confirm="Revert this template to the Rekey default? Your subject and body are deleted.">
               Revert to default
             </ConfirmButton>
           </ActionForm>
@@ -218,7 +218,7 @@ export default async function TemplateEditorPage({
           <header>
             <h3 className="text-base font-semibold">Preview</h3>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Rendered with the event's sample values (see API events.ts).
+              Filled in with sample values for this email's variables.
             </p>
           </header>
           <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
@@ -242,7 +242,8 @@ export default async function TemplateEditorPage({
           <header>
             <h3 className="text-base font-semibold">Send a test</h3>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Renders with sample values and sends via the Application's configured transport.
+              Fills in sample values and sends it the way this product sends email. A test is sent
+              even when this email or all email is switched off.
             </p>
           </header>
           <ActionForm action={testSendBound} className="flex items-end gap-2">
@@ -259,7 +260,7 @@ export default async function TemplateEditorPage({
             <SubmitButton pendingLabel="Sending…">Send test</SubmitButton>
           </ActionForm>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            Until this Application has its own email provider connected, a test can only go to your own address.
+            Until this product has its own email provider connected, a test can only go to your own address.
             Test sends count toward the hourly limit of email to one address.
           </p>
         </section>

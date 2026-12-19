@@ -17,7 +17,12 @@ import { RekeyError } from '../../lib/error.js';
 import { recordMoneyPathBillingEvent, type BillingLogLogger } from '../billing-log/index.js';
 import { kickDeliveries } from '../webhooks/webhook.service.js';
 import { enqueuePaymentEvent } from './webhooks/billing-events.js';
+import { restoreReversedCommission, reverseCommission } from '../referrals/commission-ledger.js';
+import { isolatedFromMoneyPath } from '../referrals/isolated.js';
+import type { MoneyActor } from './money-events.js';
+import { settleRefundOutcome } from './refund-ends-purchase.js';
 import type { BillingProviderName } from './credentials.service.js';
+import { getModule } from './providers/registry.js';
 import {
   REFUND_JUDGEMENT_SELECT,
   configuredProviderNames,
@@ -82,7 +87,8 @@ function toLocked(row: PaymentRow): LockedPayment {
 
 /**
  * Lock one payment of one Application so two refunds cannot both read the old
- * total. Named by Rekey's id or by the provider's.
+ * total, and its subscription so the refund cannot deadlock a renewal. Named
+ * by Rekey's id or by the provider's.
  *
  * @example
  * const payment = await lockPaymentForRefund(tx, { applicationId, providerPaymentId: 'in_1' });
@@ -106,7 +112,10 @@ export async function lockPaymentForRefund(
            WHERE application_id = ${where.applicationId} AND provider_payment_id = ${where.providerPaymentId}
              FOR UPDATE`;
   const row = rows[0];
-  return row === undefined ? null : toLocked(row);
+  if (row === undefined) return null;
+  // Before any commission write: a renewal holds the subscription while it locks referral attributions.
+  if (row.subscription_id !== null) await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${row.subscription_id} FOR UPDATE`;
+  return toLocked(row);
 }
 
 /** One refund as its source reported it. `amount` is in the payment's currency, smallest unit. */
@@ -122,6 +131,8 @@ export interface RefundFact {
   actorId?: string | undefined;
   /** The provider event that reported it, for a provider refund. */
   providerEventId?: string | undefined;
+  /** A chargeback or a reversal the provider took, not a refund anyone issued. Ends nothing the payment bought. */
+  chargeback?: boolean | undefined;
 }
 
 export type RefundWriteOutcome =
@@ -132,6 +143,15 @@ export type RefundWriteOutcome =
 
 function countedSum(rows: ReadonlyArray<Pick<Refund, 'amount' | 'status'>>): number {
   return rows.reduce((sum, row) => (row.status === 'FAILED' ? sum : sum + row.amount), 0);
+}
+
+function settledSum(rows: ReadonlyArray<Pick<Refund, 'amount' | 'status'>>): number {
+  return rows.reduce((sum, row) => (row.status === 'SUCCEEDED' ? sum + row.amount : sum), 0);
+}
+
+function actorOf(fact: RefundFact): MoneyActor {
+  const type = ACTOR_OF[fact.initiatedBy];
+  return fact.actorId === undefined ? { type } : { type, id: fact.actorId };
 }
 
 function statusFor(total: number, payment: LockedPayment): 'SUCCEEDED' | 'PARTIALLY_REFUNDED' | 'REFUNDED' {
@@ -179,6 +199,29 @@ export async function writeRefund(
   // Money an earlier build recorded as refunded with no row to show for it.
   const unexplained = Math.max(0, refundedTotalOf(payment) - countedBefore);
   const current = countedBefore + unexplained;
+  const outcomeOf = (
+    refund: Refund,
+    settledAfter: number,
+    countedAfter: number,
+    added: boolean,
+    failedAfterSettling = false,
+  ): Promise<string[]> =>
+    settleRefundOutcome(
+      tx,
+      payment,
+      {
+        refundId: refund.id,
+        settledAfter,
+        countedAfter,
+        added,
+        chargeback: fact.chargeback === true,
+        failedAfterSettling,
+        actor: actorOf(fact),
+        provider: payment.provider,
+        providerEventId: fact.providerEventId,
+      },
+      log,
+    );
 
   const known =
     fact.providerRefundId === null
@@ -194,12 +237,18 @@ export async function writeRefund(
       return { kind: 'known', refund: known, total: current, deliveryIds: [] };
     }
     const refund = await tx.refund.update({ where: { id: known.id }, data: { status } });
-    const total = countedSum(rows.map((row) => (row.id === refund.id ? refund : row))) + unexplained;
+    const after = rows.map((row) => (row.id === refund.id ? refund : row));
+    const total = countedSum(after) + unexplained;
     await tx.payment.update({
       where: { id: payment.id },
       data: { refundedAmount: total, status: statusFor(total, payment) },
     });
-    return { kind: 'known', refund, total, deliveryIds: [] };
+    const failedAfterSettling = known.status === 'SUCCEEDED' && status === 'FAILED';
+    if (status === 'FAILED') {
+      await isolatedFromMoneyPath(tx, 'restore', () => restoreReversedCommission(tx, payment.applicationId, refund.id), log);
+    }
+    const deliveryIds = await outcomeOf(refund, settledSum(after) + unexplained, total, false, failedAfterSettling);
+    return { kind: 'known', refund, total, deliveryIds };
   }
 
   const counts = fact.status !== 'FAILED';
@@ -253,7 +302,14 @@ export async function writeRefund(
     },
     log,
   );
+  await isolatedFromMoneyPath(
+    tx,
+    'reverse',
+    () => reverseCommission(tx, payment, { id: refund.id, totalRefunded: total, chargeback: fact.chargeback === true }),
+    log,
+  );
   const deliveryIds = await enqueuePaymentEvent(tx, 'payment.refunded', payment.id, refund);
+  deliveryIds.push(...(await outcomeOf(refund, settledSum([...rows, refund]) + unexplained, total, true)));
   return { kind: 'recorded', refund, total, deliveryIds };
 }
 
@@ -399,6 +455,15 @@ export const refundsService = {
         code: 'BILLING_REFUND_AMOUNT_EXCEEDED',
         message: `Only ${remaining} ${payment.currency.toUpperCase()} (smallest unit) of this payment has not been refunded.`,
         fix: 'Lower `amount`, or omit it to refund everything that remains.',
+      });
+    }
+    const module = getModule(providerName);
+    if (module?.capabilities.refunds?.partial === false && input.amount !== undefined && input.amount !== remaining) {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'BILLING_REFUND_PARTIAL_UNSUPPORTED',
+        message: `${module.display.label} refunds a payment only in full, and ${input.amount} is not the ${remaining} ${payment.currency.toUpperCase()} (smallest unit) this payment was for.`,
+        fix: 'Refund the whole payment: leave `amount` out, or set it to the full amount.',
       });
     }
     const { getProviderForApplication } = await import('./providers/index.js');

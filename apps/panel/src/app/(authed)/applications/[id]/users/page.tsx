@@ -13,6 +13,7 @@ import { getApplication } from '@/lib/api';
 import { hasScope } from '@/lib/operator-scopes';
 import { SectionHeader } from '@/components/Card';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { Banner } from '@/components/Banner';
 import { formatDate, formatRelative } from '@/lib/date';
 import { isUnnarrowed, parseUsersQuery, usersHref, withoutFilters, type UsersFilters, type UsersView } from '@/lib/users-filters';
@@ -46,8 +47,8 @@ export default async function UsersInsightsPage({
     return (
       <EmptyState
         variant="inline"
-        title="User insights are not visible to your role"
-        description="It needs the Overview scope on this application. End-users is still open to you if your access includes it."
+        title="Customer insights are not visible to your role"
+        description="Your access to this product does not include its overview. The Customers list is still open to you if your access includes it."
       />
     );
   }
@@ -58,8 +59,8 @@ export default async function UsersInsightsPage({
   return (
     <div className="space-y-5">
       <SectionHeader
-        title="User insights"
-        description="How many people use this application, how often they come back, and how they got here."
+        title="Customer insights"
+        description="How many people use this product, how often they come back, and how they got here."
       />
       <FilterBar
         appId={id}
@@ -127,8 +128,9 @@ async function TopHalf({
   if (nobody && isUnnarrowed(filters)) {
     return (
       <EmptyState
-        title="No users yet"
-        description="Numbers appear here once people sign up. Mint an API key and follow the quick start on the Overview tab to wire up sign-in."
+        icon={<Icon name="users" size={24} />}
+        title="No customers yet"
+        description="Numbers appear here once people sign up. Create an API key and follow the quick start on Home to connect sign-in."
         action={
           <Link
             href={`/applications/${appId}`}
@@ -145,7 +147,7 @@ async function TopHalf({
     <div className="space-y-5">
       {nobody && (
         <Banner tone="info">
-          No users match these filters.{' '}
+          No customers match these filters.{' '}
           <Link href={usersHref(appId, withoutFilters(filters), view)} className="font-medium underline underline-offset-2">
             Clear filters
           </Link>

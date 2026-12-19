@@ -1,0 +1,41 @@
+/** What the referral pages say after a change is saved or refused. */
+
+export const REFERRAL_ERR: Record<string, string> = {
+  'bad-key': 'Keys are 1 to 40 characters of a-z, 0-9, _ and -, starting with a letter or digit.',
+  'missing-name': 'Give the program a name.',
+  'bad-percent': 'Type a percentage between 0.01 and 100.',
+  'bad-amount': 'Type an amount the currency can hold, more than zero, such as 10 or 12.50.',
+  'bad-attributionWindowDays': 'The link window is a whole number of days from 1 to 365.',
+  'bad-holdDays': 'The hold is a whole number of days from 0 to 365.',
+  'bad-maxCommissionedPayments': 'The payment limit is a whole number from 1 to 1000, or empty.',
+  'missing-end-user': 'Paste the id from the customer\'s page.',
+  'missing-method': 'Say how you paid, such as bank transfer.',
+  'missing-note': 'Say why, so the partner\'s ledger explains itself.',
+  REFERRAL_PROGRAM_KEY_TAKEN: 'This product already has a program with that key.',
+  REFERRAL_TERMS_INVALID: 'Those terms do not fit together.',
+  REFERRAL_PARTNER_EXISTS: 'That customer is already a partner in this program.',
+  END_USER_NOT_FOUND: 'No customer of this product has that id.',
+  REFERRAL_CODE_TAKEN: 'Another partner in this product already uses that code.',
+  REFERRAL_CODE_LIMIT: 'A partner has at most 10 active codes. Turn one off first.',
+  REFERRAL_PAYOUT_EXCEEDS_PAYABLE: 'That is more than this partner can be paid now.',
+  REFERRAL_PAYOUT_ALREADY_VOIDED: 'That payout was already voided.',
+  REFERRAL_ATTRIBUTION_NOT_IN_REVIEW: 'Someone has already decided that referral.',
+  TENANT_ROLE_INSUFFICIENT: 'Only a workspace owner or admin can change what a partner is owed.',
+  APP_ACCESS_DENIED: 'This change needs billing access to this product. Ask a workspace owner or admin.',
+};
+
+export const REFERRAL_SAVED: Record<string, string> = {
+  'program-created': 'Program created.',
+  'program-paused': 'Program paused.',
+  'program-resumed': 'Program resumed.',
+  'partner-added': 'Partner added.',
+  'partner-approved': 'Partner approved. Their codes now credit buyers.',
+  'partner-suspended': 'Partner suspended. Their codes stop crediting buyers and they earn nothing new.',
+  'attribution-approved': 'Referral approved.',
+  'attribution-rejected': 'Referral rejected and its commission taken back.',
+  'code-added': 'Code added.',
+  'code-disabled': 'Code turned off.',
+  'payout-recorded': 'Payout recorded.',
+  'payout-voided': 'Payout voided. The amount is back in the partner\'s balance.',
+  'adjustment-recorded': 'Adjustment recorded.',
+};

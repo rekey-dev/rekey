@@ -56,3 +56,12 @@ describe.each([
     expect(html).toContain('>Delete</button>');
   });
 });
+
+describe('TypedConfirmButton phrase', () => {
+  it('submits what was typed under its name, so the server checks it too', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TypedConfirmButton, { expected: 'acme', title: 'Import?', description: 'Real buyers.', name: 'confirm' }),
+    );
+    expect(html).toMatch(/<input [^>]*name="confirm"/);
+  });
+});

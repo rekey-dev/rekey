@@ -84,7 +84,7 @@ export async function planCheckoutReadiness(
       provider: null,
       code: 'NO_BILLING_PROVIDER',
       message: 'This Application has no billing provider configured, so nothing can be bought.',
-      fix: 'Connect Stripe, PayPal or Razorpay in Panel → Application → Billing → Setup → Providers. Plans created before that will need registering afterwards.',
+      fix: 'Connect Stripe, PayPal or Razorpay in Panel → your product → Settings → Billing setup → Providers. Plans created before that will need registering afterwards.',
     };
     for (const plan of plans) out.set(plan.id, { ready: false, blockers: [blocker] });
     return out;
@@ -121,7 +121,7 @@ export async function planCheckoutReadiness(
           currencies.length === 1
             ? `No enabled provider is set up to charge ${currency}, the currency of this plan, so its checkout is refused.`
             : `No enabled provider is set up to charge ${currency}, this plan's default price, so a buyer without a local price is refused.`,
-        fix: `Add ${currency} to a provider's currencies in Panel → Application → Billing → Setup → Providers → Edit, or price the plan in a currency a provider there can charge.`,
+        fix: `Add ${currency} to a provider's currencies in Panel → your product → Settings → Billing setup → Providers → Edit, or price the plan in a currency a provider there can charge.`,
       });
     }
     for (const candidate of judged) {

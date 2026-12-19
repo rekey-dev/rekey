@@ -49,6 +49,7 @@ import { costsNothing } from './free-plan.js';
 import { isOneTimePlan } from './plan-kind.js';
 import { decideCheckoutDiscount } from './checkout-discount.js';
 import { couponsService } from '../coupons/coupons.service.js';
+import { requiredPlanStatus } from './checkout-required-plan.js';
 
 const MAX_PLANS = 100;
 
@@ -163,6 +164,14 @@ function couponSentence(coupon: RoutingPreviewCoupon | null): string {
   return ` With coupon ${coupon.code} the checkout is refused: ${coupon.refusal?.message ?? ''}`;
 }
 
+function requirementSentence(requirement: RoutingPreviewItem['requirement']): string {
+  if (requirement === null || requirement.met === true) return '';
+  const name = requirement.plan.name;
+  return requirement.met === false
+    ? ` This end user does not hold ${name}, so checkout refuses them until they buy it.`
+    : ` Only a buyer who holds ${name} can buy it.`;
+}
+
 async function previewPlan(args: {
   application: Application;
   plan: PlanWithDefaultPrice;
@@ -172,6 +181,8 @@ async function previewPlan(args: {
 }): Promise<RoutingPreviewItem> {
   const { application, plan, buyer, request, rows } = args;
   const planOut = { id: plan.id, slug: plan.slug, name: plan.name, kind: plan.kind };
+  const requirement = await requiredPlanStatus({ applicationId: application.id, plan, endUserId: request.endUserId, beneficiaryOrgId: undefined });
+  const requirementNote = requirementSentence(requirement);
   try {
     const input = {
       application,
@@ -200,9 +211,10 @@ async function previewPlan(args: {
     return {
       plan: planOut,
       ...item,
+      requirement,
       refusal: null,
       coupon,
-      summary: summarise({ plan, country: buyer.country, item }) + couponSentence(coupon),
+      summary: summarise({ plan, country: buyer.country, item }) + couponSentence(coupon) + requirementNote,
     };
   } catch (err) {
     if (!(err instanceof RekeyError)) throw err;
@@ -212,9 +224,10 @@ async function previewPlan(args: {
       priceFallback: null,
       provider: null,
       providerReason: null,
+      requirement,
       refusal: { code: err.code, message: err.message, fix: err.fix ?? null },
       coupon: null,
-      summary: `A buyer in ${buyer.country} buying ${plan.name} is refused: ${err.message}`,
+      summary: `A buyer in ${buyer.country} buying ${plan.name} is refused: ${err.message}${requirementNote}`,
     };
   }
 }

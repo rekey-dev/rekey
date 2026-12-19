@@ -90,6 +90,7 @@ Ceilings live in `Tenant.limits` (a jsonb column). The custom-email send caps (`
 | `maxProductionApps` | Maximum Applications the workspace may **run** in production: `environment` is `PRODUCTION` **and** the Application is not disabled. STAGING and DEVELOPMENT Applications are never counted, so a workspace at its ceiling can still create as many non-production Applications as it likes. Nor are *disabled* production Applications — see [Application lifecycle](#application-lifecycle). |
 | `maxContacts` | Maximum contacts (people on any list, one per address per Application) across every Application. Only a subscribe that would add a **new** contact is refused (`CONTACT_QUOTA_EXCEEDED`); existing contacts still join and leave lists. |
 | `maxContactLists` | Maximum lists that are not archived, across every Application (`CONTACT_LIST_QUOTA_EXCEEDED`). |
+| `maxReleaseStorageBytes` | Maximum bytes of installers the workspace holds in the deployment's managed release storage, across every Application. An upload that would pass it is refused (`RELEASE_STORAGE_WORKSPACE_QUOTA_EXCEEDED`); nothing stored is deleted. Each Application stays under the deployment's `RELEASE_STORAGE_MAX_APPLICATION_BYTES` as well. See [releases.md](releases.md#limits). |
 | `contactCaptureDailyCap` | Browser subscribes (a publishable key, or a secret key naming the visitor with `X-Rekey-Client-Ip`) per UTC day across the workspace. Over it, subscribes answer `429 CONTACTS_RATE_LIMITED`. |
 
 On Rekey Cloud, `maxProductionApps` and the three contact keys are set from the
@@ -179,7 +180,7 @@ is, and whether it is switched on.
 
 **Promotion.** `environment` is `DEVELOPMENT` by default and can be raised to
 `PRODUCTION` exactly once, via
-`POST /api/v1/tenant/applications/:id/promote` (Panel → Application →
+`POST /api/v1/tenant/applications/:id/promote` (Panel → your product →
 Settings). **Workspace OWNER only**: an ADMIN cannot, and no application grant
 unlocks it, because a production slot is a workspace-level commitment made
 through a single application. It is one-way: there is no demote, and no other route writes the

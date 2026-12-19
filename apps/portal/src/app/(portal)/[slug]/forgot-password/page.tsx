@@ -25,15 +25,15 @@ export default async function ForgotPasswordPage({
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Reset your password</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Reset your password</h1>
       {sent ? (
         <>
           <Banner tone="success">
             If an account exists for that email, a reset link is on its way. Check your inbox.
           </Banner>
           <p className="text-sm text-[var(--color-muted-fg)]">
-            <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+            <Link href={`/${slug}/login`} className="portal-link">
               Back to sign in
             </Link>
           </p>
@@ -48,7 +48,7 @@ export default async function ForgotPasswordPage({
           )}
           <form action={forgotPasswordAction.bind(null, slug)} className="space-y-3">
             <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-[var(--color-fg)]">Email</span>
+              <span className="portal-label">Email</span>
               <input
                 name="email"
                 type="email"
@@ -56,7 +56,7 @@ export default async function ForgotPasswordPage({
                 autoFocus
                 autoComplete="email"
                 placeholder="you@example.com"
-                className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+                className="portal-input"
               />
             </label>
             <SubmitButton pendingLabel="Sending…" className="w-full">
@@ -64,7 +64,7 @@ export default async function ForgotPasswordPage({
             </SubmitButton>
           </form>
           <p className="text-sm text-[var(--color-muted-fg)]">
-            <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+            <Link href={`/${slug}/login`} className="portal-link">
               Back to sign in
             </Link>
           </p>

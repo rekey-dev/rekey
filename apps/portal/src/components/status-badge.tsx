@@ -58,7 +58,7 @@ const STATUSES: Record<string, { tone: Tone; label: string }> = {
   PENDING: { tone: 'warning', label: 'Pending' },
   PROCESSING: { tone: 'warning', label: 'Processing' },
   PAST_DUE: { tone: 'warning', label: 'Past due' },
-  CANCELED: { tone: 'idle', label: 'Canceled' },
+  CANCELED: { tone: 'idle', label: 'Cancelled' },
   EXPIRED: { tone: 'idle', label: 'Expired' },
   SUSPENDED: { tone: 'danger', label: 'Suspended' },
   // Payment

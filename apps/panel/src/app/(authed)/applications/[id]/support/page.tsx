@@ -17,6 +17,7 @@ import { CapabilityBadges } from '@/components/CapabilityBadges';
 import { SectionHeader } from '@/components/Card';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { FilterChips } from '@/components/FilterChips';
 import { Modal } from '@/components/Modal';
 import { Pager, readOffset, readPageSize } from '@/components/Pager';
@@ -110,7 +111,7 @@ export default async function SupportModePage({
         <SectionHeader
           title={showingClosed ? 'Closed support cases' : 'Accounts in support mode'}
           count={cases ? `(${cases.page.total})` : undefined}
-          description="A support case turns on capabilities for one end-user until an operator ends it. Cases never expire, so open ones are listed oldest first; closed ones are listed most recently opened first. Open or change a case from the end-user's Support mode tab."
+          description="A support case turns on capabilities for one customer until someone on your team ends it. Cases never expire, so open ones are listed oldest first; closed ones are listed most recently opened first. Open or change a case from the customer's Support mode tab."
         />
         <FilterChips
           label="Filter support cases by status"
@@ -125,23 +126,24 @@ export default async function SupportModePage({
         {cases === null ? (
           <Banner tone="error">
             The support cases could not be read. Either the request failed, or your access to this
-            Application does not cover it. This does <strong>not</strong> mean no account is in
+            product does not cover it. This does <strong>not</strong> mean no account is in
             support mode. Reload; if it persists, check the API and your access.
           </Banner>
         ) : cases.items.length === 0 ? (
           <EmptyState
+            icon={<Icon name="life-buoy" size={24} />}
             title={showingClosed ? 'No closed cases' : 'No account is in support mode'}
             description={
               showingClosed
-                ? 'A case appears here once it is ended, the end-user is banned, erased or deleted, or its last device is released or blocked.'
-                : "Open a case from an end-user's Support mode tab. It shows here until someone ends it."
+                ? 'A case appears here once it is ended, the customer is banned, erased or deleted, or its last device is released or blocked.'
+                : "Open a case from a customer's Support mode tab. It shows here until someone ends it."
             }
           />
         ) : (
           <Table minWidth="min-w-[56rem]">
             <THead>
               <TR>
-                <TH>End-user</TH>
+                <TH>Customer</TH>
                 <TH>Capabilities</TH>
                 <TH>Applies to</TH>
                 <TH>Opened by</TH>
@@ -157,7 +159,7 @@ export default async function SupportModePage({
                       href={`/applications/${id}/end-users/${c.endUserId}/support-mode`}
                       className="text-sm text-[var(--color-fg)] hover:underline"
                     >
-                      {c.endUserEmail ?? 'erased or deleted end-user'}
+                      {c.endUserEmail ?? 'erased or deleted customer'}
                     </Link>
                   </TD>
                   <TD>
@@ -203,8 +205,8 @@ export default async function SupportModePage({
             <>
               The names a support case can turn on. Your app reads them from{' '}
               <code className="font-mono text-xs">/auth/me?include=support</code> and decides what
-              each one does; Rekey stores and reports them and enforces none. A name is a contract
-              with your app, so it cannot be renamed.
+              each one does. Rekey only stores and reports them; it does not act on them. Your app
+              relies on the exact name, so it cannot be renamed.
             </>
           }
           action={
@@ -239,11 +241,12 @@ export default async function SupportModePage({
 
         {catalogue === null ? (
           <Banner tone="error">
-            The capability catalogue could not be read. This does <strong>not</strong> mean it is
+            The list of capabilities could not be read. This does <strong>not</strong> mean it is
             empty. Reload; if it persists, check the API and your access.
           </Banner>
         ) : catalogue.length === 0 ? (
           <EmptyState
+            icon={<Icon name="list" size={24} />}
             title="No capabilities yet"
             description={
               <>
@@ -307,7 +310,7 @@ function NewCapabilityModal({
     <Modal
       modalKey="newCapability"
       title="Add a capability"
-      description="A name a support case can turn on for an end-user. Your app decides what it does."
+      description="A name a support case can turn on for a customer. Your app decides what it does."
       trigger="+ New capability"
       triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)] whitespace-nowrap"
     >
@@ -346,7 +349,7 @@ function NewCapabilityModal({
             className={inputCls}
           />
           <span className="block text-xs text-[var(--color-muted-fg)]">
-            Shown to operators when they open a case.
+            Shown to your team when they open a case.
           </span>
         </label>
         <SubmitButton pendingLabel="Adding…">Add capability</SubmitButton>

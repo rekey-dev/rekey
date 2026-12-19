@@ -36,6 +36,7 @@ import {
   type CheckoutWarning,
 } from '@rekey.dev/shared-types';
 import { getRedis } from '../../lib/redis.js';
+import { attributedAuthClientIp } from '../../lib/rate-limit.js';
 import { admitCheckout, releaseCheckout } from './checkout/creation-limit.js';
 import { organizationsService } from '../organizations/organizations.service.js';
 import { ok, okPage, errs, ref } from '../../lib/openapi.js';
@@ -138,7 +139,7 @@ function reportEmbeddedFallback(
     code: 'CHECKOUT_EMBEDDED_FELL_BACK',
     check: failed.id,
     message: "The Rekey checkout page could not take this checkout, so `url` is the provider's page.",
-    fix: `The Application's operator can see why ("${failed.id}") in Panel → Application → Billing → Setup → Checkout page.`,
+    fix: `The Application's operator can see why ("${failed.id}") in Panel → your product → Settings → Billing setup → Checkout page.`,
   };
 }
 
@@ -176,7 +177,7 @@ function inboundOnlyForTrials(applicationId: string, cause: RekeyError): RekeyEr
     statusCode: cause.statusCode,
     code: cause.code,
     message: `Provider "${provider}" only receives events from an external billing system, so no trial can be started through Rekey for this Application and there is no trial eligibility to report.`,
-    fix: `Trials run by the external billing system are recorded when it posts subscription.activated with \`trialEndsAt\`, and judged by the same one-per-buyer rule. To offer trials through Rekey, connect a hosted payment provider in Panel → Application → Billing → Setup → Providers (/applications/${applicationId}/billing/providers).`,
+    fix: `Trials run by the external billing system are recorded when it posts subscription.activated with \`trialEndsAt\`, and judged by the same one-per-buyer rule. To offer trials through Rekey, connect a hosted payment provider in Panel → your product → Settings → Billing setup → Providers (/applications/${applicationId}/billing/providers).`,
   });
 }
 
@@ -712,6 +713,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           'returns only one of them. Items are in the order that route ranks them: recurring ' +
           'paid plans, then one-time purchases, then the free tier, newest first within each, ' +
           'so `items[0]` is what it returns. ' +
+          'Subscriptions paused at their provider follow, with `status: PENDING` and a ' +
+          '`providerSubId`: they grant nothing but resume billing there, so they can be ' +
+          'cancelled by id, and checkout refuses that plan with BILLING_SUBSCRIPTION_PAUSED. ' +
           'At most 100 rows, the newest; a subject holds at most one row per plan. ' +
           'Read this before offering a checkout, so a buyer is never offered a plan they already ' +
           'hold. Requires the user JWT in X-Rekey-User-Token.',
@@ -724,7 +728,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
               properties: { items: { type: 'array', items: ref('SelfSubscription') } },
               required: ['items'],
             },
-            'The live subscriptions, current one first. At most 100.',
+            'The live subscriptions, current one first, then any paused at their provider. At most 100.',
           ),
           ...errs({
             ...USER_READ_GATE_ERRORS,
@@ -1074,7 +1078,12 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
               'being registered with the provider by another checkout, or was changed while this ' +
               'one opened (retry); or CHECKOUT_EMBEDDED_NOT_READY, meaning the Application has ' +
               'the Rekey checkout page switched on with the failure behaviour "refuse", and a ' +
-              'readiness check failed for this checkout (`fix` is that check\'s repair).',
+              'readiness check failed for this checkout (`fix` is that check\'s repair); or ' +
+              'BILLING_REQUIRED_PLAN_NOT_HELD, meaning the plan has a `requiresPlan` this billing ' +
+              'subject does not currently hold (`details.requiredPlan` names it); or ' +
+              'BILLING_SUBSCRIPTION_PAUSED, meaning this buyer\'s subscription to the plan is ' +
+              'paused at its provider and a second checkout would bill twice once it resumes ' +
+              '(`details.subscriptionId` names it: cancel it by id, or resume it at the provider).',
             429:
               'RATE_LIMITED: too many requests; honour Retry-After. Or CHECKOUT_RATE_LIMITED: this ' +
               'end-user has started 10 checkouts in the last hour or 30 in the last day; `fix` says when to retry.',
@@ -1108,6 +1117,9 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         },
         req.log,
       );
+      // A secret-key caller is the operator's server: the buyer's address is
+      // the one it declared for them, never the server's own.
+      const buyerIp = attributedAuthClientIp(req);
       let result: Awaited<ReturnType<typeof billingService.createCheckoutSession>>;
       try {
         result = await billingService.createCheckoutSession({
@@ -1127,6 +1139,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           ...(body.organizationId !== undefined && { beneficiaryOrgId: body.organizationId }),
           ...(body.allowWithoutTrial !== undefined && { allowWithoutTrial: body.allowWithoutTrial }),
           ...(body.mode !== undefined && { mode: body.mode }),
+          ...(buyerIp !== null && { buyerIp }),
         });
       } catch (e) {
         await releaseCheckout(getRedis(), slot);
@@ -1192,7 +1205,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           'Answers, for each active plan, whether THIS buyer may start its free trial under the ' +
           "Application's `trialPolicy`. Read it before offering a trial: a buyer who is not " +
           'eligible should be shown the paid price, not a trial that checkout will refuse with ' +
-          '`BILLING_TRIAL_ALREADY_USED`.\n\n' +
+          '`BILLING_TRIAL_ALREADY_USED`. It does not judge a plan\'s `requiresPlan`: an eligible trial ' +
+          'can still be refused with BILLING_REQUIRED_PLAN_NOT_HELD.\n\n' +
           '`reason` is evaluated in a fixed order, first match wins:\n\n' +
           '- `PLAN_HAS_NO_TRIAL`, the plan offers none.\n' +
           '- `PLAN_TRIAL_MISCONFIGURED`, the plan carries a trial this checkout could never ' +
@@ -1460,6 +1474,13 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
                 'The caller must be an OWNER or ADMIN of it. Defaults to the session\'s active ' +
                 'organization when one is set.',
             },
+            planSlug: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 40,
+              description:
+                'The free plan to start: any active plan with `isFree` true. Defaults to `billingConfig.defaultPlanSlug`.',
+            },
           },
         },
         response: {
@@ -1484,14 +1505,15 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
               'credits or a licence and the caller already claimed it for another beneficiary. ' +
               'Or BILLING_SUBSCRIPTION_SUBJECT_CONFLICT: the plan grants credits or a licence and ' +
               'the caller already holds it live for a different billing subject (another ' +
-              'organization, or their personal account).',
+              'organization, or their personal account). Or BILLING_REQUIRED_PLAN_NOT_HELD: the ' +
+              'plan has a `requiresPlan` this billing subject does not currently hold.',
           }),
         },
       },
     },
     async (req, reply) => {
       const body = z
-        .object({ organizationId: z.string().min(1).optional() })
+        .object({ organizationId: z.string().min(1).optional(), planSlug: z.string().min(1).max(40).optional() })
         .parse(req.body ?? {});
       // Explicit beats the session's active org, and an absent one falls back to
       // it, matching how `GET /billing/entitlements` resolves the same subject.
@@ -1508,6 +1530,7 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         application: req.application!,
         endUserId: req.endUser!.id,
         ...(organizationId !== undefined && { organizationId }),
+        ...(body.planSlug !== undefined && { planSlug: body.planSlug }),
       });
       return reply.status(result.activated ? 201 : 200).send({
         success: true,
@@ -1532,7 +1555,8 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
           'Returns providers configured + enabled for this Application, in the order ' +
           'the router prefers them for the buyer\'s country. `routedProvider` is the one a checkout ' +
           'that names no provider is sent to. The country is `?country=`; for a browser caller a ' +
-          'country vouched by a trusted proxy wins over it.',
+          'country vouched by a trusted proxy wins over it. It does not judge a plan\'s `requiresPlan`; ' +
+          '`POST /billing/coupons/validate` and checkout do.',
         security: [{ apiKey: [] }, { publishableKey: [] }],
         querystring: {
           type: 'object',

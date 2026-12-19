@@ -45,7 +45,7 @@ export default async function ApplicationEmailLogsPage({
             </span>
           </h3>
           <p className="mt-1 max-w-2xl text-sm text-[var(--color-muted-fg)]">
-            Every transactional email this application attempted: verification, password reset,
+            Every transactional email this product attempted: verification, password reset,
             magic links, etc. Metadata only (recipient, subject, transport, status); message bodies
             are never stored.
           </p>

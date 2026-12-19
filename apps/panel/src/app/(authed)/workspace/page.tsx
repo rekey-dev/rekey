@@ -283,7 +283,7 @@ export default async function WorkspaceSettingsPage({
               <div className="min-w-0">
                 <h3 className="text-sm font-medium text-[var(--color-fg)]">Delete workspace</h3>
                 <p className="mt-0.5 max-w-2xl text-xs text-[var(--color-muted-fg)]">
-                  Deletion removes every application, billing record, end-user, and license.
+                  Deletion removes every product, billing record, customer and licence.
                   {support === null
                     ? " There's no self-serve delete in the panel. On a self-hosted deployment it's an operation you run against your own database. Confirm and we'll show you exactly what to run."
                     : " These are unwound in order, so it's handled manually. Confirm and we'll walk you through the final email step."}{' '}
@@ -295,7 +295,7 @@ export default async function WorkspaceSettingsPage({
                   <TypedConfirmButton
                     expected={workspace.name}
                     title="Delete this workspace?"
-                    description={`This unwinds every application, billing row, end-user, and license for "${workspace.name}". It can't be undone.`}
+                    description={`This removes every product, billing record, customer and licence in "${workspace.name}". It can't be undone.`}
                     triggerLabel="Delete workspace"
                     confirmLabel="Show me how to delete"
                     triggerClassName={dangerButtonClass('sm')}
@@ -317,8 +317,8 @@ export default async function WorkspaceSettingsPage({
                         them to email anyone would be telling them to ask a
                         stranger to touch a database the stranger cannot reach. */}
                     <p className="text-xs text-[var(--color-muted-fg)]">
-                      This is your Rekey, so this is your database. Every application, end-user,
-                      subscription, payment, licence, API key, and webhook under this workspace is
+                      This is your Rekey, so this is your database. Every product, customer,
+                      subscription, payment, licence, API key and webhook under this workspace is
                       removed by foreign-key cascade from the one row below, and nothing has to be
                       unwound by hand.
                     </p>

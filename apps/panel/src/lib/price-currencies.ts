@@ -101,7 +101,7 @@ export function priceCurrencyChoices(providers: readonly ChargingProvider[], fir
 
 const REPAIR_WORDS: Record<ProviderRepair, (label: string, code: string) => string> = {
   connect: (label) => `connect ${label}`,
-  enable: (label) => `enable ${label}`,
+  enable: (label) => `turn on ${label}`,
   tick_currency: (label, code) => `tick ${code} on ${label}`,
 };
 
@@ -119,7 +119,7 @@ export function unchargeableReason(choice: CurrencyChoice): string | null {
     return `No provider Rekey supports can charge ${choice.code}, so a buyer is charged the plan's default price instead.`;
   }
   const repairs = choice.couldCharge.map((entry) => REPAIR_WORDS[entry.repair](entry.label, choice.code));
-  return `No enabled provider can charge ${choice.code}. To sell in it: ${repairs.join(', or ')}.`;
+  return `No provider that is on can charge ${choice.code}. To sell in it: ${repairs.join(', or ')}.`;
 }
 
 /**

@@ -27,14 +27,14 @@ export const SUPPORT_NOTE_MAX = 2000;
 
 export const SUPPORT_ERR: Record<string, string> = {
   SUPPORT_CASE_ALREADY_OPEN:
-    'This end-user already has an open support case. Change that one, or end it first.',
-  SUPPORT_CASE_NOT_OPEN: 'No support case is open on this end-user. It may have been ended already.',
+    'This customer already has an open support case. Change that one, or end it first.',
+  SUPPORT_CASE_NOT_OPEN: 'No support case is open for this customer. It may have been ended already.',
   SUPPORT_CAPABILITIES_REQUIRED: 'Pick at least one capability, and no more than 32.',
   SUPPORT_CAPABILITY_UNKNOWN:
     'One of those capabilities is no longer in the catalogue. Reload and pick again.',
-  SUPPORT_REASON_INVALID: 'Write a reason of up to 500 characters. Only operators see it.',
-  SUPPORT_NOTE_INVALID: 'Write a note of up to 2000 characters. Only operators see it.',
-  SUPPORT_CASE_DEVICE_NOT_FOUND: 'One of those devices does not belong to this end-user. Reload and pick again.',
+  SUPPORT_REASON_INVALID: 'Write a reason of up to 500 characters. Only your team sees it.',
+  SUPPORT_NOTE_INVALID: 'Write a note of up to 2000 characters. Only your team sees it.',
+  SUPPORT_CASE_DEVICE_NOT_FOUND: 'One of those devices does not belong to this customer. Reload and pick again.',
   SUPPORT_CASE_DEVICE_NOT_ACTIVE:
     'One of those devices was released or blocked. A case can only cover active devices. Reload and pick again.',
   SUPPORT_CASE_DEVICES_EMPTY: 'Pick at least one device, or choose All devices.',
@@ -45,18 +45,18 @@ export const SUPPORT_ERR: Record<string, string> = {
   SUPPORT_CAPABILITY_IN_USE:
     'An open support case uses this capability. Remove it from that case or end the case, then delete.',
   SUPPORT_CAPABILITY_LIMIT: 'The catalogue is full at 100 capabilities. Delete one you no longer use.',
-  END_USER_BANNED: 'This end-user is banned. Lift the ban before opening a support case.',
-  END_USER_ERASED: 'This end-user was erased. There is no account left to support.',
-  END_USER_NOT_FOUND: 'That end-user no longer exists in this Application.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  SCOPE_INSUFFICIENT: 'Your access does not include changing end-users on this Application.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change support mode on this Application.',
+  END_USER_BANNED: 'This customer is banned. Lift the ban before opening a support case.',
+  END_USER_ERASED: 'This customer was erased. There is no account left to support.',
+  END_USER_NOT_FOUND: 'That customer no longer exists in this product.',
+  APP_ACCESS_DENIED: 'Changing support mode needs Full access to this product.',
+  SCOPE_INSUFFICIENT: 'Your access does not include changing customers in this product.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change support mode in this product.',
 };
 
 const CLOSED_CAUSE_LABEL: Record<SupportCaseClosedCause, string> = {
-  operator: 'ended by an operator',
-  banned: 'end-user banned',
-  erased: 'end-user erased or deleted',
+  operator: 'ended by your team',
+  banned: 'customer banned',
+  erased: 'customer erased or deleted',
   device_released: 'last device released or blocked',
 };
 

@@ -278,6 +278,7 @@ Mounted at `/api/v1/tenant/mcp`. JSON-RPC over HTTP POST. Bearer-authed by
 | Operator tool definitions | `apps/api/src/modules/tenant-mcp/operator-tools.ts` |
 | Operator tool definitions (writes) | `apps/api/src/modules/tenant-mcp/operator-write-tools.ts` |
 | Operator tool definitions (organization membership) | `apps/api/src/modules/tenant-mcp/operator-organization-tools.ts` |
+| Operator tool definitions (releases) | `apps/api/src/modules/tenant-mcp/operator-release-tools.ts` |
 | Hybrid bearer guard (PAT **or** OAuth JWT) | `apps/api/src/modules/tenant-mcp/bearer-auth.ts` |
 | PAT resolution (shared with `/api/v1/tenant/operator/*`) | `apps/api/src/middleware/operator-token-auth.ts` |
 | Panel UI — connection guide | `apps/panel/src/app/(authed)/account/(home)/mcp/page.tsx` |
@@ -294,6 +295,14 @@ being handed a long-lived secret to paste.
   `TenantApiToken.tokenHash` index — no scan, no timing oracle.
 - Membership is re-checked on every request, on **both** paths. Removing the
   operator from the workspace instantly invalidates every token bound to it.
+- A support agent's membership (`kind: SUPPORT`, see
+  [support-portal.md](support-portal.md)) holds no operator MCP credential.
+  Consent for such a workspace is refused (403 `SUPPORT_PORTAL_ONLY`), the
+  token endpoint refuses the code exchange and the refresh (`invalid_grant`,
+  with a description that starts `SUPPORT_PORTAL_ONLY`), and every call with
+  a PAT or an access token is refused. Making a member a support agent revokes
+  their PATs and MCP grants for that workspace; they do not come back when the
+  person is made a workspace member again.
 - Read tools need `read` (the default scope every PAT has) or
   `mcp:operator:read`. Two of them additionally carry a role floor:
   `list_invitations` and `recent_security_events` are `minRole: 'ADMIN'`, so a
@@ -322,7 +331,7 @@ being handed a long-lived secret to paste.
 | `recent_billing_events` | one Application's billing log, newest first; filter by `type`, `endUserId`, `subscriptionId`, `paymentId`, `currency`, `from`, `to`; page with `cursor`. See [billing-log.md](billing-log.md) |
 | `get_billing_stats` | one Application's figures, one entry per currency in every list (`mrr`, `revenueLast30d`, `monthlyRevenue`, `unverified`), the reporting currency first. No total across currencies. Needs `billing:read` |
 | `get_reporting_currency` | the currency an Application reports in. Needs `billing:read` |
-| `preview_checkout_routing` | which price and provider a buyer in a `country` would get, and why, for one `plan` or every active plan; with `couponCode`, what the coupon takes off or the refusal it would get. Opens no checkout. Needs `billing:read` |
+| `preview_checkout_routing` | which price and provider a buyer in a `country` would get, and why, for one `plan` or every active plan; with `couponCode`, what the coupon takes off or the refusal it would get; with `endUserId`, whether they hold each plan's required plan. Opens no checkout. Needs `billing:read` |
 | `list_price_fallbacks` | how often a buyer was charged the default price because their currency could not be charged, grouped by plan, currencies and country. Counts only. Needs `billing:read` |
 | `get_billing_reconciliation` | where the billing log and the payments, refunds and subscriptions disagree, for a period of at most 31 days. Needs `billing:read` |
 | `get_payment` | one payment by id, with the `provider` that took it, whether it is `refundable` through Rekey and the `refundBlockedReason` when it is not: the judgement `create_refund` makes before it asks a provider. Needs `billing:read` |
@@ -443,6 +452,42 @@ capabilities stop being reported. There is deliberately no tool to open or
 change a case: that is done in the panel or over REST. See
 [support-mode.md](support-mode.md).
 
+### Release tools (`operator-release-tools.ts`)
+
+| Tool | Kind | Notes |
+|---|---|---|
+| `list_releases` | read | Every status, newest release date first, `limit` up to 100 and `offset`. Each release carries its stored `artifactUrl`, `sha512`, `size`, `rolloutPercentage` and `upload`; no download link is issued. |
+| `get_release` | read | One release by id. |
+| `get_release_overview` | read | `newest` per channel and platform (`version`, `rolloutPercentage`, `fullRolloutVersion`, `publishedVersions`), `drafts`, `manifestMirror`. Storage usage and limits are left out. |
+| `create_release` | write | Registers a release for a file that is already hosted, by `artifactUrl`, `sha512` and `size`. Rekey does not fetch the file. A `DRAFT` unless `status` is `PUBLISHED` (the REST route defaults to `PUBLISHED`; the tool sends `DRAFT`). It takes no `uploadId`. |
+| `publish_release` | write | Sets `status` to `PUBLISHED`. Refused with `RELEASE_UPLOAD_NOT_VERIFIED` or `RELEASE_UPLOAD_FAILED_CHECK` for an uploaded file that has not passed its check. |
+| `withdraw_release` | write | Sets `status` to `WITHDRAWN`. The record and the file are kept. |
+| `set_release_rollout` | write | Sets `rolloutPercentage`, 1 to 100, on every file of the version on that channel and platform. |
+
+The read tools need `billing:read`. The write tools need write capability,
+`billing:write` and at least the ADMIN workspace role, like the other write
+tools: they are hidden from `tools/list` without them and re-checked on
+`tools/call`. None needs admin access. An Application outside the caller's
+workspace reads as `APPLICATION_NOT_FOUND`, and a release id from another
+Application as `RELEASE_NOT_FOUND`.
+
+Know what these write tools reach before you grant one. `create_release` with
+`status: PUBLISHED`, `publish_release` and `set_release_rollout` at 100 put a
+file behind auto-update for every install of the app on that channel and
+platform, so whoever holds the token can get code run on your customers'
+machines. A signed manifest does not stop that: it names whatever was
+published. They stay at write tier because they grant no operator or admin
+power and return no credential, which is what separates admin tier, and
+because tokens may ship releases by design. Give release tools only to a
+token you would trust with your release pipeline.
+
+There is deliberately no tool that reads or sets the bucket credentials, the
+download access setting, or that starts an upload or deletes a release. Those
+stay with a signed-in operator, as they do for a personal access token over
+REST. Each tool calls the service the REST route calls, so the rules and the
+errors are the same. See [releases.md](releases.md#staged-rollouts) for what a
+rollout percentage means.
+
 ### Admin tools
 
 These need `mcp:operator:admin` rather than plain write. They are hidden from
@@ -454,7 +499,7 @@ These need `mcp:operator:admin` rather than plain write. They are hidden from
 | `create_webhook_endpoint`, `update_webhook_endpoint` | The URL receives every subscribed event with its end-user data, and creating one returns the signing secret. |
 | `change_member_role` | Every role change gives or takes OWNER or ADMIN authority. |
 | `mint_api_key` | Returns a raw secret key. |
-| `configure_billing_provider` | The secret travels through the MCP client. Its `provider` enum comes from the billing-provider registry, so it includes `external`, which takes only `webhookSecret`. |
+| `configure_billing_provider` | The secret travels through the MCP client. Its `provider` enum comes from the billing-provider registry, so it includes `external`, and each provider takes the credential fields its module lists (the tool's description names them). |
 | `cancel_subscription` | Irreversible. |
 | `create_refund` | Refunds a recorded payment in full or in part. It pays money out and cannot be undone. Repeating the same call is one refund. |
 

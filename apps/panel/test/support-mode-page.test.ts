@@ -112,7 +112,7 @@ describe('Application Support mode page', () => {
     };
     const { text } = await render({ status: 'closed' });
     expect(reads[0]).toContain('status=closed');
-    expect(text).toContain('end-user banned');
+    expect(text).toContain('customer banned');
   });
 
   it('does not show a failed read as an empty list', async () => {

@@ -11,12 +11,9 @@ export default function RootPage(): React.JSX.Element {
     <div className="mx-auto max-w-md px-5 pt-20 text-center">
       {/* Customers only know the merchant, not Rekey, keep the heading
           neutral and confine the platform name to a footer-size credit. */}
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Customer portal</h1>
+      <h1 className="portal-title">Customer portal</h1>
       <p className="mt-2 text-sm text-[var(--color-muted-fg)]">
-        Manage your subscription and billing.
-      </p>
-      <p className="mt-2 text-sm text-[var(--color-muted-fg)]">
-        Open the portal link you were given. It includes the application name, like{' '}
+        Open the link you were given. It ends in the app&apos;s name, like{' '}
         <code className="font-mono">/your-app</code>.
       </p>
       <p className="mt-10 text-xs text-[var(--color-muted-fg)]">Powered by Rekey</p>

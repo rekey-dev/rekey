@@ -24,6 +24,7 @@
 
 import type {
   EntitlementValueType,
+  License,
   LicenseKind,
   Plan,
   PlanEntitlement,
@@ -41,10 +42,10 @@ import { RekeyError } from '../../lib/error.js';
 import { recordSecurityEvent } from '../../lib/security-events.js';
 import { costsNothing } from './free-plan.js';
 import { WITH_DEFAULT_PRICE, withDefaultPrice, type PlanWithDefaultPrice } from '../plans/default-price.js';
-import { BillingConfigSchema, ENTITLING_SUBSCRIPTION_STATUSES } from '@rekey.dev/shared-types';
+import { BillingConfigSchema, ENTITLING_SUBSCRIPTION_STATUSES, isEntitlingStatus } from '@rekey.dev/shared-types';
 import { creditsService } from '../credits/credits.service.js';
 import { logCreditsGranted } from './money-events.js';
-import { licensesService } from '../licenses/licenses.service.js';
+import { licensesService, refundedPaymentOf } from '../licenses/licenses.service.js';
 
 /**
  * Free-tier fallback (#36): the Application's `billingConfig.defaultPlanSlug`
@@ -120,6 +121,19 @@ function reportIgnoredDefaultPlan(tenantId: string, plan: PlanWithDefaultPrice):
 }
 
 /**
+ * The licence a provisioning run finds already issued for one entitlement.
+ * One revoked by a refund still counts, so a replay of the refunded purchase
+ * issues nothing; once a later purchase makes the subscription entitle again,
+ * provisioning for it issues a new licence.
+ */
+function issuedLicence(held: readonly License[], sub: Subscription, paymentId: string | undefined): License | null {
+  const unrefunded = held.find((licence) => refundedPaymentOf(licence) === null);
+  if (unrefunded !== undefined) return unrefunded;
+  const boughtAgain = isEntitlingStatus(sub.status) && held.every((licence) => refundedPaymentOf(licence) !== paymentId);
+  return boughtAgain ? null : (held[0] ?? null);
+}
+
+/**
  * Subscription statuses that entitle the subscriber to what they bought.
  *
  * PAST_DUE is one of them. A card retry failing is the START of the dunning
@@ -182,11 +196,15 @@ const ENTITLING_STATUSES: SubscriptionStatus[] = [...ENTITLING_SUBSCRIPTION_STAT
  * untouched, or mirrored from the provider's own schedule. A date in the past
  * therefore means the provider has agreed.
  */
-function stillEntitling(now: Date) {
+export function stillEntitling(now: Date) {
   return {
     status: { in: ENTITLING_STATUSES },
     AND: [
       { OR: [{ cancelAt: null }, { cancelAt: { gt: now } }] },
+      // The lease an external billing system's last activation set. That row
+      // carries a provider id and so passes the term check below untouched;
+      // this is what ends it when the renewal never comes.
+      { OR: [{ accessEndsAt: null }, { accessEndsAt: { gt: now } }] },
       // A term that has elapsed stops entitling, but only where the term is
       // the last word on the matter.
       //
@@ -294,6 +312,49 @@ function overriddenKeys(
     }
   }
   return keys;
+}
+
+/**
+ * The subscriptions that count once plans are ranked.
+ *
+ * A plan with a `priority` competes with the other ranked plans the subject
+ * holds, and only the highest stays: a subject on two tiers at once gets the
+ * upper tier, not the union of both. A plan with no priority is an add-on and
+ * always stays, so what it grants stacks on the tier by the usual merge. An
+ * Application that ranks nothing sees every subscription count, as before.
+ *
+ * Only a recurring plan is ranked. A credit pack or a licence is a purchase,
+ * not a tier, and its row entitles for good: ranked, one old top-up would
+ * displace the tier the subject pays for every month. The write path refuses
+ * a priority on one; this is for a row that got one some other way.
+ *
+ * Ranked per pool: a person's own subscriptions against each other, and each
+ * organization's against each other. Joining an organization on a higher
+ * tier must not take away what the member pays for personally, so the pools
+ * are ranked apart and then unioned as they always were.
+ *
+ * A subscription that loses drops out whole, its `entitlementOverrides`
+ * with it: an override is a deviation from that plan, and the plan is not
+ * the one in force.
+ *
+ * Read-time only. Credits and licences a lower tier already provisioned were
+ * bought and stay with the subject.
+ */
+function governing<
+  T extends { beneficiaryOrgId: string | null; plan: { priority: number | null; kind: PlanKind } },
+>(subs: T[]): T[] {
+  const top = new Map<string, number>();
+  for (const s of subs) {
+    if (!isRanked(s.plan)) continue;
+    const pool = s.beneficiaryOrgId ?? '';
+    top.set(pool, Math.max(top.get(pool) ?? -Infinity, s.plan.priority));
+  }
+  if (top.size === 0) return subs;
+  return subs.filter((s) => !isRanked(s.plan) || s.plan.priority === top.get(s.beneficiaryOrgId ?? ''));
+}
+
+function isRanked(plan: { priority: number | null; kind: PlanKind }): plan is { priority: number; kind: PlanKind } {
+  return plan.priority !== null && (plan.kind === 'SUBSCRIPTION' || plan.kind === 'USAGE');
 }
 
 function shape(e: PlanEntitlement): ResolvedEntitlement {
@@ -459,6 +520,14 @@ export const entitlementsService = {
           bad('FEATURE entitlement needs a `value`.', 'e.g. "true" or "50".');
         if (args.valueType === 'INT' && !Number.isFinite(Number(args.value)))
           bad('FEATURE INT value must be numeric.', 'Pass a number like "50".');
+        // `parseFeatureValue` reads a BOOL as `value === 'true'`, so any other
+        // text, a plan name typed under the wrong type, resolves to `false`
+        // while the stored row still looks right.
+        if (args.valueType === 'BOOL' && args.value !== 'true' && args.value !== 'false')
+          bad(
+            'FEATURE BOOL value must be "true" or "false".',
+            'For a text value such as a plan name, set `valueType` to STRING.',
+          );
         break;
       case 'CREDIT':
         if (!args.quantity || args.quantity <= 0)
@@ -548,6 +617,8 @@ export const entitlementsService = {
      * its own identity.
      */
     purchaseRef?: string;
+    /** A renewal's own anchor, when its period end is not known yet. See `PaymentSucceededEvent.periodRef`. */
+    periodRef?: string;
     /** The payment this provisioning follows, when one is recorded. Written on the credit entries it grants. */
     paymentId?: string;
   }): Promise<void> {
@@ -579,7 +650,7 @@ export const entitlementsService = {
       ? args.purchaseRef ?? 'initial'
       : args.firstPeriod
         ? 'initial'
-        : sub.currentPeriodEnd?.toISOString() ?? 'initial';
+        : args.periodRef ?? sub.currentPeriodEnd?.toISOString() ?? 'initial';
     // Beneficiary (ORG_BILLING.md): the org when the sub names one, else the
     // owner end-user. Credits + feature access flow to the beneficiary.
     const beneficiary = sub.beneficiaryOrgId
@@ -669,7 +740,8 @@ export const entitlementsService = {
         // carrying `LICENSE:a` and `LICENSE:b` resolved both to the same
         // licence: this loop hits each in turn, and whatever the first wrote
         // the second silently overwrote (#488).
-        const existing = await prisma.license.findFirst({
+        const held = await prisma.license.findMany({
+          orderBy: { createdAt: 'asc' },
           where: {
             entitlementKey: e.key,
             ...(sub.beneficiaryOrgId
@@ -682,6 +754,7 @@ export const entitlementsService = {
                 }),
           },
         });
+        const existing = issuedLicence(held, sub, args.paymentId);
         if (existing) {
           // A TIMED license must be EXTENDED on renewal, the buyer is charged
           // every period, so its term has to roll forward. Push `expiresAt` out
@@ -763,6 +836,8 @@ export const entitlementsService = {
    * (Membership must be checked by the caller/route.)
    *
    * Feature flags merge: booleans OR-true, numbers max, strings last-wins.
+   * Of the plans that carry a `priority`, only the highest one held takes
+   * part (`governing`); plans without one always do.
    *
    * PAST_DUE counts as entitling here, see ENTITLING_STATUSES.
    */
@@ -861,6 +936,7 @@ export const entitlementsService = {
       });
       subject = { endUserId };
     }
+    subs = governing(subs);
 
     // One query for every subscription's plan entitlements, then the
     // per-subscription overrides applied in memory. This is the endpoint
@@ -1031,7 +1107,7 @@ export const entitlementsService = {
           beneficiaryOrgId: null,
           ...stillEntitling(new Date()),
         };
-    const subs = await prisma.subscription.findMany({ where, include: { plan: true } });
+    const subs = governing(await prisma.subscription.findMany({ where, include: { plan: true } }));
     // One query for every plan, same reason as resolveForEndUser: this runs on
     // the usage.record hot path, once per recorded event.
     const byPlan = await this.resolveForPlans(subs.map((s) => s.plan));

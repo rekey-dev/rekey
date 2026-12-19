@@ -35,7 +35,7 @@ const NO_PROVIDER_LABEL = 'No email provider';
 
 /** The built-in event, or the custom template and version, that produced a row. */
 function emailSource(r: EmailLogWithApp): string {
-  if (r.eventKey) return r.eventKey === 'mfa_enabled' ? 'MFA enabled' : statusLabel(r.eventKey);
+  if (r.eventKey) return r.eventKey === 'mfa_enabled' ? 'Two-factor turned on' : statusLabel(r.eventKey);
   if (r.customTemplateKey) {
     return r.customTemplateVersion ? `${r.customTemplateKey} v${r.customTemplateVersion}` : r.customTemplateKey;
   }
@@ -69,7 +69,7 @@ export function EmailLogsTable({
       <THead>
         <TR>
           <TH>When</TH>
-          {showApp && <TH>App</TH>}
+          {showApp && <TH>Product</TH>}
           <TH>To</TH>
           <TH>Subject</TH>
           <TH>Event</TH>

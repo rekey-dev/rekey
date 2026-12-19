@@ -139,7 +139,7 @@ describe('ApplicationStatusBadges', () => {
         portalDomain: 'portal.acme.example',
       }),
     );
-    expect(html).toContain('Disabled');
+    expect(html).toContain('Turned off');
     // Both others would otherwise fire; stacking chips buries the one that matters.
     expect(html).not.toContain('No sign-in');
     expect(html).not.toContain('Portal domain unverified');
@@ -149,7 +149,7 @@ describe('ApplicationStatusBadges', () => {
   // else, so the freeze must survive the guard that silences the rest.
   it('shows the freeze to a billing manager, whose authConfig was redacted', () => {
     expect(render(live({ authConfig: {}, disabledAt: '2026-08-20T12:00:00.000Z' }))).toContain(
-      'Disabled',
+      'Turned off',
     );
   });
 

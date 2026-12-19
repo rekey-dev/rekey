@@ -10,7 +10,7 @@ Rekey validates every answer against them and stores it on the user's
 
 ## Defining the fields
 
-In the panel: **Users → Onboarding** (the old Profile fields address redirects there). Over the API:
+In the panel: **Settings → Onboarding** (the old Profile fields address redirects there). Over the API:
 
 ```http
 PUT /api/v1/tenant/applications/:id/profile-schema

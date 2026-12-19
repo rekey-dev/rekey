@@ -4,6 +4,7 @@ import { api, type ApiRequestLogRow } from '@/lib/api';
 import type { Page } from '@/lib/paginate';
 import { RequestLogTable } from '@/components/RequestLogTable';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { Pager, readPageSize } from '@/components/Pager';
 
 /**
@@ -42,19 +43,21 @@ export default async function RequestsPage({
       <div>
         <h2 className="text-base font-medium">Requests</h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-500 mt-1">
-          API calls your backend made to Rekey, useful for debugging your integration. Method,
-          route, status, and latency per request, newest first. Captured best-effort and capped to
-          the most recent requests; informational, not a billing-grade audit trail.
+          Calls your server made to Rekey with this product&apos;s secret key, newest first. Useful
+          when something in your own code is not working. Each row shows the method, route (without
+          IDs or query), result and time taken. Only the most recent calls are kept, and a busy moment
+          can skip some, so do not use this as a record for billing.
         </p>
       </div>
 
       {requests.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="file-text" size={24} />}
           title="No API requests recorded yet"
           description={
             <>
-              Calls made with this app&apos;s secret key
+              Calls made with this product&apos;s secret key
               (<code className="font-mono">rp_live_…</code> / <code className="font-mono">rp_test_…</code>)
               appear here.
             </>

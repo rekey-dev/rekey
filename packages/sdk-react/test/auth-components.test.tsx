@@ -54,9 +54,9 @@ describe('<SignIn>', () => {
     expect(container.querySelectorAll('form').length).toBe(1);
     rerender(<SignIn action={noop} magicLinkAction={noop} />);
     expect(container.querySelectorAll('form').length).toBe(2);
-    expect(screen.getByRole('button', { name: /email link/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /email me a link/i })).not.toBeNull();
     // The magic-link email input (placeholder-only) carries an accessible name.
-    expect(screen.getByRole('textbox', { name: /email for magic link/i })).not.toBeNull();
+    expect(screen.getByRole('textbox', { name: /email for a sign-in link/i })).not.toBeNull();
   });
 
   it('renders OAuth provider buttons with a sensible default label', () => {

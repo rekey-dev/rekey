@@ -91,12 +91,12 @@ async function signOutAllEndUsers(applicationId: string): Promise<void> {
 }
 
 const ERR: Record<string, string> = {
-  ALREADY_PROMOTED: 'This application is already in production. Promotion happens once.',
-  APPLICATION_DISABLED: 'Enable the application before promoting it.',
+  ALREADY_PROMOTED: 'This product is already in production. Promotion happens once.',
+  APPLICATION_DISABLED: 'Turn the product on before promoting it.',
   APP_ACCESS_DENIED: 'Only the workspace owner can do this.',
   TENANT_ROLE_INSUFFICIENT:
-    'Only the workspace owner can promote or disable an application. Admins and application ' +
-    'grants do not unlock it.',
+    'Only the workspace owner can promote a product or turn it off. Admins and per-product access ' +
+    'do not unlock it.',
   // Deliberately NOT mapped: TENANT_QUOTA_EXCEEDED. The API's own message
   // names which applications hold the slots and what the remedy is, and a
   // fixed string here would replace that with something less useful.
@@ -176,34 +176,32 @@ export default async function SettingsPage({
     <div className="space-y-5">
       <PageHeader
         level={2}
-        title="Settings"
-        description={`Promote this application to production, sign every end-user out after an incident, or take the application offline without deleting anything.${
-          app.reportingTimezone === undefined ? '' : ' Also the timezone its reports count days in.'
-        }`}
+        title="General"
+        description="Where this product runs, and the switches for an incident."
       />
 
       {sp.promoted === '1' && (
         <SavedBanner
           params={['promoted']}
-          message="Promoted to production. Existing API keys still work but are labelled rp_test_. Mint a live key on the API keys tab when convenient."
+          message="Promoted to production. Existing API keys keep working and keep their rp_test_ prefix. Create an rp_live_ key under Developers, API keys when convenient."
         />
       )}
       {sp.disabled === '1' && (
         <SavedBanner
           params={['disabled']}
-          message="Application disabled. It is serving no end-user traffic. Nothing was deleted."
+          message="Product turned off. It is serving no customer traffic. Nothing was deleted."
         />
       )}
       {sp.timezone === '1' && (
         <SavedBanner params={['timezone']} message="Reporting timezone saved. Days from now on are counted in it." />
       )}
       {sp.enabled === '1' && (
-        <SavedBanner params={['enabled']} message="Application enabled. Traffic is flowing again." />
+        <SavedBanner params={['enabled']} message="Product turned on. It accepts customer requests again." />
       )}
       {typeof sp.rotated === 'string' && (
         <SavedBanner
           params={['rotated']}
-          message={`Every end-user is signed out. Their access tokens stopped working and ${sp.rotated} refresh token(s) were revoked.`}
+          message={`Every customer is signed out. Their access tokens stopped working and ${sp.rotated} refresh token(s) were revoked.`}
         />
       )}
       {error && (
@@ -219,9 +217,9 @@ export default async function SettingsPage({
 
       {isDisabled && (
         <Banner tone="warning">
-          <strong>This application is disabled.</strong> It refuses every end-user request, serves
+          <strong>This product is off.</strong> It refuses every customer request, serves
           no hosted portal, and sends no email or webhooks. All data is intact and every setting is
-          unchanged. Disabled {fmt(app.disabledAt)}
+          unchanged. Turned off {fmt(app.disabledAt)}
           {app.disabledReason ? `: ${app.disabledReason}` : ''}.
         </Banner>
       )}
@@ -237,9 +235,9 @@ export default async function SettingsPage({
         <div className="space-y-1 px-5 py-4">
           <div className="text-sm font-medium text-[var(--color-fg)]">Environment</div>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            This application is <strong>{app.environment}</strong>
-            {app.promotedAt ? `, promoted ${fmt(app.promotedAt)}` : ''}. Promotion is one-way and
-            happens once: there is no way to move an application back out of production.
+            This product is in <strong>{app.environment.toLowerCase()}</strong>
+            {app.promotedAt ? `, promoted ${fmt(app.promotedAt)}` : ''}. Promoting to production is
+            one-way.
           </p>
         </div>
 
@@ -257,28 +255,28 @@ export default async function SettingsPage({
           {workspace !== null && (
             <p className="text-xs text-[var(--color-muted-fg)]">
               {unlimited
-                ? `This workspace has no production limit. It is running ${used} production application${used === 1 ? '' : 's'}.`
-                : `This workspace is running ${used} of ${max} production application${max === 1 ? '' : 's'}. Disabled production applications do not count.`}
+                ? `This workspace has no production limit. It is running ${used} production product${used === 1 ? '' : 's'}.`
+                : `This workspace is running ${used} of ${max} production product${max === 1 ? '' : 's'}. Production products that are off do not count.`}
             </p>
           )}
 
           <div className="mt-3">
             {promoteState.kind === 'not-owner' && (
               <p className="text-xs text-[var(--color-muted-fg)]">
-                Only the workspace owner can promote an application to production. Your role is{' '}
+                Only the workspace owner can promote a product to production. Your role is{' '}
                 {me.activeRole.toLowerCase()}.
               </p>
             )}
 
             {promoteState.kind === 'already' && (
               <p className="text-xs text-[var(--color-muted-fg)]">
-                Already in production. Nothing further to do here.
+                Already in production.
               </p>
             )}
 
             {promoteState.kind === 'app-disabled' && (
               <p className="text-xs text-[var(--color-muted-fg)]">
-                Enable this application before promoting it. Promoting it while disabled would
+                Turn this product on before promoting it. Promoting it while it is off would
                 consume a production slot for something serving no traffic.
               </p>
             )}
@@ -289,8 +287,8 @@ export default async function SettingsPage({
               // a disabled button teaches an operator to click and re-click it.
               <Banner tone="warning">
                 <strong>No production slots free.</strong> This workspace is already running its
-                limit of {promoteState.max} production application
-                {promoteState.max === 1 ? '' : 's'}. Disable a production application you are no
+                limit of {promoteState.max} production product
+                {promoteState.max === 1 ? '' : 's'}. Turn off a production product you are no
                 longer running to free its slot, or raise the limit. It cannot be raised from the
                 panel: on a self-hosted deployment a super-admin sets it, and on Rekey Cloud it
                 comes from the workspace&apos;s plan (see rekey.dev/pricing).
@@ -303,8 +301,8 @@ export default async function SettingsPage({
                   expected={app.name}
                   title="Promote to production?"
                   description={
-                    'This application moves to the production environment permanently. There is ' +
-                    'no way to move it back, and no way to delete an application. New API keys ' +
+                    'This product moves to the production environment permanently. There is ' +
+                    'no way to move it back, and no way to delete a product. New API keys ' +
                     'will be minted with the rp_live_ prefix; existing keys keep working ' +
                     'unchanged.' +
                     (promoteState.remaining === null
@@ -323,87 +321,85 @@ export default async function SettingsPage({
         </div>
       </div>
 
+      <h3 className="pt-3 text-sm font-semibold text-[var(--color-fg)]">Danger zone</h3>
+
       <div
         id="force-logout"
         className="scroll-mt-28 md:scroll-mt-24 rounded-xl border border-red-300 bg-red-50/40 dark:border-red-800 dark:bg-red-950/30"
       >
         <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <div className="text-sm font-medium text-red-700 dark:text-red-300">Sign out all end-users</div>
+            <div className="text-sm font-medium text-red-700 dark:text-red-300">Sign out all customers</div>
             <p className="mt-0.5 text-xs text-[var(--color-muted-fg)]">
-              For a leak or an incident. Every end-user access token for this application stops
-              working at once and every refresh token is revoked, so everyone signs in again. It
-              cannot be undone.
+              For a leak or an incident. Every customer has to sign in again. It cannot be undone.
             </p>
           </div>
           {canSignOutAll ? (
             <ActionForm action={signOutAllEndUsers.bind(null, id)} className="shrink-0">
               <TypedConfirmButton
                 expected={app.name}
-                title="Sign out all end-users?"
-                description="Every live end-user access token for this application is invalidated and all refresh tokens are revoked, so every user must sign in again. This cannot be undone."
-                triggerLabel="Sign out all end-users"
-                confirmLabel="Sign out all end-users"
+                title="Sign out all customers?"
+                description="Every live customer access token for this product is invalidated and all refresh tokens are revoked, so every customer must sign in again. This cannot be undone."
+                triggerLabel="Sign out all customers"
+                confirmLabel="Sign out all customers"
                 triggerClassName={dangerButtonClass('sm')}
               />
             </ActionForm>
           ) : (
             <p className="max-w-[16rem] shrink-0 text-xs text-[var(--color-muted-fg)] sm:text-right">
-              Needs write access to this application&apos;s authentication settings. Ask a workspace
+              Needs write access to this product&apos;s authentication settings. Ask a workspace
               owner or admin.
             </p>
           )}
         </div>
       </div>
 
-      {/* ---------------- Disable / enable ---------------- */}
+      {/* ---------------- Turn off / turn on ---------------- */}
       <div className="rounded-xl border border-red-300 bg-red-50/40 dark:border-red-800 dark:bg-red-950/30">
         <div className="px-5 py-4">
           <div className="text-sm font-medium text-red-700 dark:text-red-300">
-            {isDisabled ? 'Enable application' : 'Disable application'}
+            {isDisabled ? 'Turn on product' : 'Turn off product'}
           </div>
           <p className="mt-0.5 text-xs text-[var(--color-muted-fg)]">
             {isDisabled ? (
               <>
-                Restores this application to exactly the state it was frozen in. End-user sessions
-                that were valid before the freeze are still valid.
+                Puts this product back exactly as it was when you turned it off. Customers who were signed in
+                before stay signed in.
                 {isProduction
-                  ? ' This is a production application, so enabling it takes a production slot and will be refused if the workspace has none free.'
+                  ? ' This is a production product, so turning it on takes a production slot and will be refused if the workspace has none free.'
                   : ''}
               </>
             ) : (
               <>
-                Takes this application offline. Every end-user request is refused, the hosted portal
-                stops answering, and no email, webhook or dunning escalation is sent. <strong>
-                  Nothing is deleted and no session is revoked
-                </strong>.{' '}
-                Enabling it again restores everything.
+                Takes this product offline: customer requests are refused and no email or webhook
+                goes out. <strong>Nothing is deleted</strong>, and turning it on again restores
+                everything.
                 {isProduction
-                  ? ' Frees this application’s production slot; taking it back later needs a free slot.'
+                  ? ' Frees this product’s production slot; taking it back later needs a free slot.'
                   : ''}{' '}
-                Rekey has no application delete, so this is the way to retire one.
+                Rekey has no product delete, so this is the way to retire one.
               </>
             )}
           </p>
 
           {!isOwner ? (
             <p className="mt-3 text-xs font-medium text-[var(--color-muted-fg)]">
-              Only the workspace owner can {isDisabled ? 'enable' : 'disable'} an application. Your
+              Only the workspace owner can turn a product {isDisabled ? 'on' : 'off'}. Your
               role is {me.activeRole.toLowerCase()}, so ask an owner to do this.
             </p>
           ) : isDisabled ? (
             <ActionForm action={enable.bind(null, id)} className="mt-3">
               <ConfirmButton
-                title="Enable this application?"
+                title="Turn on this product?"
                 confirm={
                   isProduction
-                    ? 'End-user traffic starts flowing again immediately. This takes one of the workspace\u2019s production slots and will be refused if none is free.'
-                    : 'End-user traffic starts flowing again immediately.'
+                    ? 'Customer requests are accepted again straight away. This takes one of the workspace\u2019s production slots and is refused if none is free.'
+                    : 'Customer requests are accepted again straight away.'
                 }
-                confirmLabel="Enable"
+                confirmLabel="Turn on"
                 variant="subtle"
               >
-                Enable application
+                Turn on product
               </ConfirmButton>
             </ActionForm>
           ) : (
@@ -423,10 +419,10 @@ export default async function SettingsPage({
               />
               <TypedConfirmButton
                 expected={app.name}
-                title="Disable this application?"
-                description="Every end-user request will be refused until you enable it again. Sign-in, billing, the hosted portal and all outbound email and webhooks stop. No data is deleted and no session is revoked."
-                triggerLabel="Disable application"
-                confirmLabel="Disable"
+                title="Turn off this product?"
+                description="Every customer request will be refused until you turn it on again. Sign-in, billing, the hosted portal and all outbound email and webhooks stop. No data is deleted and no session is revoked."
+                triggerLabel="Turn off product"
+                confirmLabel="Turn off"
                 triggerClassName={dangerButtonClass('sm')}
               />
             </ActionForm>

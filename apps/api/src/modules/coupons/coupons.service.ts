@@ -168,7 +168,7 @@ function currencyNotCovered(coupon: CouponRecord, displayCode: string, charged: 
       fallbackFrom === undefined
         ? `${refusal[0]!.toUpperCase()}${refusal.slice(1)}.`
         : `Prices in ${fallbackFrom} cannot be charged yet, so this purchase is charged in ${charged}, and ${refusal}.`,
-    fix: `Check out without \`couponCode\` to pay the full price in ${charged}, or use a code that works in ${charged}. Nothing was discounted or converted. The operator can make this code work in ${charged} by ${remedy} (Panel → Application → Coupons, or PATCH /api/v1/tenant/applications/:id/coupons/:code).`,
+    fix: `Check out without \`couponCode\` to pay the full price in ${charged}, or use a code that works in ${charged}. Nothing was discounted or converted. The operator can make this code work in ${charged} by ${remedy} (Panel → your product → Products and pricing → Coupons, or PATCH /api/v1/tenant/applications/:id/coupons/:code).`,
     details: { chargedCurrency: charged, requestedCurrency: fallbackFrom ?? null },
   });
 }

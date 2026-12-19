@@ -1,7 +1,7 @@
-# Full Rekey stack — postgres + redis + api + panel + portal.
+# Full Rekey stack: postgres + redis + minio + api + panel + portal.
 #
 # The api/panel/portal services are behind the `full` profile, so:
-#   - `docker compose up -d`                  → just postgres + redis (local dev:
+#   - `docker compose up -d`                  → just postgres + redis + minio (local dev:
 #                                                run the apps from your shell)
 #   - `docker compose --profile full up -d`   → the whole stack
 #
@@ -87,6 +87,59 @@ services:
       timeout: 5s
       retries: 10
 
+  # S3-compatible storage for release installers (docs/releases.md, "Managed
+  # storage"), so uploading an installer works without a bucket of your own.
+  # Community build of MinIO (MinIO stopped publishing images), pinned by digest.
+  # To use R2 or AWS S3 instead, point RELEASE_STORAGE_* in .env at that bucket.
+  # The keys default to the throwaway ones in .env.example; change both before
+  # publishing this port with BIND_ADDRESS.
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: ${RELEASE_STORAGE_S3_ACCESS_KEY_ID:-rekey-local-test-key}
+      MINIO_ROOT_PASSWORD: ${RELEASE_STORAGE_S3_SECRET_ACCESS_KEY:-rekey-local-test-secret}
+      # The panel uploads straight from the browser.
+      MINIO_API_CORS_ALLOW_ORIGIN: ${PANEL_URL:-http://localhost:3031}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:9000:9000"
+    volumes:
+      - rekey_minio:/data
+    networks:
+      default:
+        # The API signs every link for the address it calls, so the browser and
+        # the api container need one name for MinIO. In the container this alias
+        # answers; in a browser any *.localhost name is this machine.
+        aliases: [minio.localhost]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: creates the private installer bucket and the public-read
+  # manifest bucket, then exits. Safe to run again.
+  minio-init:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    depends_on:
+      minio: { condition: service_healthy }
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mc alias set local http://minio:9000 "$$KEY" "$$SECRET" &&
+        mc mb --ignore-existing "local/$$BUCKET" "local/$$MANIFESTS" &&
+        mc anonymous set download "local/$$MANIFESTS"
+    environment:
+      KEY: ${RELEASE_STORAGE_S3_ACCESS_KEY_ID:-rekey-local-test-key}
+      SECRET: ${RELEASE_STORAGE_S3_SECRET_ACCESS_KEY:-rekey-local-test-secret}
+      BUCKET: ${RELEASE_STORAGE_S3_BUCKET:-rekey-installers}
+      MANIFESTS: ${RELEASE_STORAGE_MANIFEST_BUCKET:-rekey-manifests}
+
   api:
     profiles: ["full"]    # only starts with `docker compose --profile full up`
     logging:
@@ -160,6 +213,9 @@ services:
       WORKSPACE_CREATION: ${WORKSPACE_CREATION:-open}
       # Operator MCP server (agent read + operate). On by default; false to disable.
       OPERATOR_MCP_ENABLED: ${OPERATOR_MCP_ENABLED:-true}
+      # Deployment-wide rollups under /api/v1/admin/metrics (overview, services,
+      # locked-accounts and the like). Off unless "true".
+      ADMIN_DEPLOYMENT_METRICS_ENABLED: ${ADMIN_DEPLOYMENT_METRICS_ENABLED:-}
       # RFC 7591 dynamic client registration on the OPERATOR MCP authorization
       # server: open (default) | disabled. Open is what lets Claude Desktop /
       # Claude Code / Cursor connect without you hand-registering a client, and
@@ -177,7 +233,17 @@ services:
       # TRUSTED_PROXIES=false: the panel forwards whatever X-Forwarded-For it
       # was sent, and with no proxy of yours in between, the client wrote it.
       # docs/rate-limits.md.
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${REKEY_PANEL_EDGE_IP:-10.203.53.10},${REKEY_PORTAL_EDGE_IP:-10.203.53.11}}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${REKEY_PANEL_EDGE_IP:-10.203.53.10},${REKEY_PORTAL_EDGE_IP:-10.203.53.11},${REKEY_SUPPORT_EDGE_IP:-10.203.53.12}}
+      # Installer storage: the minio service above, when .env turns it on.
+      # localhost inside this container is the container, so the API reaches
+      # MinIO by its alias, which a browser on this machine also resolves.
+      RELEASE_STORAGE_S3_ENDPOINT: ${RELEASE_STORAGE_S3_ENDPOINT:+http://minio.localhost:9000}
+      RELEASE_STORAGE_S3_BUCKET: ${RELEASE_STORAGE_S3_BUCKET:-}
+      RELEASE_STORAGE_S3_REGION: ${RELEASE_STORAGE_S3_REGION:-}
+      RELEASE_STORAGE_S3_ACCESS_KEY_ID: ${RELEASE_STORAGE_S3_ACCESS_KEY_ID:-}
+      RELEASE_STORAGE_S3_SECRET_ACCESS_KEY: ${RELEASE_STORAGE_S3_SECRET_ACCESS_KEY:-}
+      RELEASE_STORAGE_MANIFEST_BUCKET: ${RELEASE_STORAGE_MANIFEST_BUCKET:-}
+      RELEASE_STORAGE_MANIFEST_PUBLIC_URL: ${RELEASE_STORAGE_MANIFEST_PUBLIC_URL:-}
     networks: [default, rekey-edge]
     ports:
       # Loopback by default, like postgres and redis above — but for a
@@ -230,6 +296,8 @@ services:
       # Optional. Sent to the API as X-Rekey-Caller-Secret so it can believe the
       # client IP the panel forwards; must match the API's value.
       INTERNAL_CALLER_SECRET: ${INTERNAL_CALLER_SECRET:-}
+      # Where the Support team page says each Application's support portal is.
+      SUPPORT_PORTAL_URL: ${SUPPORT_PORTAL_URL:-http://localhost:3051}
     # A fixed address on the rekey-edge network, so the API can trust exactly
     # this container's X-Forwarded-For (TRUSTED_PROXIES above) and nothing
     # else. The panel only talks to the API, so it needs no other network.
@@ -274,9 +342,44 @@ services:
       # Loopback by default — see the api service above.
       - "${BIND_ADDRESS:-127.0.0.1}:3050:3050"
 
+  # Support portal: where a support team looks a customer up and helps them.
+  # Switch it on per Application in Panel → Application → Support team, then
+  # visit http://localhost:3051/<slug>. See docs/support-portal.md.
+  support:
+    profiles: ["full"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    build:
+      context: .
+      target: support-runtime
+    image: rekey-support:local
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      REKEY_URL: http://api:3030
+      # Published directly (no proxy in front), so no forwarded header is
+      # believed and the portal reports the socket address to the API.
+      SUPPORT_TRUSTED_PROXIES: ${SUPPORT_TRUSTED_PROXIES:-0}
+      # Optional. The panel's public address. With it the portal links an
+      # agent to the panel's Account, Security page, where two-factor sign-in
+      # and passkeys are set up; without it the portal says so in words.
+      PANEL_URL: ${PANEL_URL:-http://localhost:3031}
+      # Optional. Sent to the API as X-Rekey-Caller-Secret; must match the
+      # api service's value.
+      INTERNAL_CALLER_SECRET: ${INTERNAL_CALLER_SECRET:-}
+    networks:
+      rekey-edge:
+        ipv4_address: ${REKEY_SUPPORT_EDGE_IP:-10.203.53.12}
+    ports:
+      # Loopback by default — see the api service above.
+      - "${BIND_ADDRESS:-127.0.0.1}:3051:3051"
+
 volumes:
   rekey_postgres:
   rekey_valkey:
+  rekey_minio:
 
 networks:
   # The panel and portal network (see TRUSTED_PROXIES on the api service). A

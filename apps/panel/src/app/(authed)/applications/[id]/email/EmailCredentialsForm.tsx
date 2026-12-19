@@ -1,5 +1,6 @@
 'use client';
 
+import { keepSelectDefault } from '@/lib/select-default';
 import * as React from 'react';
 import { ActionForm } from '@/components/ActionForm';
 import { StickyFormFooter } from '@/components/StickyFormFooter';
@@ -31,7 +32,7 @@ export function EmailCredentialsForm({
     <ActionForm action={action} className="space-y-4">
       <label className="block space-y-1.5 max-w-xs">
         <span className="text-sm font-medium">Provider</span>
-        <select
+        <select ref={keepSelectDefault(provider)}
           name="provider"
           value={provider}
           onChange={(e) => setProvider(e.target.value as Provider)}

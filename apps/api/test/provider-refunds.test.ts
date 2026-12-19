@@ -20,6 +20,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RealStripeProvider } from '../src/modules/billing/providers/stripe-real.js';
 import { RealPaypalProvider } from '../src/modules/billing/providers/paypal.js';
 import { RealRazorpayProvider } from '../src/modules/billing/providers/razorpay.js';
+import { RealTebexProvider } from '../src/modules/billing/providers/tebex.js';
+import { RealDodoProvider } from '../src/modules/billing/providers/dodo.js';
 import { ExternalBillingProvider } from '../src/modules/billing/providers/external.js';
 import { getModule, registryNames } from '../src/modules/billing/providers/registry.js';
 import type { RefundPaymentInput } from '../src/modules/billing/providers/types.js';
@@ -51,7 +53,11 @@ describe('capability declaration matches implementation', () => {
           ? new RealPaypalProvider({ clientId: 'c', clientSecret: 's', webhookId: 'w' }, 'test')
           : name === 'external'
             ? new ExternalBillingProvider()
-            : new RealRazorpayProvider({ keyId: 'rzp_test_x', keySecret: 'k', webhookSecret: 'w' });
+            : name === 'dodo'
+              ? new RealDodoProvider({ apiKey: 'k', webhookSecret: 'whsec_x' }, 'test')
+            : name === 'tebex'
+              ? new RealTebexProvider({ projectId: 'p', privateKey: 'k', publicToken: 'abcd-x', webhookSecret: 'w' })
+              : new RealRazorpayProvider({ keyId: 'rzp_test_x', keySecret: 'k', webhookSecret: 'w' });
     const refundPayment = (impl as { refundPayment?: unknown }).refundPayment;
     expect(typeof refundPayment === 'function').toBe(Boolean(mod!.capabilities.refunds));
   });

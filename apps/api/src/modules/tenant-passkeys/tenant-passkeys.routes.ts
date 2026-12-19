@@ -75,9 +75,13 @@ function deviceContext(req: { headers: Record<string, unknown>; ip: string }): {
 export async function tenantPasskeysAuthenticatedRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireTenantSession);
 
+  // Every route here is `supportSurface: 'self'`: a passkey counts as the
+  // second factor an Application may require of its support agents.
+
   app.get(
     '/passkeys',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Passkeys'],
         security: [{ tenantSession: [] }],
@@ -121,7 +125,7 @@ export async function tenantPasskeysAuthenticatedRoutes(app: FastifyInstance): P
       // a current authenticator code, deliberately either, unlike the MFA
       // routes, because enrolment ADDS a credential rather than removing the
       // one being proved.
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       preValidation: async (req) => {
         if (req.body === undefined || req.body === null) req.body = {};
       },
@@ -195,6 +199,7 @@ export async function tenantPasskeysAuthenticatedRoutes(app: FastifyInstance): P
   app.post(
     '/passkeys/register/complete',
     {
+      config: { supportSurface: 'self' },
       bodyLimit: WEBAUTHN_BODY_LIMIT,
       // No step-up here, and that is not an oversight: it happened at
       // /register/start and `consumeChallenge` binds this call to that
@@ -242,6 +247,7 @@ export async function tenantPasskeysAuthenticatedRoutes(app: FastifyInstance): P
   app.delete(
     '/passkeys/:id',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Passkeys'],
         security: [{ tenantSession: [] }],

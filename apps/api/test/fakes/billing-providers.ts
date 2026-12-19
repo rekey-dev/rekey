@@ -21,6 +21,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { discountUnsupported } from '../../src/modules/billing/providers/discount.js';
 import { RekeyError } from '../../src/lib/error.js';
 import { ExternalBillingProvider } from '../../src/modules/billing/providers/external.js';
+import { RealTebexProvider } from '../../src/modules/billing/providers/tebex.js';
+import { RealDodoProvider } from '../../src/modules/billing/providers/dodo.js';
 import type {
   PricedPlan,
   BillingProvider,
@@ -315,11 +317,29 @@ export const fakeStripe = new FakeStripeProvider();
 export const fakePaypal = new FakePaypalProvider();
 export const fakeRazorpay = new FakeRazorpayProvider();
 
+export const TEBEX_TEST_CREDENTIALS = {
+  projectId: '1000001',
+  privateKey: 'tebex_private_ci',
+  publicToken: 'abcd-ci',
+  webhookSecret: 'tebex_whsec_ci',
+} as const;
+
+export const DODO_TEST_CREDENTIALS = {
+  apiKey: 'dodo_test_key_ci',
+  webhookSecret: 'whsec_ZG9kby13ZWJob29rLXNlY3JldC1mb3ItY2ktcnVucyE=',
+} as const;
+
 export function fakeProviderFor(name: string): BillingProvider {
   if (name === 'paypal') return fakePaypal;
   if (name === 'razorpay') return fakeRazorpay;
   // Not faked: the real one dials nobody, and what a test wants from it is
   // exactly its refusals.
   if (name === 'external') return new ExternalBillingProvider();
+  // The real one: a test that configures Tebex stubs `fetch` and asserts on
+  // what would have been sent. Falling through to the Stripe fake would hide
+  // every Tebex refusal.
+  if (name === 'tebex') return new RealTebexProvider(TEBEX_TEST_CREDENTIALS);
+  // The real one in test mode, for the same reason: a test stubs `fetch`.
+  if (name === 'dodo') return new RealDodoProvider(DODO_TEST_CREDENTIALS, 'test');
   return fakeStripe;
 }

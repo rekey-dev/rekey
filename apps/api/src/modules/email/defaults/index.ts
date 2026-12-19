@@ -41,6 +41,7 @@ const heading = (text: string): EmailBlock => ({ kind: 'heading', text });
 const p = (html: string): EmailBlock => ({ kind: 'paragraph', html });
 const note = (html: string): EmailBlock => ({ kind: 'note', html });
 const alert = (html: string): EmailBlock => ({ kind: 'alert', html });
+const code = (html: string): EmailBlock => ({ kind: 'code', html });
 const button = (hrefVar: string, label: string): EmailBlock => ({ kind: 'button', hrefVar, label });
 const divider: EmailBlock = { kind: 'divider' };
 
@@ -60,7 +61,7 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     preheader: 'Use this link to choose a new password. It expires in an hour.',
     blocks: [
       heading('Reset your password'),
-      p(`Someone asked to reset the password for the ${n.html} account <strong>{{userEmail}}</strong>. Choose a new one with the button below.`),
+      p(`Someone asked to reset the password for the ${n.html} account <strong>{{userEmail}}</strong>. Choose a new one below.`),
       button('resetUrl', 'Reset password'),
       note('This link expires at {{expiresAt}}.'),
       divider,
@@ -95,11 +96,12 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     reason: `someone asked to sign in to ${n.html} with this email address.`,
   }),
   workspace_invitation: (n) => ({
-    subject: `{{inviterName}} invited you to {{workspaceName}} on ${n.text}`,
-    preheader: 'Accept the invitation to join the {{workspaceName}} workspace.',
+    subject: `{{inviterName}} invited you to {{invitationTitle}} on ${n.text}`,
+    preheader: 'Accept the invitation to join {{invitationTitle}}.',
     blocks: [
-      heading('Join {{workspaceName}}'),
-      p(`<strong>{{inviterName}}</strong> invited you to join the <strong>{{workspaceName}}</strong> workspace on ${n.html}.`),
+      heading('Join {{invitationTitle}}'),
+      p('<strong>{{inviterName}}</strong> {{invitationSummary}}'),
+      p('{{nextStep}}'),
       button('inviteUrl', 'Accept invitation'),
       note('This invitation was sent to {{inviteeEmail}} and expires at {{expiresAt}}.'),
       divider,
@@ -125,7 +127,7 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     preheader: 'Your account is ready.',
     blocks: [
       heading(`Welcome to ${n.html}`),
-      p('Thanks for signing up. Your account for <strong>{{userEmail}}</strong> is ready to use.'),
+      p('Your account for <strong>{{userEmail}}</strong> is ready.'),
       button('appUrl', 'Get started'),
     ],
     reason: `you signed up for ${n.html} with this email address.`,
@@ -241,7 +243,7 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     blocks: [
       heading('Your code'),
       p(`Someone signed in to the ${n.html} account <strong>{{userEmail}}</strong> asked for a code to {{action}}. Enter this code on the page that asked for it:`),
-      p('<strong>{{code}}</strong>'),
+      code('{{code}}'),
       note('This code expires at {{expiresAt}} and works once. Never share it: nobody from support will ask for it.'),
       divider,
       alert(`<strong>Didn't ask for this?</strong> Someone else may be signed in to your account. Without this code they cannot {{action}}. Sign out everywhere from your account's security settings, and change your password if you have one.`),
@@ -289,7 +291,7 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     preheader: 'Update your payment method to keep your {{planName}} subscription.',
     blocks: [
       heading("Your payment didn't go through"),
-      p(`We couldn't collect the payment for your ${n.html} subscription. We'll try again automatically, but please check that your payment method is up to date and has enough funds.`),
+      p(`We couldn't collect the payment for your ${n.html} subscription. We'll retry automatically. Check that your payment method is up to date and has enough funds.`),
       {
         kind: 'details',
         rows: [

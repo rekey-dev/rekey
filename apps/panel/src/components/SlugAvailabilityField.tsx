@@ -26,9 +26,10 @@
  *   by itself the moment the check comes back clean, and the wait is stated.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 
-type Status = 'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'error';
+export type Status = 'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'error';
 
 // Two spellings of one pattern, and they must keep accepting the same strings.
 // The hyphen is escaped in SLUG_PATTERN because that string becomes the HTML
@@ -44,9 +45,9 @@ const STATUS_ID = 'slug-availability-status';
 const BLOCK_ID = 'slug-blocking-message';
 
 const TAKEN_MSG = (v: string): string =>
-  `“${v}” is already taken. Slugs are globally unique, so pick another.`;
+  `“${v}” is taken. Each short name is used only once across Rekey, so pick another.`;
 const INVALID_MSG =
-  'The slug must be lowercase letters, digits and hyphens, 2–40 characters, starting and ending alphanumeric.';
+  'Use 2 to 40 lowercase letters, digits and hyphens, starting and ending with a letter or digit.';
 
 /**
  * Name → slug. Lowercase, strip diacritics, runs of non-alphanumerics become a
@@ -64,12 +65,35 @@ export function slugify(name: string): string {
     .replace(/-+$/, '');
 }
 
+/**
+ * Whether the collapsed field shows its value as text. It opens for anything
+ * the operator has to act on: a value the API will refuse, a blocked submit,
+ * or a name that produced no short name at all (one with no Latin letters or
+ * digits), since a hidden input cannot be corrected.
+ *
+ * @example
+ * slugFieldFolded({ collapsed: true, editing: false, status: 'taken', blocked: false, nameTyped: true, value: 'acme' }); // false
+ */
+export function slugFieldFolded(s: {
+  collapsed: boolean;
+  editing: boolean;
+  status: Status;
+  blocked: boolean;
+  nameTyped: boolean;
+  value: string;
+}): boolean {
+  const refused = s.status === 'taken' || s.status === 'invalid';
+  const nothingDerived = s.nameTyped && s.value === '';
+  return s.collapsed && !s.editing && !refused && !s.blocked && !nothingDerived;
+}
+
 export function SlugAvailabilityField({
   name = 'slug',
   placeholder,
   inputClassName,
   submitName,
   deriveFrom = 'name',
+  collapsed = false,
 }: {
   name?: string;
   placeholder?: string;
@@ -82,6 +106,8 @@ export function SlugAvailabilityField({
   submitName?: string;
   /** `name` attribute of the text input to derive the slug from. */
   deriveFrom?: string;
+  /** Show the derived value as text with a Change control until it is edited or refused. */
+  collapsed?: boolean;
 }): React.JSX.Element {
   const [value, setValue] = React.useState('');
   const [status, setStatus] = React.useState<Status>('idle');
@@ -91,6 +117,8 @@ export function SlugAvailabilityField({
   const [blockedReason, setBlockedReason] = React.useState<string | null>(null);
   /** A submit is waiting for the in-flight availability check to land. */
   const [submitPending, setSubmitPending] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
+  const [nameTyped, setNameTyped] = React.useState(false);
 
   const inputRef = React.useRef<HTMLInputElement>(null);
   const seqRef = React.useRef(0);
@@ -118,6 +146,7 @@ export function SlugAvailabilityField({
     if (!(source instanceof HTMLInputElement)) return;
 
     const sync = (): void => {
+      setNameTyped(source.value.trim() !== '');
       if (touched) return;
       setValue(slugify(source.value));
       setBlockedReason(null);
@@ -183,7 +212,7 @@ export function SlugAvailabilityField({
 
       if (current.trim() === '') {
         e.preventDefault();
-        setBlockedReason('A slug is required. It becomes part of your API keys and webhook URLs.');
+        setBlockedReason('A short name is required. It becomes part of your publishable key and webhook addresses.');
         inputRef.current?.focus();
         return;
       }
@@ -208,9 +237,36 @@ export function SlugAvailabilityField({
   }, [status]);
 
   const invalid = status === 'taken' || status === 'invalid';
+  const folded = slugFieldFolded({ collapsed, editing, status, blocked: blockedReason !== null, nameTyped, value });
+
+  // After the render that reveals the input; before it, the input is `display: none` and cannot take focus.
+  React.useEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  const statusLine = <SlugStatus status={status} value={value} folded={folded} />;
 
   return (
     <>
+      {folded && (
+        <span className="flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-[var(--color-muted-fg)]">
+          {value === '' ? (
+            <span id={STATUS_ID}>Filled in from the name.</span>
+          ) : (
+            <>
+              <code className="font-mono text-[var(--color-fg)]">{value}</code>
+              {statusLine}
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="rounded font-medium text-[var(--color-primary)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+          >
+            Change
+          </button>
+        </span>
+      )}
       <input
         ref={inputRef}
         type="text"
@@ -227,11 +283,11 @@ export function SlugAvailabilityField({
           // Clearing the field re-links it to the name.
           setTouched(next !== '');
         }}
-        className={inputClassName}
+        className={folded ? 'hidden' : inputClassName}
         aria-invalid={invalid || undefined}
         aria-describedby={blockedReason ? `${STATUS_ID} ${BLOCK_ID}` : STATUS_ID}
       />
-      <SlugStatus status={status} value={value} derived={!touched && value !== ''} />
+      {!folded && statusLine}
       {blockedReason && (
         <span id={BLOCK_ID} role="alert" className="block text-xs text-red-600 dark:text-red-400">
           {blockedReason}
@@ -239,7 +295,7 @@ export function SlugAvailabilityField({
       )}
       {submitPending && (
         <span role="status" aria-live="polite" className="block text-xs text-[var(--color-muted-fg)]">
-          Checking the slug, then creating…
+          Checking the short name, then creating…
         </span>
       )}
     </>
@@ -249,17 +305,17 @@ export function SlugAvailabilityField({
 function SlugStatus({
   status,
   value,
-  derived,
+  folded,
 }: {
   status: Status;
   value: string;
-  derived: boolean;
+  folded: boolean;
 }): React.JSX.Element {
-  const common = 'block text-xs';
+  const common = folded ? 'text-xs' : 'block text-xs';
   if (value.length === 0) {
     return (
       <span id={STATUS_ID} className={`${common} text-[var(--color-muted-fg)]`}>
-        URL-safe identifier, used in API keys (<code className="font-mono">rp_live_…_…</code>) and webhook URLs. Cannot be changed later.
+        Part of your publishable key and webhook addresses. It cannot be changed later.
       </span>
     );
   }
@@ -273,28 +329,25 @@ function SlugStatus({
     case 'available':
       return (
         <span id={STATUS_ID} role="status" aria-live="polite" className={`${common} text-green-600 dark:text-green-400`}>
-          ✓ <code className="font-mono">{value}</code> is available
-          {derived && (
-            <span className="text-[var(--color-muted-fg)]"> (from the name; edit to change)</span>
-          )}
+          <Icon name="check" size={14} className="inline align-[-2px]" /> {folded ? 'Available' : <><code className="font-mono">{value}</code> is available</>}
         </span>
       );
     case 'taken':
       return (
         <span id={STATUS_ID} role="alert" className={`${common} text-red-600 dark:text-red-400`}>
-          × <code className="font-mono">{value}</code> is already taken (slugs are globally unique)
+          <Icon name="x" size={14} className="inline align-[-2px]" /> <code className="font-mono">{value}</code> is taken. Each short name is used only once across Rekey.
         </span>
       );
     case 'invalid':
       return (
         <span id={STATUS_ID} role="alert" className={`${common} text-red-600 dark:text-red-400`}>
-          × Must be lowercase letters, digits, hyphens. Edges alphanumeric. 2–40 chars.
+          <Icon name="x" size={14} className="inline align-[-2px]" /> Use 2 to 40 lowercase letters, digits and hyphens, starting and ending with a letter or digit.
         </span>
       );
     case 'error':
       return (
         <span id={STATUS_ID} role="status" aria-live="polite" className={`${common} text-amber-700 dark:text-amber-400`}>
-          ! Couldn't reach the server. Submit will revalidate.
+          ! Could not check it now. It is checked again when you create the product.
         </span>
       );
     default:

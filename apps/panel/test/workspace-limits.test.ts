@@ -133,4 +133,28 @@ describe('WorkspaceLimits', () => {
     // is noise, and implies a constraint that is not there.
     expect(text(uncapped)).not.toContain('cannot be changed from the panel');
   });
+
+  describe('installer storage', () => {
+    it('writes bytes as sizes and meters them against the workspace limit', () => {
+      const html = render({
+        limits: { maxReleaseStorageBytes: 10 * 1024 ** 3 },
+        usage: { productionApps: 1, activeEndUsers: 4, contacts: 0, contactLists: 0, releaseStorageBytes: 9.5 * 1024 ** 3 },
+      });
+      expect(text(html)).toContain('Installer storage');
+      expect(text(html)).toContain('9.5 GiB of 10.0 GiB');
+      expect(html).toContain('aria-label="9.5 GiB of 10.0 GiB used"');
+      // Within the last tenth: the warning tone, not the ordinary one.
+      expect(html).toContain('bg-amber-500');
+      expect(meterWidths(html)).toEqual(['95%']);
+    });
+
+    it('shows stored bytes with no limit, and nothing at all for a workspace that stores none', () => {
+      const unlimited = render({ limits: {}, usage: { productionApps: 1, activeEndUsers: 4, contacts: 0, contactLists: 0, releaseStorageBytes: 2048 } });
+      expect(text(unlimited)).toContain('2.0 KiB · no limit');
+      const unused = render({ limits: {}, usage: { productionApps: 1, activeEndUsers: 4, contacts: 0, contactLists: 0, releaseStorageBytes: 0 } });
+      expect(text(unused)).not.toContain('Installer storage');
+      const older = render({ limits: {}, usage: { productionApps: 1, activeEndUsers: 4, contacts: 0, contactLists: 0 } });
+      expect(text(older)).not.toContain('Installer storage');
+    });
+  });
 });

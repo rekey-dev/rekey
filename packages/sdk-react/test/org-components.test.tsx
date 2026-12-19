@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import {
   OrganizationSwitcher,
   CreateOrganization,
@@ -125,6 +125,25 @@ describe('<OrganizationProfile> — viewer role gating', () => {
     expect(container.querySelector('input[name="endUserId"]')).not.toBeNull();
   });
 
+  it('asks before removing a member, and keeps the form from posting when the owner says no', () => {
+    const remove = vi.fn();
+    render(
+      <OrganizationProfile
+        organization={{ id: 'org_1', name: 'Acme' }}
+        members={members}
+        viewerRole="OWNER"
+        removeAction={remove}
+      />,
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const button = screen.getByRole('button', { name: 'Remove member@x.com' });
+    expect(fireEvent.click(button)).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Remove member@x.com from Acme?'));
+    confirm.mockReturnValue(true);
+    expect(fireEvent.click(button)).toBe(true);
+    confirm.mockRestore();
+  });
+
   it('posts endUserId — the END-USER id, not the membership row id', () => {
     // The regression this guards: `<input name="endUserId" value={m.id} />`.
     // Asserting the field EXISTS (the test above) passes either way; only the
@@ -224,6 +243,6 @@ describe('<OrganizationProfile> — viewer role gating', () => {
     expect(screen.getByRole('combobox', { name: /role for member@x\.com/i })).not.toBeNull();
     // Invite controls are labelled.
     expect(screen.getByRole('combobox', { name: /invite role/i })).not.toBeNull();
-    expect(screen.getByRole('textbox', { name: /invite teammate by email/i })).not.toBeNull();
+    expect(screen.getByRole('textbox', { name: /invite a member by email/i })).not.toBeNull();
   });
 });

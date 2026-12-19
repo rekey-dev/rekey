@@ -10,7 +10,7 @@
  * Three caches live here, with one invalidation path:
  *
  *   auth     (operator, workspace, session) → operator row, session live,
- *            membership (id, role, scopes). Read by `requireTenantSession`.
+ *            membership (id, role, kind, scopes). Read by `requireTenantSession`.
  *   grants   membership id → per-application grants + the legacy flag. Read
  *            by `resolveGrantSet` in `access-context.ts`.
  *   app      application id → workspace id. Immutable: nothing moves an
@@ -59,7 +59,7 @@
  *     revokeSessionForTenantUser           DELETE /tenant/auth/sessions/:id
  *     revokeTenantRefreshToken             sign-out of this session
  *   modules/tenant-workspaces/tenant-workspaces.service.ts
- *     removeMember, changeMemberRole, setMemberScopes,
+ *     removeMember, changeMemberRole, setMemberKind, setMemberScopes,
  *     setMemberGrant, removeMemberGrant
  *   modules/tenant-auth/tenant-auth.service.ts
  *     findOrCreateOAuthOperator (emailVerified upgrade)
@@ -71,7 +71,7 @@
  * workspace or an operator today; whoever adds that must invalidate here.
  */
 
-import type { TenantRole, ApplicationGrantRole, TenantUser } from '@prisma/client';
+import type { TenantRole, TenantMembershipKind, ApplicationGrantRole, TenantUser } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { getRedis } from './redis.js';
 import { env } from '../config/env.js';
@@ -91,6 +91,8 @@ export type CachedOperator = Omit<TenantUser, 'passwordHash'>;
 export interface CachedMembership {
   id: string;
   role: TenantRole;
+  /** Read by `refuseSupportMembership` on every request, so it rides here. */
+  kind: TenantMembershipKind;
   scopesRestricted: boolean;
   scopes: string[];
 }

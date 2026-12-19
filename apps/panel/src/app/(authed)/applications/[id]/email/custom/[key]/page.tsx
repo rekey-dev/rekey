@@ -24,6 +24,7 @@ import { Badge } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
+import { MoreOptions } from '@/components/MoreOptions';
 import { Button } from '@/components/Button';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ApiErrorText } from '@/components/api-error';
@@ -62,8 +63,8 @@ const ERR: Record<string, string> = {
   EMAIL_RATE_LIMITED: 'A send limit is reached. Try again later.',
   EMAIL_TEMPLATE_NOT_FOUND: 'This template no longer exists.',
   VALIDATION_ERROR: 'A field did not pass validation.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this Application.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this product.',
 };
 
 function paths(applicationId: string, key: string): { page: string; api: string } {
@@ -187,7 +188,7 @@ export default async function CustomTemplatePage({
   if (!template) {
     return (
       <Card className="space-y-2">
-        <p className="text-sm">No custom template with the key {key} in this Application.</p>
+        <p className="text-sm">No custom template with the key {key} in this product.</p>
         <Link href={`/applications/${id}/email/custom`} className="text-sm text-[var(--color-primary)] hover:underline">
           Back to custom templates
         </Link>
@@ -276,7 +277,7 @@ export default async function CustomTemplatePage({
           action={saveDetails.bind(null, id, key)}
           className="space-y-4"
         >
-          <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid items-start gap-3 sm:grid-cols-2">
             <Field label="Name" required>
               <input name="name" required maxLength={120} defaultValue={template.name} className={inputCls} />
             </Field>
@@ -286,38 +287,52 @@ export default async function CustomTemplatePage({
                 <option value="critical">Critical</option>
               </select>
             </Field>
-            <Field
-              label="Unsubscribe topic"
-              hint="Notification mail only. Unsubscribing leaves every template with this topic. Leave empty to use the key."
-            >
-              <input
-                name="topic"
-                maxLength={64}
-                pattern="[a-z][a-z0-9_]{2,63}"
-                placeholder={key}
-                defaultValue={template.topic === key ? '' : template.topic}
-                className={`${inputCls} font-mono`}
-              />
-            </Field>
-            <Field
-              label="From name"
-              hint={`Optional. The address is always ${settings?.fromAddress ?? "your Application's From address"}.`}
-            >
-              <input name="fromName" maxLength={120} defaultValue={template.fromName ?? ''} className={inputCls} />
-            </Field>
           </div>
-          <Field label="Link domains" hint="Hostnames that link variables may point at, one per line. Exact match, https only.">
-            <textarea
-              name="linkDomains"
-              rows={2}
-              defaultValue={template.linkDomains.join('\n')}
-              className={`${inputCls} font-mono`}
-            />
-          </Field>
           <div className="space-y-1">
             <span className="text-xs font-medium">Variables</span>
             <VariableSchemaEditor initial={template.variableSchema} />
           </div>
+          <MoreOptions
+            form="email-template-edit"
+            summary="Unsubscribe topic, from name, link domains"
+            mustOpen={
+              template.topic !== key ||
+              Boolean(template.fromName) ||
+              template.linkDomains.length > 0 ||
+              error === 'bad-domains' ||
+              error === 'VALIDATION_ERROR'
+            }
+          >
+            <div className="grid items-start gap-3 sm:grid-cols-2">
+              <Field
+                label="Unsubscribe topic"
+                hint="Notification mail only. Unsubscribing leaves every template with this topic. Leave empty to use the key."
+              >
+                <input
+                  name="topic"
+                  maxLength={64}
+                  pattern="[a-z][a-z0-9_]{2,63}"
+                  placeholder={key}
+                  defaultValue={template.topic === key ? '' : template.topic}
+                  className={`${inputCls} font-mono`}
+                />
+              </Field>
+              <Field
+                label="From name"
+                hint={`Optional. The address is always ${settings?.fromAddress ?? "your product's From address"}.`}
+              >
+                <input name="fromName" maxLength={120} defaultValue={template.fromName ?? ''} className={inputCls} />
+              </Field>
+            </div>
+            <Field label="Link domains" hint="Hostnames that link variables may point at, one per line. Exact match, https only.">
+              <textarea
+                name="linkDomains"
+                rows={2}
+                defaultValue={template.linkDomains.join('\n')}
+                className={`${inputCls} font-mono`}
+              />
+            </Field>
+          </MoreOptions>
           <SubmitButton pendingLabel="Saving…">Save details</SubmitButton>
         </ActionForm>
       </Card>
@@ -385,7 +400,7 @@ export default async function CustomTemplatePage({
           <header>
             <h3 className="text-base font-semibold">Send a test</h3>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Sends the draft with sample values to your own address, through this Application's provider.
+              Sends the draft with sample values to your own address, through this product's provider.
               Counts toward the send limits.
             </p>
           </header>

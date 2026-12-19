@@ -293,7 +293,7 @@ describe('Tenant limits — maxActiveEndUsers', () => {
     // Both helper applications default to DEVELOPMENT, so productionApps is 0.
     expect(unset.json().data).toEqual({
       limits: {},
-      usage: { activeEndUsers: 0, productionApps: 0, contacts: 0, contactLists: 0 },
+      usage: { activeEndUsers: 0, productionApps: 0, contacts: 0, contactLists: 0, releaseStorageBytes: 0 },
     });
 
     await signUp(appA, 'r1@example.com');
@@ -312,7 +312,7 @@ describe('Tenant limits — maxActiveEndUsers', () => {
     });
     expect(set.json().data).toEqual({
       limits: { maxActiveEndUsers: 10 },
-      usage: { activeEndUsers: 2, productionApps: 0, contacts: 1, contactLists: 1 },
+      usage: { activeEndUsers: 2, productionApps: 0, contacts: 1, contactLists: 1, releaseStorageBytes: 0 },
     });
   });
 

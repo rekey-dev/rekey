@@ -29,6 +29,10 @@ const READ_TOOLS = [
   'list_refunds',
   'get_reporting_currency',
   'get_billing_stats',
+  'list_referral_programs',
+  'list_referral_partners',
+  'get_referral_partner_ledger',
+  'get_referral_payable',
 ];
 const WRITE_TOOLS = ['set_plan_price', 'archive_plan_price', 'create_coupon', 'update_coupon', 'set_reporting_currency'];
 
@@ -42,6 +46,10 @@ const MINIMAL_ARGS: Record<string, Record<string, unknown>> = {
   list_refunds: { applicationId: 'app_1', paymentId: 'pay_1' },
   get_reporting_currency: { applicationId: 'app_1' },
   get_billing_stats: { applicationId: 'app_1' },
+  list_referral_programs: { applicationId: 'app_1' },
+  list_referral_partners: { applicationId: 'app_1' },
+  get_referral_partner_ledger: { applicationId: 'app_1', partnerId: 'rp_1' },
+  get_referral_payable: { applicationId: 'app_1' },
   set_plan_price: { applicationId: 'app_1', plan: 'pro', currency: 'INR', amount: 149900 },
   archive_plan_price: { applicationId: 'app_1', plan: 'pro', currency: 'INR' },
   create_coupon: { applicationId: 'app_1', code: 'LAUNCH', discountType: 'PERCENT', basisPoints: 1500 },
@@ -250,6 +258,19 @@ describe('@rekey.dev/mcp billing tools', () => {
       `GET ${APP}/payments/pay_1/refunds?limit=10&offset=0`,
       `GET ${APP}/billing/reporting-currency`,
       `GET ${APP}/billing/stats`,
+    ]);
+  });
+
+  it('the referral tools read programs, filtered partners, a ledger and the payable report', async () => {
+    await call('list_referral_programs', { applicationId: 'app_1', limit: 10 });
+    await call('list_referral_partners', { applicationId: 'app_1', programId: 'prg_1', status: 'APPROVED', offset: 50 });
+    await call('get_referral_partner_ledger', { applicationId: 'app_1', partnerId: 'rp/1' });
+    await call('get_referral_payable', { applicationId: 'app_1' });
+    expect(requests.map((q) => q.key)).toEqual([
+      `GET ${APP}/referrals/programs?limit=10`,
+      `GET ${APP}/referrals/partners?programId=prg_1&status=APPROVED&offset=50`,
+      `GET ${APP}/referrals/partners/rp%2F1/ledger`,
+      `GET ${APP}/referrals/payable`,
     ]);
   });
 

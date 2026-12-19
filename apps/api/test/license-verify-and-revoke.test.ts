@@ -115,4 +115,39 @@ describe('a licence verifies until it is revoked', () => {
     });
     expect((after.json().data as { ok: boolean; reason?: string }).reason).toBe('revoked');
   });
+
+  it("lists one end-user's licenses when asked for them, and the total counts only those", async () => {
+    const b = await bootstrap('licfilter');
+    const other = await app
+      .inject({
+        method: 'POST',
+        url: '/api/v1/auth/sign-up',
+        headers: { authorization: `Bearer ${b.liveKey}` },
+        payload: { email: 'eu-licfilter-other@example.com', password: 'pw-one-two-three' },
+      })
+      .then((r) => r.json().data as { endUser: { id: string } });
+    for (const endUserId of [b.endUserId, other.endUser.id, other.endUser.id]) {
+      const issue = await app.inject({
+        method: 'POST',
+        url: `/api/v1/tenant/applications/${b.applicationId}/licenses`,
+        headers: { authorization: `Bearer ${b.tenantAccess}` },
+        payload: { endUserId, kind: 'PERPETUAL' },
+      });
+      expect(issue.statusCode).toBe(201);
+    }
+
+    const list = async (query: string) => {
+      const r = await app.inject({
+        method: 'GET',
+        url: `/api/v1/tenant/applications/${b.applicationId}/licenses${query}`,
+        headers: { authorization: `Bearer ${b.tenantAccess}` },
+      });
+      expect(r.statusCode).toBe(200);
+      return r.json().data as { items: Array<{ endUserId: string }>; page: { total: number } };
+    };
+    expect((await list('')).page.total).toBe(3);
+    const mine = await list(`?endUserId=${b.endUserId}`);
+    expect(mine.page.total).toBe(1);
+    expect(mine.items.map((l) => l.endUserId)).toEqual([b.endUserId]);
+  });
 });

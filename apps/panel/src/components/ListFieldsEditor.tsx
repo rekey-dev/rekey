@@ -1,5 +1,6 @@
 'use client';
 
+import { keepSelectDefault } from '@/lib/select-default';
 import * as React from 'react';
 import { CONTACT_FIELD_TYPES, type ContactFieldDef, type ContactFieldType } from '@rekey.dev/shared-types';
 import { fieldInputCls } from './Field';
@@ -93,7 +94,7 @@ export function ListFieldsEditor({ initial }: { initial: ReadonlyArray<ContactFi
             onChange={(e) => update(r.id, { label: e.target.value })}
             className={inputCls}
           />
-          <select
+          <select ref={keepSelectDefault(r.type)}
             aria-label="Type"
             value={r.type}
             onChange={(e) => update(r.id, { type: e.target.value as ContactFieldType })}

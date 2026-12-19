@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { api, type BillingStatsRow, type DunningCaseRow, type PaymentRow, getApplication, unlessBusy } from '@/lib/api';
 import { emptyPage, type Page } from '@/lib/paginate';
 import { formatMoney } from '@/lib/format';
@@ -15,7 +16,7 @@ import { currencyFigures, monthlySeries, unverifiedMoney } from '@/lib/revenue';
 import { RevenueChart } from './RevenueChart';
 
 /**
- * Billing overview, the Billing group's landing tab: stat tiles in the
+ * Revenue, the Payments item's landing tab: stat tiles in the
  * reporting currency, unverified money as its own figure, a table with one
  * row per currency, one monthly chart per currency, and the most recent
  * payments. Fed by GET /tenant/applications/:id/billing/stats.
@@ -35,18 +36,19 @@ export default async function BillingOverviewPage({
     return (
       <div className="space-y-5">
         <SectionHeader
-          title="Billing overview"
-          description="Revenue and subscription health for this application."
+          title="Revenue"
+          description="Revenue and subscription health for this product."
         />
         <EmptyState
-          title="Billing is disabled for this application"
-          description="Turn billing on and configure a provider to start selling plans. Revenue stats will appear here."
+          icon={<Icon name="chart-column" size={24} />}
+          title="Billing is off for this product"
+          description="Turn billing on and connect a payment provider to sell plans. Revenue figures show here once payments come in."
           action={
             <Link
               href={`/applications/${id}/billing`}
               className="rounded-md bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-fg)] hover:opacity-90"
             >
-              Go to billing settings
+              Go to Billing setup
             </Link>
           }
         />
@@ -85,10 +87,10 @@ export default async function BillingOverviewPage({
   return (
     <div className="space-y-5">
       <SectionHeader
-        title="Billing overview"
+        title="Revenue"
         description={
           <>
-            Revenue and subscription health for this application, in {reporting} first because that is its{' '}
+            Revenue and subscription health for this product, in {reporting} first because that is its{' '}
             <Link href={`/applications/${id}/billing/settings`} className="underline hover:text-[var(--color-fg)]">
               reporting currency
             </Link>
@@ -104,7 +106,7 @@ export default async function BillingOverviewPage({
             title="Active subscriptions"
             value={stats.activeSubscriptions.toLocaleString()}
             href={`/applications/${id}/plans`}
-            footer={`${stats.newSubscriptionsLast30d} new · ${stats.canceledLast30d} canceled (30d)`}
+            footer={`${stats.newSubscriptionsLast30d} new · ${stats.canceledLast30d} cancelled (30d)`}
           />
           <StatTile
             title={`MRR in ${reporting}`}
@@ -124,7 +126,7 @@ export default async function BillingOverviewPage({
                 ? `/applications/${id}/end-users?subscription=PAST_DUE`
                 : null
             }
-            footer="Subscriptions in dunning"
+            footer="Subscriptions with a failed payment"
             tone={stats.pastDueSubscriptions > 0 ? 'warn' : undefined}
           />
           <StatTile
@@ -145,7 +147,7 @@ export default async function BillingOverviewPage({
             tone={stats.paymentsLast30d.failed > 0 ? 'warn' : undefined}
           />
           <StatTile
-            title="Dunning"
+            title="Failed-payment recovery"
             value={`${openDunning.length}${openDunning.length >= 100 ? '+' : ''}`}
             href={`/applications/${id}/dunning?status=OPEN`}
             footer="Open payment recovery cases"
@@ -285,6 +287,7 @@ export default async function BillingOverviewPage({
         {recentPayments.length === 0 ? (
           <EmptyState
             variant="inline"
+            icon={<Icon name="credit-card" size={24} />}
             title="No payments yet"
             description="Payments appear here once a provider webhook confirms money moved (checkout completed, invoice paid)."
           />
@@ -293,7 +296,7 @@ export default async function BillingOverviewPage({
             <THead>
               <TR>
                 <TH>When</TH>
-                <TH>End-user</TH>
+                <TH>Customer</TH>
                 <TH align="right">Amount</TH>
                 <TH>Status</TH>
                 <TH>Description</TH>

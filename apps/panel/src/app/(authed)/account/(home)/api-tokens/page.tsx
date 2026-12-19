@@ -42,9 +42,10 @@ interface OperatorTokenRow {
 }
 
 const SCOPES: { value: string; label: string; help: string; tone: 'neutral' | 'brand' | 'warning' }[] = [
-  { value: 'read', label: 'read', help: 'Read-only tenant introspection (list apps, keys).', tone: 'neutral' },
-  { value: 'applications:write', label: 'applications:write', help: 'Create / update Applications.', tone: 'warning' },
-  { value: 'keys:mint', label: 'keys:mint', help: 'Mint Application API keys (highest privilege).', tone: 'brand' },
+  { value: 'read', label: 'read', help: 'Read only: look up products, plans, customers and anything else your role can see. Changes nothing.', tone: 'neutral' },
+  { value: 'applications:write', label: 'applications:write', help: 'Make changes too: products, plans, coupons, customer profiles, lists. Never more than your role allows. The scope name says applications, the API word for products.', tone: 'warning' },
+  { value: 'keys:mint', label: 'keys:mint', help: 'Create secret API keys for your products. A key it creates keeps working after you revoke the token, so tick this only for a tool that needs it.', tone: 'brand' },
+  { value: 'releases:publish', label: 'releases:publish', help: "Put a release in front of customers, withdraw it, or change how many get it. Without it, a token with applications:write can upload installers only as drafts, so a leaked CI secret cannot ship a build.", tone: 'warning' },
 ];
 function scopeTone(scope: string): 'neutral' | 'brand' | 'warning' {
   return SCOPES.find((s) => s.value === scope)?.tone ?? 'neutral';
@@ -52,9 +53,9 @@ function scopeTone(scope: string): 'neutral' | 'brand' | 'warning' {
 
 const ERR: Record<string, string> = {
   EMAIL_NOT_VERIFIED: EMAIL_NOT_VERIFIED_COPY,
-  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins can mint or revoke personal-access-tokens.',
-  OPERATOR_SCOPE_UNKNOWN: 'Unknown scope. Allowed: read, applications:write, keys:mint.',
-  OPERATOR_TOKEN_LIMIT_REACHED: 'You already have the maximum number of active tokens. Revoke one first.',
+  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins can create API tokens.',
+  OPERATOR_SCOPE_UNKNOWN: 'Unknown scope. Allowed: read, applications:write, keys:mint, releases:publish.',
+  OPERATOR_TOKEN_LIMIT_REACHED: 'You already have 25 active tokens, the most allowed. Revoke one you no longer use, then create the new one.',
   NAME_REQUIRED: 'Give the token a name.',
   EXPIRES_IN_PAST: 'Expiry must be in the future (or leave it blank for no expiry).',
 };
@@ -144,7 +145,7 @@ export default async function ApiTokensPage({
       <PageHeader
         level={2}
         title="API tokens"
-        description="Personal-access-tokens (rp_op_…) let you (or an AI agent acting as you) call the Rekey API without a session, scoped to exactly what you grant. Revocable any time. For MCP setup see Account → AI assistants (MCP)."
+        description="A personal access token (rp_op_…) lets a script, CI job or AI agent call the Rekey API as you, without signing in. It works only in the workspace you create it in, can do no more than its scopes and your role allow, and stops working the moment you revoke it. To connect an AI assistant, use the AI assistants (MCP) tab."
       />
 
       {error && (
@@ -165,7 +166,7 @@ export default async function ApiTokensPage({
         <div>
           <h2 className="text-base font-medium">Create a token</h2>
           <p className="text-xs text-[var(--color-muted-fg)] mt-0.5">
-            Default-deny: pick only the scopes the token needs. Owners and admins only.
+            The token gets only the scopes you tick. Only workspace owners and admins can create one.
           </p>
         </div>
         <RevealActionForm
@@ -207,7 +208,7 @@ export default async function ApiTokensPage({
         </div>
         {tokens.length === 0 ? (
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-8 text-center text-sm text-[var(--color-muted-fg)]">
-            No personal-access-tokens yet.
+            No API tokens yet.
           </div>
         ) : (
           <Table minWidth="min-w-[48rem]">

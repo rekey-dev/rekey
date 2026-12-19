@@ -137,17 +137,17 @@ async function removeCreds(applicationId: string): Promise<void> {
 }
 
 const TRANSPORT_BLURB: Record<Transport, string> = {
-  byo_resend: 'Using your own Resend account. Templates are sent from the address below.',
-  byo_smtp: 'Using your own SMTP server. Templates are sent from the address below.',
+  byo_resend: 'Email goes out through your own Resend account, from the address below.',
+  byo_smtp: 'Email goes out through your own SMTP server, from the address below.',
   default_resend:
-    'Falling back to the Rekey-managed Resend pool. To use your own brand and unlock higher quotas, configure BYO credentials.',
+    'Email goes out through the shared sending pool, from its address. Connect your own Resend or SMTP account below to send from your own domain.',
   none:
-    'No transport configured. /forgot-password and /send-verification fall back to returning the raw token to the caller for manual delivery.',
+    'No sending account is set up, so Rekey sends no email. Instead, /forgot-password and /send-verification return the raw token to a secret-key caller, and your server has to deliver it.',
 };
 
 const TRANSPORT_LABEL: Record<Transport, string> = {
-  byo_resend: 'BYO Resend',
-  byo_smtp: 'BYO SMTP',
+  byo_resend: 'Your own Resend',
+  byo_smtp: 'Your own SMTP',
   default_resend: 'Default Resend',
   none: 'No transport',
 };
@@ -203,7 +203,7 @@ export default async function EmailPage({
       {(saved || removed) && (
         <SavedBanner
           params={['saved', 'removed']}
-          message={saved ? 'Email settings saved.' : 'BYO credentials removed; using the default transport now.'}
+          message={saved ? 'Email settings saved.' : 'Your own sending account was removed. Email now goes through the default sender.'}
         />
       )}
       {error && (
@@ -214,7 +214,7 @@ export default async function EmailPage({
 
       <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-base font-semibold">Email transport</h2>
+          <h2 className="text-base font-semibold">How email is sent</h2>
           <div className="flex items-center gap-3">
             <Link
               href={`/applications/${id}/email/logs`}
@@ -250,8 +250,8 @@ export default async function EmailPage({
         <div>
           <h2 className="text-base font-semibold">Sender</h2>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            How your mail introduces itself, on whichever transport sends it. Leave a field empty
-            to clear it. Saving credentials below never changes these.
+            How your email presents itself to customers, whichever way it is sent. Leave a field
+            empty to clear it. Saving a sending account below does not change these.
           </p>
         </div>
         <ActionForm
@@ -277,7 +277,7 @@ export default async function EmailPage({
               <span className="block text-xs text-[var(--color-muted-fg)]">
                 {onSharedPool
                   ? 'On the shared pool it shows as “Acme Support (via …)”: the address is the pool’s, so the name says so.'
-                  : 'Shown as the sender. With no name set, mail shows the bare address.'}
+                  : 'Shown as the sender. With no name, customers see only the address.'}
               </span>
             </label>
             <label className="block space-y-1.5">
@@ -290,7 +290,7 @@ export default async function EmailPage({
                 className={senderInputCls}
               />
               <span className="block text-xs text-[var(--color-muted-fg)]">
-                Where replies go, on the shared pool too.
+                Where customer replies go, also on the shared pool.
               </span>
             </label>
             <label className="block space-y-1.5">
@@ -303,7 +303,7 @@ export default async function EmailPage({
                 className={senderInputCls}
               />
               <span className="block text-xs text-[var(--color-muted-fg)]">
-                Where your users can ask for help. Available to templates; never a mail header.
+                Where customers can ask for help. Templates can show it; it is never used as a mail header.
               </span>
             </label>
           </div>
@@ -314,17 +314,17 @@ export default async function EmailPage({
       <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 space-y-3">
         <header className="flex items-baseline justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold">BYO email transport</h2>
+            <h2 className="text-base font-semibold">Your own email sender</h2>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Send from your own provider: Resend (API key) or any SMTP server (Amazon SES,
-              Postmark, SendGrid, Mailgun, Gmail/Workspace, or a custom relay). Credentials are
-              encrypted at rest.
+              Send from your own provider: Resend (with an API key) or any SMTP server (Amazon
+              SES, Postmark, SendGrid, Mailgun, Gmail/Workspace, or your own relay). Rekey stores
+              the credentials encrypted.
             </p>
           </div>
           {config.hasCustomCredentials && (
             <ActionForm action={removeCredsBound}>
               <ConfirmButton title="Remove email credentials?"
-                confirm="Remove BYO credentials? The Application will fall back to the default transport."
+                confirm="Remove your own sending account? This product will send through the default sender again."
                 triggerClassName={dangerButtonClass('sm')}
               >
                 Remove
@@ -356,8 +356,9 @@ export default async function EmailPage({
             <Stat label="No transport" value={stats.noTransport} />
           </div>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            <strong>Suppressed</strong> means Rekey deliberately did not send: the switch below, the
-            event, or the address. It is an outcome, not a failure, and the detail is on{' '}
+            <strong>Suppressed</strong> means Rekey chose not to send, because of the switch below,
+            that email&rsquo;s own switch, or the address. It is not a failure. Each case is listed
+            on{' '}
             <Link
               href={`/applications/${id}/email/logs`}
               className="font-medium text-[var(--color-primary)] hover:underline"
@@ -376,22 +377,22 @@ export default async function EmailPage({
               {control.emailsEnabled ? 'Email is on' : 'Email is off'}
             </h2>
             <p className="max-w-2xl text-xs text-[var(--color-muted-fg)]">
-              The master switch for every email this Application sends to its end-users. Turning it
-              off stops all of them: verification, reset, magic link, welcome, dunning. Attempted
-              sends are still recorded on Delivery, so &ldquo;why did they not get it&rdquo; stays
-              answerable.
+              One switch for every email this product sends to its customers: verification,
+              password reset, magic link, welcome and failed-payment reminders. When it is off,
+              nothing is sent, but every attempt is still listed on Delivery, so you can see why a
+              customer got nothing.
             </p>
             <p className="mt-1 max-w-2xl text-xs text-[var(--color-muted-fg)]">
-              Workspace mail (operator invitations and the like) is unaffected. And this does{' '}
-              <strong>not</strong> hand you the tokens instead: a suppressed send withholds the
-              reset or magic-link token rather than returning it. If your own backend delivers
-              those, leave email on and remove the transport credentials above.
+              Workspace mail, such as invitations to your team, is not affected. Turning email off
+              does <strong>not</strong> return reset or magic-link tokens to your server instead;
+              they are withheld. If your own server should deliver them, leave email on and remove
+              your sending account above.
             </p>
           </div>
           <ActionForm action={setEmailsEnabled.bind(null, id, !control.emailsEnabled)}>
             {control.emailsEnabled ? (
               <ConfirmButton
-                confirm="Stop every email this Application sends to its end-users? Password resets, verification and magic links stop arriving. Events that a live sign-in method depends on are protected individually, but this switch overrides all of them."
+                confirm="Stop every email this product sends to its customers? Password resets, verification and magic links stop arriving. Rekey refuses this while password sign-in, magic-link sign-in or required email verification is on, because customers would be locked out."
                 title="Turn all email off?"
                 confirmLabel="Turn email off"
                 triggerClassName={dangerButtonClass('sm')}

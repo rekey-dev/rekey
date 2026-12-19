@@ -71,6 +71,12 @@ export interface RawWebhookReq {
   headers: Record<string, string | string[] | undefined>;
   params: { provider?: string; slug?: string };
   payload: unknown;
+  /**
+   * The sender's address when lib/client-ip.ts can vouch for it, else null.
+   * Behind a proxy that is not identified, the socket peer is the proxy, so
+   * an address check must treat null as "unknown", never as a mismatch.
+   */
+  clientIp?: string | null;
 }
 
 /**
@@ -165,6 +171,18 @@ export interface CheckoutCompletedEvent extends DomainEventBase {
     amount: number | null | undefined;
     currency: string | null;
     description: string | null;
+    /**
+     * The provider's id for the product or price charged, when the payment
+     * names exactly one. The charge must then be for a price of the plan the
+     * checkout was opened for, so a payment for some other product the buyer
+     * could pay with Rekey's metadata attached does not complete it.
+     */
+    providerPriceId?: string;
+    /**
+     * Every product the payment paid for, by the provider's id, for a provider
+     * whose plans can be mapped to a product (see `ProviderModule.mappedProduct`).
+     */
+    providerProductIds?: string[];
   };
 }
 
@@ -260,6 +278,14 @@ export interface PaymentSucceededEvent extends PaymentEventBase {
    */
   currentPeriodEnd?: Date;
   /**
+   * What makes this renewal's grant its own, for a provider whose payment does
+   * not carry the period it pays for (Dodo Payments: the payment and the
+   * subscription's new billing date arrive in separate, unordered events).
+   * The entitlements anchor on it instead of the mirrored `currentPeriodEnd`,
+   * which may not have moved yet. Unset: anchor on the period as before.
+   */
+  periodRef?: string;
+  /**
    * The payment belongs to a subscription whose checkout has not been applied
    * yet (Stripe's first invoice can arrive before `checkout.session.completed`
    * or `async_payment_succeeded`). When no local subscription matches, the
@@ -271,6 +297,8 @@ export interface PaymentSucceededEvent extends PaymentEventBase {
 
 export interface PaymentFailedEvent extends PaymentEventBase {
   type: 'payment.failed';
+  /** When the provider sent this, by its clock. See `SubscriptionStatusEvent.providerObservedAt`. */
+  providerObservedAt?: Date;
 }
 
 /**
@@ -286,6 +314,11 @@ export interface PaymentRefundedEvent extends PaymentEventBase {
   providerRefundId?: string;
   /** How far this one refund has got. Absent means it went through. */
   refundStatus?: ProviderRefund['status'];
+  /**
+   * The money was taken back by a chargeback or a reversal, not refunded by
+   * anyone. Recorded like a refund, and it ends nothing the payment bought.
+   */
+  chargeback?: true;
   /**
    * Every refund the payload lists against the payment (Stripe's
    * `charge.refunds`). Each is recorded under its own id. When
@@ -349,6 +382,22 @@ export interface SubscriptionStatusEvent extends DomainEventBase {
    * activation; comparing two different clocks could refuse a genuine one.
    */
   canceledAtFromSender?: boolean;
+  /**
+   * The event is for a subscription whose checkout is Rekey's but has not
+   * been applied yet. When no local subscription matches, the applier throws
+   * instead of dropping it, so the provider redelivers it after the checkout
+   * lands. Without it, a cancellation that arrives before the first payment
+   * is lost and the payment then activates a subscription the provider ended.
+   */
+  deferUntilLinked?: boolean;
+  /**
+   * When the provider observed the state this event carries, by its own clock,
+   * for a provider that redelivers old snapshots out of order (Dodo Payments
+   * retries the original body for up to 37 hours). An event older than the
+   * last one applied to the subscription is stale and changes nothing, so a
+   * retried `on_hold` cannot undo a recovery. Unset: no ordering, as before.
+   */
+  providerObservedAt?: Date;
 }
 
 /**
@@ -611,6 +660,24 @@ export interface ProviderModule {
       recurring: boolean;
       oneTime: boolean;
     };
+    /**
+     * Every charge is exactly the price Rekey sent: no proration, no discount
+     * Rekey did not apply. A charge for any other amount, first payment or
+     * renewal, is recorded unverified and grants nothing.
+     *
+     * OPTIONAL, and absent means the appliers allow the band they allow every
+     * provider. Declare it only where a lower amount can mean a discount
+     * applied at the provider that Rekey never priced (a Tebex coupon or gift
+     * card on a caller-priced package).
+     */
+    chargesExactPrice?: boolean;
+    /**
+     * Every price, the default one and one-time ones included, is a provider
+     * object registered once and stored on the price row. Absent, the default
+     * price registers where it always has and a one-time purchase charges an
+     * inline amount.
+     */
+    registersEveryPrice?: boolean;
   };
   /**
    * Browser origins the provider's embedded component needs, per payment
@@ -652,6 +719,19 @@ export interface ProviderModule {
   credentialSchema: CredentialField[];
   /** Escape hatch for cross-field rules the declarative schema can't express. */
   validateCredentials?(creds: Record<string, string>): void;
+  /**
+   * Add fields only the server writes, after validation and before storage.
+   * `creds` holds only `credentialSchema` keys, so a client cannot set them.
+   */
+  stampCredentials?(creds: Record<string, string>, stored: Record<string, unknown> | null, now: Date): Record<string, string>;
+  /**
+   * The product at the provider a plan is sold as, when the operator mapped
+   * the plan to one that already exists there (a Tebex package), else null.
+   * A charge for that plan must then be for that one product and nothing
+   * else: a buyer who can edit their basket could otherwise swap in another
+   * product of the same price and keep Rekey's checkout id on the payment.
+   */
+  mappedProduct?(plan: Pick<Plan, 'metadata'>): string | null;
   /**
    * Read the sandbox/live mode OUT OF THE KEY MATERIAL itself (Stripe
    * `sk_live_`/`sk_test_`, Razorpay `rzp_live_`/`rzp_test_`).
@@ -711,6 +791,13 @@ export interface ProviderModule {
      * price the subscription is on.
      */
     renewalPriceFromSubscription?: boolean;
+    /**
+     * The body a provider requires in a 200 reply to this event, in place of
+     * Rekey's `{received, processed, eventId}` acknowledgement, or null for the
+     * standard one. Tebex validates an endpoint by expecting `{id}` back.
+     * Called only after the signature has verified, and only for 200 replies.
+     */
+    acknowledgement?(payload: unknown): Record<string, unknown> | null;
     /**
      * null = unhandled event type (logged + acked, receipt marked). May be
      * async for a module that needs a provider read to finish translating;

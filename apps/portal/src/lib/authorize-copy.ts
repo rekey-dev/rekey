@@ -4,7 +4,7 @@ export const AUTHORIZE_EXPIRED_HEADING = 'This sign-in request has expired';
 export const AUTHORIZE_EXPIRED_COPY =
   'A request lasts 15 minutes and works once. Go back to the app that sent you here and sign in from it again.';
 
-/** @example authorizeErrorCopy('ORGANIZATION_NOT_MEMBER'); // 'You can no longer act for that organization. …' */
+/** @example authorizeErrorCopy('ORGANIZATION_NOT_MEMBER'); // 'You can no longer act for that team. …' */
 export function authorizeErrorCopy(code: string): string {
   switch (code) {
     case 'AUTHORIZATION_REQUEST_UNKNOWN':
@@ -12,7 +12,7 @@ export function authorizeErrorCopy(code: string): string {
       return AUTHORIZE_EXPIRED_COPY;
     case 'ORGANIZATION_NOT_MEMBER':
     case 'ORGANIZATION_ROLE_DISABLED':
-      return 'You can no longer act for that organization. Choose another account and press Allow again.';
+      return 'You can no longer act for that team. Choose another account and press Allow again.';
     case 'RATE_LIMITED':
       return 'Too many attempts. Wait a minute, then press Allow or Cancel again.';
     case 'NETWORK_ERROR':

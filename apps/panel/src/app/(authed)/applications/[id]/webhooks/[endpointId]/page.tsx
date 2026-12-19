@@ -15,6 +15,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge, type BadgeTone } from '@/components/Badge';
 import { EmptyState } from '@/components/EmptyState';
 import { Banner } from '@/components/Banner';
+import { Icon } from '@/components/Icon';
 import { FilterChips } from '@/components/FilterChips';
 import { DEFAULT_PAGE_SIZE, Pager, readOffset, readPageSize } from '@/components/Pager';
 import { retryAllFailed, retryDelivery } from './actions';
@@ -63,7 +64,7 @@ async function rotateSecret(applicationId: string, endpointId: string): Promise<
     secret: {
       title: 'New signing secret',
       value: result.secret,
-      notes: ['Update your consumer now. Signatures made with the old secret stop verifying immediately.'],
+      notes: ['Update your handler now. Every delivery from here on, retries included, is signed with this secret.'],
     },
   };
 }
@@ -233,7 +234,7 @@ export default async function WebhookDetailPage({
         action={
           <div className="flex items-center gap-2">
             <Badge tone={endpoint.enabled ? 'success' : 'neutral'} dot>
-              {endpoint.enabled ? 'Enabled' : 'Disabled'}
+              {endpoint.enabled ? 'On' : 'Off'}
             </Badge>
             <CopyLinkButton />
           </div>
@@ -267,11 +268,11 @@ export default async function WebhookDetailPage({
         <div>
           <h3 className="text-sm font-semibold text-[var(--color-fg)]">Signing secret</h3>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            We don't store the raw secret. Rotate to generate a new one.
+            Shown only once, when the endpoint was created or the secret was rotated. Lost it? Rotate to get a new one.
           </p>
         </div>
         <RevealActionForm action={rotateSecret.bind(null, id, endpointId)}>
-          <ConfirmButton title="Rotate signing secret?" confirm="Rotate the signing secret? Old signatures stop verifying immediately, so update your consumer with the new value before the next delivery.">
+          <ConfirmButton title="Rotate signing secret?" confirm="Rotate the signing secret? Deliveries are signed with the new secret straight away, so a handler that checks signatures rejects them until you give it the new one.">
             Rotate secret
           </ConfirmButton>
         </RevealActionForm>
@@ -305,8 +306,9 @@ export default async function WebhookDetailPage({
             <EmptyState variant="inline" title="No deliveries match" description="Try another status, or go back a page." />
           ) : (
             <EmptyState
+              icon={<Icon name="webhook" size={24} />}
               title="No deliveries yet"
-              description="Trigger an event (sign-up, password change, MFA enroll) to see one here."
+              description="Trigger an event this endpoint subscribes to, such as a sign-up or a password change, to see a delivery here."
             />
           )
         ) : (
@@ -365,9 +367,7 @@ export default async function WebhookDetailPage({
                     <TD colSpan={5} className="!py-0">
                       <details className="group pb-3">
                         <summary className="cursor-pointer list-none text-xs text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]">
-                          <span className="inline-block w-3 transition-transform group-open:rotate-90">
-                            ›
-                          </span>{' '}
+                          <Icon name="chevron-down" size={14} className="inline-block -rotate-90 align-[-2px] transition-transform group-open:rotate-0" />{' '}
                           Payload &amp; response
                         </summary>
                         <div className="mt-2 space-y-3 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">

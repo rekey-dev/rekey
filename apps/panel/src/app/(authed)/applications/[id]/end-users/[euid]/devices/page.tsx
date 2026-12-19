@@ -1,29 +1,17 @@
 /**
- * End-user Devices, the machines this account has signed in from.
+ * A customer's machines, in the two kinds Rekey knows: computers using one of
+ * their licences (licence activations, created when their software checks the
+ * key) and sign-in devices (created when they sign in with device binding on).
+ * The two are counted and freed separately, so this tab lists both and says
+ * which is which. The owner looking for "which computers is this customer on"
+ * should not have to know that the answer lives on two screens.
  *
- * ## Why this page did not exist
- *
- * The `Device` model, its service, its four operator routes, its five webhook
- * events and its MCP tools all shipped together, and none of it was ever
- * rendered. An operator holding "I changed laptops and now I cannot sign in"
- * could see the refusal in the activity log and had no way to act on it: the
- * only release path was the end-user's own SDK call, from the machine they had
- * just replaced.
- *
- * ## What a device is here
- *
- * An opaque fingerprint the customer's client computed, stored verbatim. Rekey
- * neither derives nor parses it, and compares it only for equality. Uniqueness
- * is per (application, end-user, fingerprint), so a shared machine used by two
- * accounts is deliberately two devices.
- *
- * A device slot is not a licence seat. They are two independent pools that do
- * not interact, see the note rendered below the table, which is there because
- * an operator looking at "2 devices" and a "3 seats" licence will otherwise
- * assume one of the numbers is wrong.
+ * A device is an opaque fingerprint the customer's client computed, compared
+ * only for equality, per (product, customer, fingerprint).
  */
 
 import * as React from 'react';
+import Link from '@/components/Link';
 import { errorMessage } from '@/lib/error-message';
 import { FilterChips } from '@/components/FilterChips';
 import { formatDateTime } from '@/lib/date';
@@ -32,6 +20,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge, type BadgeTone } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { Modal } from '@/components/Modal';
 import { Field } from '@/components/Field';
@@ -39,8 +28,20 @@ import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { CopyButton } from '@/components/CopyButton';
 import { Pager, readOffset, readPageSize } from '@/components/Pager';
+import { ApiErrorText } from '@/components/api-error';
+import { getApplication, readErrorFlash } from '@/lib/api';
+import { hasScope } from '@/lib/operator-scopes';
+import { plural } from '@/lib/format';
 import { blockDevice, releaseAllDevices, releaseDevice, unblockDevice } from '../actions';
-import { getEndUserDevices, shortFingerprint, type DeviceRow, type DeviceStatus } from '../shared';
+import { freeCustomerSeat } from '../../../licenses/seat-actions';
+import {
+  getEndUserDevices,
+  getEndUserLicenceSeats,
+  shortFingerprint,
+  type DeviceRow,
+  type DeviceStatus,
+  type LicenceSeat,
+} from '../shared';
 import { dangerButtonClass } from '@/components/Button';
 
 const STATUS_TONE: Record<DeviceStatus, BadgeTone> = {
@@ -57,10 +58,10 @@ const FILTERS: Array<{ value: '' | DeviceStatus; label: string }> = [
 ];
 
 const DEVICE_ERR: Record<string, string> = {
-  DEVICE_NOT_FOUND: 'That device no longer exists on this end-user.',
+  DEVICE_NOT_FOUND: 'That device no longer exists for this customer.',
   DEVICE_BLOCKED: 'That device is blocked. Unblock it first, then release it.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change devices on this Application.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change devices on this product.',
 };
 
 /** What each completed action says, given how many sessions went with it. */
@@ -73,7 +74,7 @@ function resultMessage(op: string, revoked: number): string | null {
     case 'release':
       return `Device released, so its slot is free again. ${sessions}`;
     case 'block':
-      return `Device blocked. Sign-in from this fingerprint is refused until you unblock it. ${sessions}`;
+      return `Device blocked. Sign-in from this device is refused until you unblock it. ${sessions}`;
     case 'unblock':
       return 'Device unblocked. It comes back as released: it takes a slot again on its next sign-in, and only if the limit allows.';
     // 'release-all' has its own banner: it reports three counts, not one.
@@ -106,8 +107,16 @@ export default async function EndUserDevicesPage({
   const done = typeof sp.device === 'string' ? sp.device : undefined;
   const revoked = Number(sp.revoked) > 0 ? Number(sp.revoked) : 0;
   const deviceError = typeof sp.deviceError === 'string' ? sp.deviceError : undefined;
+  const seatFreed = sp.seat === 'freed';
+  const seatError = typeof sp.error === 'string' ? sp.error : undefined;
+  const seatErrorFlash = await readErrorFlash(seatError);
 
-  const page = await getEndUserDevices(id, euid, { status, limit: pageSize, offset });
+  const application = await getApplication(id);
+  const canBilling = hasScope(application.access.scopes, 'billing:read');
+  const [page, seats] = await Promise.all([
+    getEndUserDevices(id, euid, { status, limit: pageSize, offset }),
+    canBilling ? getEndUserLicenceSeats(id, euid) : Promise.resolve(null),
+  ]);
   const basePath = `/applications/${id}/end-users/${euid}/devices`;
   const banner = done ? resultMessage(done, revoked) : null;
   const releasedAll =
@@ -119,175 +128,272 @@ export default async function EndUserDevicesPage({
         }
       : null;
 
-  if (page === null) {
-    // "No devices registered" is a statement about the end-user. A failed read
-    // is a statement about the request, and on this tab the wrong one of those
-    // reads as "their machines are all gone", which is exactly the complaint
-    // that brought the operator here.
-    return (
-      <div className="space-y-4">
-        <SectionHeader title="Devices" />
-        <Banner tone="error">
-          The device list could not be read. Either the request failed, or your access to this Application
-          does not cover it. This is <strong>not</strong> an empty device list. Reload; if it
-          persists, check the API and your access.
-        </Banner>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      <SectionHeader
-        title="Devices"
-        count={`(${page.page.total})`}
-        description="Every machine this end-user has signed in from, newest activity first. Releasing one frees its slot; blocking one refuses sign-in from that fingerprint."
-        action={
-          page.page.total > 0 ? (
-            <ActionForm action={releaseAllDevices.bind(null, id, euid)}>
-              <ConfirmButton
-                variant="subtle"
-                title="Release every active device?"
-                confirm="Frees every active slot and signs them out on those machines, so their next sign-in from any machine is admitted. Blocked devices are deliberately left blocked, so unblock those individually."
-                confirmLabel="Release all"
-              >
-                Release all
-              </ConfirmButton>
-            </ActionForm>
-          ) : undefined
-        }
-      />
-
-      {banner && <Banner tone="success">{banner}</Banner>}
-      {releasedAll && (
-        <Banner tone={releasedAll.released === 0 ? 'info' : 'success'}>
-          {releasedAll.released === 0
-            ? 'Nothing to release: this end-user had no active devices.'
-            : `Released ${releasedAll.released} device${releasedAll.released === 1 ? '' : 's'}, ending ${releasedAll.revoked} session${releasedAll.revoked === 1 ? '' : 's'}. Their next sign-in from any machine is admitted.`}
-          {releasedAll.blocked > 0 &&
-            ` ${releasedAll.blocked} blocked device${releasedAll.blocked === 1 ? ' was' : 's were'} left blocked, so unblock those individually.`}
-        </Banner>
+    <div className="space-y-8">
+      {canBilling && (
+        <section className="space-y-4">
+          <SectionHeader
+            title="Computers using a licence"
+            count={seats ? `(${seats.total})` : undefined}
+            description="Each computer the customer's software has activated one of their licences on. Free a seat when they move to a new computer: the licence can then be activated on the new one."
+          />
+          {seatFreed && <Banner tone="success">Seat freed. The licence can now be activated on another computer.</Banner>}
+          {sp.seat === 'gone' && <Banner tone="info">That computer no longer holds a seat, so there was nothing to free.</Banner>}
+          {seatError && (
+            <Banner tone="error">
+              <ApiErrorText code={seatError} detail={seatErrorFlash.detail} fix={seatErrorFlash.fix} fallback="The seat was not freed." />
+            </Banner>
+          )}
+          {seats === null ? (
+            <Banner tone="error">
+              The computers using a licence could not be read. This is <strong>not</strong> an empty list. Reload to try again.
+            </Banner>
+          ) : seats.seats.length === 0 ? (
+            <EmptyState
+              variant="inline"
+              title="No computers using a licence"
+              description="None of this customer's licences is activated on a computer right now."
+            />
+          ) : (
+            <LicenceSeatsTable applicationId={id} euid={euid} seats={seats.seats} />
+          )}
+          {seats !== null && seats.total > seats.seats.length && (
+            <p className="text-xs text-[var(--color-muted-fg)]">
+              Showing the {seats.seats.length} most recently seen.{' '}
+              <Link href={`/applications/${id}/licenses?customer=${encodeURIComponent(euid)}`} className="underline underline-offset-2">
+                See all of this customer&apos;s licences
+              </Link>
+              .
+            </p>
+          )}
+        </section>
       )}
-      {deviceError && <Banner tone="error">{errorMessage(DEVICE_ERR, deviceError)}</Banner>}
 
-      {/* Was flat muted-fill pills, the same treatment AppNav's primary row
-          uses, landing directly under two tab strips and the record switcher,
-          so this tab ended in four rows of things that all read as tabs, one of
-          which only changed a query string. Outlined chips say "filter", not
-          "go". */}
-      <FilterChips
-        chips={FILTERS.map((f) => ({ value: f.value || undefined, label: f.label }))}
-        active={statusParam || undefined}
-        hrefFor={(v) => (v ? `${basePath}?status=${v}` : basePath)}
-        label="Filter devices by status"
-      />
-
-      {page.items.length === 0 ? (
-        <EmptyState
-          variant="inline"
-          title={
-            offset > 0
-              ? 'Nothing on this page'
-              : status
-                ? `No ${status.toLowerCase()} devices`
-                : 'No devices registered'
-          }
-          description={
-            offset > 0
-              ? 'Rows may have moved since this link was made. Use Previous to go back.'
-              : status
-                ? 'Try a different filter.'
-                : 'This end-user has never signed in with a device fingerprint. Devices appear here once the client sends one on sign-in, which it does only when the Application has device binding configured.'
+      <section className="space-y-4">
+        <SectionHeader
+          title="Sign-in devices"
+          count={page ? `(${page.page.total})` : undefined}
+          description="Every device this customer has signed in from, newest activity first. Releasing one frees its slot; blocking one refuses sign-in from that device."
+          action={
+            page !== null && page.page.total > 0 ? (
+              <ActionForm action={releaseAllDevices.bind(null, id, euid, 'devices')}>
+                <ConfirmButton
+                  variant="subtle"
+                  title="Release every sign-in device?"
+                  confirm="Frees every active slot and signs them out on those devices, so their next sign-in from any device is admitted. Blocked devices are left blocked, so unblock those one by one. Computers using a licence keep their seats."
+                  confirmLabel="Release all"
+                >
+                  Release all
+                </ConfirmButton>
+              </ActionForm>
+            ) : undefined
           }
         />
-      ) : (
-        <>
-          <Table minWidth="min-w-[52rem]">
-            <THead>
-              <TR>
-                <TH>Device</TH>
-                <TH>Status</TH>
-                <TH>Last seen</TH>
-                <TH>First seen</TH>
-                <TH>Last IP</TH>
-                <TH align="right">Actions</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {page.items.map((d) => (
-                <TR key={d.id} hover>
-                  <TD>
-                    <div className="font-medium text-[var(--color-fg)]">
-                      {d.label ?? <span className="font-normal text-[var(--color-muted-fg)]">unlabelled</span>}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        title={d.fingerprint}
-                        className="font-mono text-[11px] text-[var(--color-muted-fg)]"
-                      >
-                        {shortFingerprint(d.fingerprint)}
-                      </span>
-                      <CopyButton value={d.fingerprint} label="Copy" />
-                    </div>
-                  </TD>
-                  <TD>
-                    <Badge tone={STATUS_TONE[d.status]} dot>
-                      {d.status.toLowerCase()}
-                    </Badge>
-                    {d.status === 'BLOCKED' && d.blockedReason && (
-                      <div
-                        className="mt-0.5 max-w-[14rem] truncate text-[11px] text-[var(--color-muted-fg)]"
-                        title={d.blockedReason}
-                      >
-                        {d.blockedReason}
-                      </div>
-                    )}
-                  </TD>
-                  <TD muted className="whitespace-nowrap text-xs">
-                    {formatDateTime(d.lastSeenAt)}
-                  </TD>
-                  <TD muted className="whitespace-nowrap text-xs">
-                    {formatDateTime(d.firstSeenAt)}
-                  </TD>
-                  <TD mono muted className="text-xs">
-                    {d.lastSeenIp ?? '—'}
-                  </TD>
-                  <TD align="right">
-                    <DeviceActions applicationId={id} euid={euid} device={d} />
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </>
-      )}
 
-      {/* Outside the branch above: a page that came back empty because rows
-          moved, or because somebody edited the offset, still needs a way back. */}
-      <Pager
-        basePath={basePath}
-        offset={offset}
-        pageSize={pageSize}
-        count={page.items.length}
-        hasMore={page.page.hasMore}
-        {...(statusParam ? { extraParams: { status: statusParam } } : {})}
-      />
+        {banner && <Banner tone="success">{banner}</Banner>}
+        {releasedAll && (
+          <Banner tone={releasedAll.released === 0 ? 'info' : 'success'}>
+            {releasedAll.released === 0
+              ? 'No sign-in device was active, so there was nothing to release.'
+              : `Released ${plural(releasedAll.released, 'sign-in device')}, ending ${plural(releasedAll.revoked, 'session')}. Their next sign-in from any device is admitted.`}
+            {releasedAll.blocked > 0 &&
+              ` ${releasedAll.blocked} blocked device${releasedAll.blocked === 1 ? ' was' : 's were'} left blocked, so unblock those one by one.`}
+          </Banner>
+        )}
+        {deviceError && <Banner tone="error">{errorMessage(DEVICE_ERR, deviceError)}</Banner>}
 
-      <Card className="space-y-1.5">
-        <h3 className="text-sm font-semibold text-[var(--color-fg)]">
-          Devices and licence seats are separate
-        </h3>
-        <p className="text-xs text-[var(--color-muted-fg)]">
-          A device slot is keyed by the session&apos;s <code className="font-mono">dev</code> claim and
-          capped by the <code className="font-mono">max_devices</code> feature entitlement, which is
-          what sign-in enforces. A licence <em>activation</em> is keyed by a machine fingerprint and
-          capped by <code className="font-mono">seatsAllowed</code> on a SEATS licence, which is what
-          key verification enforces. The two pools never interact: a machine that only ever verifies
-          a licence key holds an activation and no device, and takes no device slot. Activations are
-          on the Licenses page.
-        </p>
+        {page === null ? (
+          // "No devices" is a statement about the customer. A failed read is a
+          // statement about the request, and here the wrong one reads as "their
+          // machines are all gone", the complaint that brought the owner here.
+          <Banner tone="error">
+            The sign-in devices could not be read. Either the request failed, or your access to this product
+            does not cover it. This is <strong>not</strong> an empty list. Reload; if it persists, check the
+            API and your access.
+          </Banner>
+        ) : (
+          <>
+            {/* Outlined chips say "filter", not "go": flat pills here read as a
+                fourth row of tabs under the two tab strips. */}
+            <FilterChips
+              chips={FILTERS.map((f) => ({ value: f.value || undefined, label: f.label }))}
+              active={statusParam || undefined}
+              hrefFor={(v) => (v ? `${basePath}?status=${v}` : basePath)}
+              label="Filter sign-in devices by status"
+            />
+
+            {page.items.length === 0 ? (
+              <EmptyState
+                variant="inline"
+                icon={<Icon name="monitor" size={24} />}
+                title={
+                  offset > 0
+                    ? 'Nothing on this page'
+                    : status
+                      ? `No ${status.toLowerCase()} sign-in devices`
+                      : 'No sign-in devices'
+                }
+                description={
+                  offset > 0
+                    ? 'Rows may have moved since this link was made. Use Previous to go back.'
+                    : status
+                      ? 'Try a different filter.'
+                      : 'This customer has not signed in from a device Rekey tracks. Sign-in devices appear only when your app sends a device with each sign-in.'
+                }
+              />
+            ) : (
+              <Table minWidth="min-w-[52rem]">
+                <THead>
+                  <TR>
+                    <TH>Device</TH>
+                    <TH>Status</TH>
+                    <TH>Last seen</TH>
+                    <TH>First seen</TH>
+                    <TH>Last IP</TH>
+                    <TH align="right">Actions</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {page.items.map((d) => (
+                    <TR key={d.id} hover>
+                      <TD>
+                        <div className="font-medium text-[var(--color-fg)]">
+                          {d.label ?? <span className="font-normal text-[var(--color-muted-fg)]">unlabelled</span>}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span title={d.fingerprint} className="font-mono text-[11px] text-[var(--color-muted-fg)]">
+                            {shortFingerprint(d.fingerprint)}
+                          </span>
+                          <CopyButton value={d.fingerprint} label="Copy" />
+                        </div>
+                      </TD>
+                      <TD>
+                        <Badge tone={STATUS_TONE[d.status]} dot>
+                          {d.status.toLowerCase()}
+                        </Badge>
+                        {d.status === 'BLOCKED' && d.blockedReason && (
+                          <div
+                            className="mt-0.5 max-w-[14rem] truncate text-[11px] text-[var(--color-muted-fg)]"
+                            title={d.blockedReason}
+                          >
+                            {d.blockedReason}
+                          </div>
+                        )}
+                      </TD>
+                      <TD muted className="whitespace-nowrap text-xs">
+                        {formatDateTime(d.lastSeenAt)}
+                      </TD>
+                      <TD muted className="whitespace-nowrap text-xs">
+                        {formatDateTime(d.firstSeenAt)}
+                      </TD>
+                      <TD mono muted className="text-xs">
+                        {d.lastSeenIp ?? '—'}
+                      </TD>
+                      <TD align="right">
+                        <DeviceActions applicationId={id} euid={euid} device={d} />
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            )}
+
+            {/* Outside the branch above: a page that came back empty because rows
+                moved, or because somebody edited the offset, still needs a way back. */}
+            <Pager
+              basePath={basePath}
+              offset={offset}
+              pageSize={pageSize}
+              count={page.items.length}
+              hasMore={page.page.hasMore}
+              {...(statusParam ? { extraParams: { status: statusParam } } : {})}
+            />
+          </>
+        )}
+      </section>
+
+      <Card>
+        <details>
+          <summary className="cursor-pointer text-sm font-medium text-[var(--color-fg)]">How this works</summary>
+          <div className="space-y-2 pt-2 text-xs text-[var(--color-muted-fg)]">
+            <p>
+              A computer using a licence counts against that licence&apos;s seats. It is added when the
+              customer&apos;s software checks the licence key on that computer, and freeing it gives the seat
+              back. If that computer checks the key again later, it takes a seat again only if one is free.
+            </p>
+            <p>
+              A sign-in device counts against the device limit a plan includes (the{' '}
+              <code className="font-mono">max_devices</code> item under What is included, the number of
+              devices one customer may sign in on). It is added when the customer signs in on that device.
+            </p>
+            <p>
+              The two are counted separately. A computer can use a licence without being a sign-in device, and
+              the other way round. Releasing sign-in devices never frees a licence seat.
+            </p>
+          </div>
+        </details>
       </Card>
     </div>
+  );
+}
+
+/** The computers holding a seat on one of the customer's licences, each with a way to free it. */
+function LicenceSeatsTable({
+  applicationId,
+  euid,
+  seats,
+}: {
+  applicationId: string;
+  euid: string;
+  seats: LicenceSeat[];
+}): React.JSX.Element {
+  return (
+    <Table minWidth="min-w-[36rem]">
+      <THead>
+        <TR>
+          <TH>Computer</TH>
+          <TH>Licence</TH>
+          <TH>Last seen</TH>
+          <TH align="right"> </TH>
+        </TR>
+      </THead>
+      <TBody>
+        {seats.map((s) => (
+          <TR key={s.id} hover>
+            <TD>
+              <div className="font-medium text-[var(--color-fg)]">
+                {s.label ?? <span className="font-normal text-[var(--color-muted-fg)]">unlabelled</span>}
+              </div>
+              <span title={s.machineFingerprint} className="font-mono text-[11px] text-[var(--color-muted-fg)]">
+                {shortFingerprint(s.machineFingerprint)}
+              </span>
+            </TD>
+            <TD className="text-xs">
+              {s.licence?.planName ?? 'Licence'}
+              {s.licence && (
+                <span className="ml-1.5 font-mono text-[11px] text-[var(--color-muted-fg)]">{s.licence.keyPrefix}…</span>
+              )}
+            </TD>
+            <TD muted className="whitespace-nowrap text-xs">
+              {formatDateTime(s.lastSeenAt)}
+            </TD>
+            <TD align="right">
+              <ActionForm action={freeCustomerSeat.bind(null, applicationId, euid, s.id)} className="inline">
+                <ConfirmButton
+                  variant="subtle"
+                  title={s.label ? `Free the seat used by ${s.label}?` : 'Free the seat used by this computer?'}
+                  confirm={`${s.label ?? 'This computer'} stops counting against the licence, so the customer can activate it on another computer. If it checks the licence again later, it takes a seat back only if one is free.`}
+                  confirmLabel="Free this seat"
+                  triggerClassName="inline-block py-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                >
+                  Free this seat
+                </ConfirmButton>
+              </ActionForm>
+            </TD>
+          </TR>
+        ))}
+      </TBody>
+    </Table>
   );
 }
 
@@ -314,7 +420,7 @@ function DeviceActions({
           <ConfirmButton
             variant="subtle"
             title="Release this device?"
-            confirm="The slot is freed and every session minted on this device is revoked, so the person is signed out on it. They can sign in again from it, which takes a slot back if the limit allows."
+            confirm="The slot is freed and every session on this device ends, so the customer is signed out on it. They can sign in again from it, which takes a slot back if the limit allows."
             confirmLabel="Release"
           >
             Release
@@ -329,7 +435,7 @@ function DeviceActions({
       {device.status !== 'BLOCKED' && (
         <Modal
           title="Block this device"
-          description="Sign-in from this fingerprint is refused until you unblock it, and every session on it is revoked now. The reason is operator-facing only, and the end-user never sees it."
+          description="Sign-in from this device is refused until you unblock it, and every session on it ends now. The reason is for your team only. The customer never sees it."
           trigger="Block"
           triggerClassName={dangerButtonClass('xs')}
         >

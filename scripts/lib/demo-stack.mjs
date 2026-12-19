@@ -199,6 +199,32 @@ export function makeApi(baseUrl) {
   };
 }
 
+const SURNAMES = ['rivera', 'okafor', 'lindqvist', 'tanaka', 'moreau', 'haddad', 'novak', 'castillo'];
+
+/**
+ * Sign an operator up under the first free `first.surname@rekey.test`.
+ * `.test` is a reserved TLD, so the address on camera can never be a real
+ * mailbox, and a shared development database shows at a glance which
+ * accounts a recording made. A re-record finds the earlier names taken and
+ * moves to the next, which keeps timestamps out of the picture.
+ */
+export async function signUpOperator(apiBase, first, body) {
+  for (const surname of [...SURNAMES, Date.now().toString(36)]) {
+    const email = `${first}.${surname}@rekey.test`;
+    const res = await fetch(`${apiBase}/api/v1/tenant/auth/sign-up`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...body, email }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) return { email, ...(json.data ?? json) };
+    if (res.status !== 409) {
+      throw new Error(`operator sign-up -> ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+    }
+  }
+  throw new Error(`every ${first}.*@rekey.test operator is taken`);
+}
+
 /** API env that is safe to boot with: every secret below is generated per run. */
 export function apiEnv({ databaseUrl, redisUrl, port }) {
   return {

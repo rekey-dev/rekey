@@ -25,6 +25,7 @@ import { primeCorsOrigins, isRegisteredAppOrigin } from "./lib/cors-origins.js";
 import { env, corsAllowedOrigins } from "./config/env.js";
 import { healthRoutes } from "./routes/health.js";
 import { jwksRoutes } from "./routes/jwks.js";
+import { licenseFileKeysRoutes } from "./routes/license-file-keys.js";
 import { rekeyErrorHandler } from "./lib/error.js";
 import { requestIdFor } from "./lib/request-id.js";
 import {
@@ -77,6 +78,11 @@ import {
 import { processDueDunningCases } from "./modules/billing/dunning.service.js";
 import { processTrialsEndingSoon } from "./modules/billing/trial-events.js";
 import { runPruneSweep } from "./lib/prune-sweep.js";
+import { managedReleaseStorage } from "./modules/releases/managed-release-storage.js";
+import {
+  RELEASE_STORAGE_SWEEP_INTERVAL_MS,
+  runReleaseStorageSweep,
+} from "./modules/releases/release-storage-sweep.js";
 import {
   createS3LogArchiver,
   resolveLogArchiveConfig,
@@ -116,7 +122,7 @@ import {
   tenantInvitationPublicRoutes,
   tenantInvitationAuthRoutes,
 } from "./modules/tenant-workspaces/index.js";
-import { tenantApplicationsRoutes } from "./modules/tenant-applications/index.js";
+import { tenantApplicationsRoutes, tenantSetupProgressRoutes } from "./modules/tenant-applications/index.js";
 import {
   oauthRoutes,
   oauthLinkRoutes,
@@ -135,11 +141,32 @@ import {
   tenantLicenseActivationRoutes,
 } from "./modules/licenses/index.js";
 import {
+  releasesDownloadRoutes,
+  releasesFeedRoutes,
+  releasesTauriUpdateRoutes,
+  releasesManifestRoutes,
+  releasesSelfRoutes,
+  tenantReleaseRoutes,
+  tenantReleaseVersionRoutes,
+  tenantReleaseOverviewRoutes,
+  tenantReleaseStorageLimitRoutes,
+  tenantReleaseSigningKeyRoutes,
+} from "./modules/releases/index.js";
+import {
+  lemonSqueezyLicenseRoutes,
+  tenantLemonSqueezyImportRoutes,
+} from "./modules/lemon-squeezy-migration/index.js";
+import {
   devicesServerRoutes,
   devicesUserRoutes,
   tenantDevicesRoutes,
 } from "./modules/devices/index.js";
 import { portalConfigRoutes } from "./modules/portal/index.js";
+import {
+  supportPortalPublicRoutes,
+  supportPortalSessionRoutes,
+  tenantSupportPortalRoutes,
+} from "./modules/support-portal/index.js";
 import { tenantEndUserBanRoutes } from "./modules/end-user-bans/index.js";
 import {
   tenantSupportCapabilityRoutes,
@@ -155,6 +182,7 @@ import { paymentsRoutes } from "./modules/billing/payments.routes.js";
 import { planPricesRoutes } from "./modules/plans/plan-prices.routes.js";
 import { usagePublicRoutes, usageSelfRoutes } from "./modules/usage/index.js";
 import { creditsPublicRoutes, creditsSelfRoutes } from "./modules/credits/index.js";
+import { referralsPublicRoutes } from "./modules/referrals/referrals.public.routes.js";
 import {
   customEmailTemplateRoutes,
   emailPreferencesRoutes,
@@ -169,6 +197,7 @@ import {
   tenantListMembersRoutes,
   tenantListsRoutes,
 } from "./modules/contacts/index.js";
+import { appDataDocumentRoutes, tenantAppDataRoutes } from "./modules/app-data/index.js";
 import {
   tenantWebhookRoutes,
   startWebhookWorker,
@@ -195,6 +224,7 @@ import { securityEventsRoutes } from "./modules/security-events/index.js";
 import { mcpRoutes, mcpWellKnownRoutes } from "./modules/mcp/index.js";
 import { adminMetricsRoutes } from "./modules/admin-metrics/index.js";
 import { adminBillingOutboxRoutes } from "./modules/admin-metrics/billing-outbox.routes.js";
+import { adminDeploymentMetricsRoutes } from "./modules/admin-deployment-metrics/index.js";
 import { operatorInvitesRoutes } from "./modules/operator-invites/index.js";
 import {
   tenantMcpRoutes,
@@ -226,6 +256,8 @@ export interface BuildAppOptions {
   rateLimitOverrides?: Partial<GlobalRateLimitBudgets>;
   /** Override API_PROXY_SECRET / API_PROXY_HOPS for this instance (tests; env is parsed once). */
   apiProxy?: { secret?: string; hops?: number; callerSecret?: string };
+  /** Overrides ADMIN_DEPLOYMENT_METRICS_ENABLED (tests; env is parsed once). */
+  adminDeploymentMetrics?: boolean;
   /** Overrides TRUST_CF_IPCOUNTRY (tests). */
   trustCfIpCountry?: boolean;
   /** Replace the client-address resolver (tests: forcing a failure). */
@@ -978,6 +1010,21 @@ export async function buildApp(
     }, PRUNE_INTERVAL_MS);
     pruneTimer.unref();
 
+    // Resolved before the timer exists: a half-set RELEASE_STORAGE_* group
+    // stops the boot here instead of failing the first upload.
+    managedReleaseStorage();
+    let releaseStorageSweepRunning = false;
+    const releaseStorageTimer = setInterval(() => {
+      if (releaseStorageSweepRunning) return;
+      releaseStorageSweepRunning = true;
+      void runReleaseStorageSweep(getRedis())
+        .catch((err) => app.log.warn({ err }, "release storage sweep failed"))
+        .finally(() => {
+          releaseStorageSweepRunning = false;
+        });
+    }, RELEASE_STORAGE_SWEEP_INTERVAL_MS);
+    releaseStorageTimer.unref();
+
     // Analytics rollup: a five-minute tick that does its work once per UTC
     // hour, on one replica (lease plus an hour marker, modules/analytics/rollup/job.ts).
     let rollupRunning = false;
@@ -1064,6 +1111,7 @@ export async function buildApp(
     app.addHook("onClose", async () => {
       clearInterval(flushTimer);
       clearInterval(pruneTimer);
+      clearInterval(releaseStorageTimer);
       if (rollupTimer) clearInterval(rollupTimer);
       clearInterval(webhookRetryTimer);
       clearInterval(dunningTimer);
@@ -1082,6 +1130,7 @@ export async function buildApp(
   // Deployment JWKS (RS256 public keys for end-user access tokens). Root-level
   // well-known path, public, no auth, serves public key material only.
   await app.register(jwksRoutes);
+  await app.register(licenseFileKeysRoutes);
 
   // Public surface, Application API key auth.
   await app.register(meRoutes, { prefix: "/api/v1/me" });
@@ -1099,6 +1148,7 @@ export async function buildApp(
   await app.register(devicesUserRoutes, { prefix: "/api/v1/users/me/devices" });
   // The end-user's own licences, same tier as the self-service billing reads.
   await app.register(licensesSelfRoutes, { prefix: "/api/v1/users/me/licenses" });
+  await app.register(releasesSelfRoutes, { prefix: "/api/v1/users/me/releases" });
   // Secret-key surface over any end-user's devices, for the customer's backend.
   await app.register(devicesServerRoutes, { prefix: "/api/v1/devices" });
   // Secret-key end-user lookup by id / exact email (routes/users.ts). Mounted
@@ -1128,8 +1178,15 @@ export async function buildApp(
   });
   await app.register(mfaRoutes, { prefix: "/api/v1/auth/mfa" });
   await app.register(licensesPublicRoutes, { prefix: "/api/v1/licenses" });
+  await app.register(releasesFeedRoutes, { prefix: "/api/v1/releases" });
+  await app.register(releasesTauriUpdateRoutes, { prefix: "/api/v1/releases" });
+  await app.register(releasesDownloadRoutes, { prefix: "/api/v1/releases" });
+  // No key: version numbers and changelogs only, signed, with no download link.
+  await app.register(releasesManifestRoutes, { prefix: "/api/v1/releases/manifest" });
+  await app.register(lemonSqueezyLicenseRoutes, { prefix: "/api/v1/lemon-squeezy" });
   await app.register(usagePublicRoutes, { prefix: "/api/v1/usage" });
   await app.register(creditsPublicRoutes, { prefix: "/api/v1/credits" });
+  await app.register(referralsPublicRoutes, { prefix: "/api/v1/referrals" });
   // Custom email templates: the secret-key send, and the public unsubscribe
   // endpoint its List-Unsubscribe header points at. Separate plugins because
   // the send route's requireApiKey hook must not reach unsubscribe.
@@ -1137,12 +1194,16 @@ export async function buildApp(
   await app.register(emailUnsubscribeRoutes, { prefix: "/api/v1/email" });
   await app.register(publicListsRoutes, { prefix: "/api/v1/lists" });
   await app.register(serverListsRoutes, { prefix: "/api/v1/lists" });
+  await app.register(appDataDocumentRoutes, { prefix: "/api/v1/data" });
   // The signed-in end-user's own usage and credit reads: same prefixes, a
   // separate plugin each, because the two above are secret-key only as a whole.
   await app.register(usageSelfRoutes, { prefix: "/api/v1/usage" });
   await app.register(creditsSelfRoutes, { prefix: "/api/v1/credits" });
   // Hosted customer portal, public config lookup by slug (Portal V2).
   await app.register(portalConfigRoutes, { prefix: "/api/v1/portal" });
+  await app.register(supportPortalPublicRoutes, { prefix: "/api/v1/support-portal" });
+  await app.register(supportPortalSessionRoutes, { prefix: "/api/v1/tenant/support-portal" });
+  await app.register(tenantSupportPortalRoutes, { prefix: "/api/v1/tenant/applications" });
   // The Rekey-hosted checkout page's reads, and the portal's readiness callback.
   await app.register(checkoutSessionRoutes, { prefix: "/api/v1/checkout-sessions" });
   await app.register(checkoutProbeRoutes, { prefix: "/api/v1/checkout" });
@@ -1238,6 +1299,9 @@ export async function buildApp(
   await app.register(tenantListMembersRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
+  await app.register(tenantAppDataRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
   await app.register(tenantWebhookRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
@@ -1266,6 +1330,27 @@ export async function buildApp(
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(tenantLicenseActivationRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseVersionRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseStorageLimitRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseSigningKeyRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseOverviewRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantSetupProgressRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantLemonSqueezyImportRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(tenantCheckoutRoutes, {
@@ -1321,10 +1406,13 @@ export async function buildApp(
   await app.register(operatorInvitesRoutes, {
     prefix: "/api/v1/admin/operator-invites",
   });
-  // Read-only deployment-wide rollups for the super-admin dashboard.
-  // GET-only; gated by SUPER_ADMIN_KEY.
+  // Read-only lists and totals across workspaces. GET-only; gated by
+  // SUPER_ADMIN_KEY.
   await app.register(adminMetricsRoutes, { prefix: "/api/v1/admin/metrics" });
   await app.register(adminBillingOutboxRoutes, { prefix: "/api/v1/admin/metrics" });
+  if (options.adminDeploymentMetrics ?? env.ADMIN_DEPLOYMENT_METRICS_ENABLED) {
+    await app.register(adminDeploymentMetricsRoutes, { prefix: "/api/v1/admin/metrics" });
+  }
 
   app.setNotFoundHandler((req, reply) => {
     // `requestId` here too: docs/errors.md documents it on every error envelope,

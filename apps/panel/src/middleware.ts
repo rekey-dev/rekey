@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { protectPage } from '@rekey.dev/shared-types/page-response';
 import { rejectMalformedActionOrigin } from '@/lib/server-action-origin';
 import { forwardingHeaders, trustedProxyHops } from '@/lib/client-ip';
 import { RETURN_TO_HEADER, returnPathOf, staleSessionRedirect } from '@/lib/session-refresh';
@@ -56,7 +57,10 @@ export function middleware(req: NextRequest): NextResponse {
     secret: process.env.PANEL_PROXY_SECRET,
   });
   headers.set(RETURN_TO_HEADER, returnPathOf(req.nextUrl));
-  return NextResponse.next({ request: { headers } });
+  // A page is marked `no-transform`, so a CDN in front does not rewrite its
+  // HTML (email addresses, most often) and break hydration. See
+  // `page-response.ts` in `@rekey.dev/shared-types`.
+  return protectPage(req, NextResponse.next({ request: { headers } }));
 }
 
 export const config = {

@@ -19,6 +19,8 @@ export default defineConfig({
       PANEL_OAUTH_GITHUB_CLIENT_ID: 'test-github-client-id',
       PANEL_OAUTH_GITHUB_CLIENT_SECRET: 'test-github-client-secret',
       PANEL_OAUTH_REDIRECT_BASE: 'https://panel.test.local',
+      // Off by default; on here so the suites that read these routes mount them.
+      ADMIN_DEPLOYMENT_METRICS_ENABLED: 'true',
     },
     // Migrations run once before any test file. Slow on cold start; cheap
     // afterwards because globalSetup is one-shot per worker.

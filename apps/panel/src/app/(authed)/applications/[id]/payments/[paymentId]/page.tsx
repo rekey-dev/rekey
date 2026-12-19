@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { getApplication, readErrorFlash } from '@/lib/api';
 import { ApiErrorText } from '@/components/api-error';
 import { Badge } from '@/components/Badge';
@@ -16,7 +17,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { formatDateTime } from '@/lib/date';
 import { formatMoney } from '@/lib/format';
 import { hasScope } from '@/lib/operator-scopes';
-import { refundable, refundRefusal, VERIFICATION_COPY } from '@/lib/refunds';
+import { fullRefundSentence, PARTIAL_REFUND_ENDS_NOTHING, refundable, refundRefusal, VERIFICATION_COPY } from '@/lib/refunds';
 import { getBillingTrail } from '../../billing-log/shared';
 import { refundPayment } from '../actions';
 import { getPayment, getRefunds } from '../shared';
@@ -60,8 +61,9 @@ export default async function PaymentPage({
       <div className="space-y-5">
         <SectionHeader title="Payment" />
         <EmptyState
-          title="No such payment in this Application"
-          description="The id in the address does not belong to a payment here. It may have been copied from another Application."
+          icon={<Icon name="credit-card" size={24} />}
+          title="No such payment in this product"
+          description="The id in the address does not belong to a payment here. It may have been copied from another product."
           action={
             <Link href={back} className="underline hover:text-[var(--color-fg)]">
               Back to payments
@@ -126,7 +128,7 @@ export default async function PaymentPage({
               </dd>
               <dt className="text-xs text-[var(--color-muted-fg)]">When</dt>
               <dd>{formatDateTime(payment.createdAt)}</dd>
-              <dt className="text-xs text-[var(--color-muted-fg)]">End-user</dt>
+              <dt className="text-xs text-[var(--color-muted-fg)]">Customer</dt>
               <dd>
                 {payment.endUserId ? (
                   <Link
@@ -136,7 +138,7 @@ export default async function PaymentPage({
                     {payment.endUserEmail ?? payment.endUserId}
                   </Link>
                 ) : (
-                  <span className="text-[var(--color-muted-fg)]">Not attributed to an end-user</span>
+                  <span className="text-[var(--color-muted-fg)]">Not attributed to a customer</span>
                 )}
               </dd>
               <dt className="text-xs text-[var(--color-muted-fg)]">Provider</dt>
@@ -160,6 +162,10 @@ export default async function PaymentPage({
                   <dd>{payment.description}</dd>
                 </>
               )}
+              <dt className="text-xs text-[var(--color-muted-fg)]">If refunded</dt>
+              <dd className="max-w-prose">
+                {fullRefundSentence(payment.fullRefundEnds, payment.endUserEmail, payment.provider)} {PARTIAL_REFUND_ENDS_NOTHING}
+              </dd>
               {payment.providerPaymentId && (
                 <>
                   <dt className="text-xs text-[var(--color-muted-fg)]">Provider reference</dt>
@@ -266,6 +272,7 @@ export default async function PaymentPage({
                   currency={payment.currency}
                   remaining={refundable(payment)}
                   providerNote="The provider that took this payment"
+                  fullRefundEnds={fullRefundSentence(payment.fullRefundEnds, payment.endUserEmail, payment.provider)}
                 />
               </>
             )}

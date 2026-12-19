@@ -544,7 +544,8 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
         where: {
           applicationId,
           endUserId,
-          status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] },
+          // PENDING with a provider id is paused at the provider and bills again if resumed.
+          status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'PENDING'] },
           provider: { not: null },
           providerSubId: { not: null },
           cancelAt: null,
@@ -555,7 +556,7 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
           statusCode: 409,
           code: 'ACCOUNT_HAS_ACTIVE_SUBSCRIPTION',
           message: 'This account has a subscription that is still billing, so it cannot be deleted yet.',
-          fix: 'Cancel the subscription first (POST /api/v1/billing/subscription/cancel), then delete the account.',
+          fix: 'Cancel the subscription first (POST /api/v1/billing/subscription/cancel, with `subscriptionId` from GET /api/v1/billing/subscriptions when there are several or one is paused), then delete the account.',
         });
       }
       const result = await eraseEndUser({ applicationId, endUserId, actor: { type: 'end_user', id: endUserId } });

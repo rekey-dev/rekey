@@ -17,7 +17,9 @@
 
 import * as React from 'react';
 import { errorMessage } from '@/lib/error-message';
+import Link from '@/components/Link';
 import { Banner } from '@/components/Banner';
+import { plural } from '@/lib/format';
 
 /** What each completed support action reports back. */
 export const SUPPORT_DONE: Record<string, { tone: 'success' | 'info'; text: string }> = {
@@ -31,12 +33,12 @@ export const SUPPORT_DONE: Record<string, { tone: 'success' | 'info'; text: stri
   'verification-sent': { tone: 'success', text: 'Verification email sent.' },
   'verification-not-sent': {
     tone: 'info',
-    text: 'A fresh verification token was minted, but the email could not be sent, because this Application has no working transport. Check Email → Delivery.',
+    text: 'A new verification link was made, but the email could not be sent, because this product has no working way to send email. Check Emails, Delivery.',
   },
   'reset-sent': { tone: 'success', text: 'Password-reset email sent, and the reason recorded.' },
   'reset-not-sent': {
     tone: 'info',
-    text: 'A reset token was minted, but the email could not be sent, because this Application has no working transport. Check Email → Delivery.',
+    text: 'A new reset link was made, but the email could not be sent, because this product has no working way to send email. Check Emails, Delivery.',
   },
   'session-revoked': { tone: 'success', text: 'Session revoked.' },
 };
@@ -45,17 +47,17 @@ export const SUPPORT_ERR: Record<string, string> = {
   REASON_REQUIRED: 'Say why you are sending a reset. It goes in the audit trail.',
   EMAIL_ALREADY_VERIFIED: 'That address is already verified; there is nothing to send.',
   END_USER_HAS_NO_PASSWORD:
-    'This account has no password. They sign in with OAuth, a passkey or a magic link. A reset would strand them on a form they cannot complete.',
+    'This account has no password. They sign in with another account such as Google, a passkey or a magic link. A reset would leave them on a form they cannot complete.',
   // Reachable whenever the `password` method is turned off on an Application
   // whose end-users still carry a hash: `ensurePasswordMethodEnabled` refuses
   // before the send. Without this line the operator got the raw code.
   AUTH_METHOD_DISABLED:
-    'Password sign-in is turned off for this Application, so a reset link would lead nowhere. Turn it back on under Authentication, or help them in with a magic link.',
-  END_USER_ERASED: 'This end-user was erased. Support actions no longer apply.',
-  END_USER_BANNED: 'This end-user is banned, so a sign-in link would not work. Lift the ban on the Access tab first.',
+    'Password sign-in is turned off for this product, so a reset link would lead nowhere. Turn it back on under Settings, Sign-in methods, or help them in with a magic link.',
+  END_USER_ERASED: 'This customer was erased. Support actions no longer apply.',
+  END_USER_BANNED: 'This customer is banned, so a sign-in link would not work. Lift the ban on the Access tab first.',
   RATE_LIMITED: 'Too many sends in a short window. Wait a moment and try again.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot perform support actions on this Application.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot perform support actions on this product.',
 };
 
 /**
@@ -65,15 +67,19 @@ export const SUPPORT_ERR: Record<string, string> = {
 export function SupportFeedback({
   done,
   error,
+  seatsInUse,
 }: {
   done?: string | undefined;
   error?: string | undefined;
+  /** Computers using one of the customer's licences, which resetting sign-in devices leaves alone. */
+  seatsInUse?: { count: number; href: string } | null | undefined;
 }): React.JSX.Element | null {
   const result = done ? SUPPORT_DONE[done] : undefined;
   const signedOut = done?.startsWith('signed-out:') ? Number(done.split(':')[1]) : null;
   const impEnded = done?.startsWith('impersonations-ended:') ? Number(done.split(':')[1]) : null;
+  const devicesReset = done?.startsWith('devices-reset:') ? done.split(':').slice(1).map((n) => Number(n) || 0) : null;
 
-  if (!result && signedOut === null && impEnded === null && error === undefined) return null;
+  if (!result && signedOut === null && impEnded === null && devicesReset === null && error === undefined) return null;
 
   return (
     <>
@@ -84,17 +90,57 @@ export function SupportFeedback({
             ? 'No sessions were open, so nothing to sign out.'
             : `Signed out of ${signedOut} session${
                 signedOut === 1 ? '' : 's'
-              }. Access tokens already issued stay valid until they expire.`}
+              }. An access token already issued keeps working until it expires (15 minutes by default).`}
         </Banner>
       )}
       {impEnded !== null && !Number.isNaN(impEnded) && (
         <Banner tone={impEnded === 0 ? 'info' : 'success'}>
           {impEnded === 0
-            ? 'No impersonation was live, so nothing to end.'
-            : `Ended ${impEnded} live impersonation${impEnded === 1 ? '' : 's'}. The tokens they issued are invalid now.`}
+            ? 'Nobody was signed in as this customer, so there was nothing to end.'
+            : `Ended ${impEnded} live sign-in${impEnded === 1 ? '' : 's'} as this customer. Their tokens no longer work.`}
         </Banner>
+      )}
+      {devicesReset !== null && (
+        <DevicesResetBanner
+          released={devicesReset[0] ?? 0}
+          revoked={devicesReset[1] ?? 0}
+          blocked={devicesReset[2] ?? 0}
+          seatsInUse={seatsInUse}
+        />
       )}
       {error !== undefined && <Banner tone="error">{errorMessage(SUPPORT_ERR, error)}</Banner>}
     </>
+  );
+}
+
+function DevicesResetBanner({
+  released,
+  revoked,
+  blocked,
+  seatsInUse,
+}: {
+  released: number;
+  revoked: number;
+  blocked: number;
+  seatsInUse: { count: number; href: string } | null | undefined;
+}): React.JSX.Element {
+  return (
+    <Banner tone={released === 0 ? 'info' : 'success'}>
+      {released === 0
+        ? 'No sign-in device was active, so there was nothing to release.'
+        : `Released ${plural(released, 'sign-in device')}, ending ${plural(revoked, 'session')}. Their next sign-in from any device is admitted.`}
+      {blocked > 0 && ` ${plural(blocked, 'blocked device')} stayed blocked.`}
+      {seatsInUse && seatsInUse.count > 0 && (
+        <>
+          {' '}
+          Licence seats are not part of this: {plural(seatsInUse.count, 'computer')} still{' '}
+          {seatsInUse.count === 1 ? 'uses' : 'use'} a licence.{' '}
+          <Link href={seatsInUse.href} className="font-medium underline underline-offset-2">
+            Free a seat on the Devices tab
+          </Link>
+          .
+        </>
+      )}
+    </Banner>
   );
 }

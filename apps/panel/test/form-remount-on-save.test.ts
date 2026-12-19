@@ -37,6 +37,10 @@ const ALLOWED: Record<string, string> = {
   // A create form. After a create the reset back to the catalog default is
   // what an operator wants, and nothing this form saves changes the default.
   'app/(authed)/applications/[id]/end-users/page.tsx: defaultRoleName': 'create form',
+  // A create form keyed on the draft a refusal carries back. A successful issue
+  // drops the draft from the address, so the next page load starts empty.
+  'app/(authed)/applications/[id]/licenses/page.tsx: draft.endUserId': 'create form',
+  'app/(authed)/applications/[id]/licenses/page.tsx: draft.kind': 'create form',
   // Rendered inside the caller's ActionForm, which team/page.tsx keys on m.role.
   'components/MemberRoleSelect.tsx: currentRole': 'keyed by caller',
   // AnswerInput renders inside the edit dialog's ActionForm, keyed on the saved answers.
@@ -46,6 +50,8 @@ const ALLOWED: Record<string, string> = {
   "app/(authed)/applications/[id]/onboarding/questions-form.tsx: field?.writableBy ?? 'user'": 'keyed by caller',
   // SelectField renders inside the Insights page's filter form, a GET form: submitting it loads a fresh page.
   "app/(authed)/applications/[id]/users/filter-bar.tsx: value ?? ''": 'GET form',
+  // Rendered inside the caller's ActionForm: PlanEditForm keys on the saved plan, requiresPlan included; PlanCreateForm passes null.
+  "components/RequiredPlanField.tsx: defaultValue ?? ''": 'keyed by caller',
 };
 
 /** Blank `/* … *\/` comments, keeping offsets, so a docblock is not read as JSX. */

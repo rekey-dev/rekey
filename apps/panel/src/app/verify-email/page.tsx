@@ -69,7 +69,7 @@ const ERR: Record<string, string> = {
 const PRIMARY =
   'block w-full rounded-md bg-[var(--color-primary)] px-4 py-2.5 text-center text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed';
 const SECONDARY =
-  'block w-full rounded-md border border-[var(--color-border)] px-4 py-2.5 text-center text-sm font-medium hover:bg-[var(--color-surface-hover,transparent)] transition-colors';
+  'block w-full rounded-md border border-[var(--color-border)] px-4 py-2.5 text-center text-sm font-medium hover:bg-[var(--color-surface-muted)] transition-colors';
 
 export default async function VerifyEmailPage({
   searchParams,
@@ -109,7 +109,7 @@ export default async function VerifyEmailPage({
     return (
       <AuthCard title="Sign in to confirm your email" spacing="sm">
         <p className="text-sm text-[var(--color-muted-fg)]">
-          An operator account was created with this email address. Confirming it keeps the password that was chosen
+          A Rekey account was created with this email address. Confirming it keeps the password that was chosen
           when the account was created, so you confirm it while signed in to that account.
         </p>
         <Link href={signInPath(token)} className={PRIMARY}>
@@ -131,8 +131,7 @@ export default async function VerifyEmailPage({
       {error && <Banner tone="error">{error}</Banner>}
       <input type="hidden" name="token" value={token} />
       <p className="text-sm text-[var(--color-muted-fg)]">
-        Confirm that the email address of the account you are signed in to is yours, to finish setting up your Rekey
-        operator account.
+        Confirm that this email address is yours to finish setting up your Rekey account.
       </p>
       <Banner tone="warning">
         <strong>Only confirm if you created this account yourself.</strong> Confirming keeps the password you signed

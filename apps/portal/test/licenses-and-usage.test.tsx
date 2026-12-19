@@ -187,7 +187,7 @@ describe('the dashboard cards', () => {
   it('shows nothing about entitlements, usage, credits or licenses when there is none', async () => {
     api();
     const html = await dashboard();
-    for (const heading of ['What your plan includes', 'Usage this period', '>Credits<', '>Licenses<']) {
+    for (const heading of ['What your plan includes', 'Usage this period', '>Credits<', '>Licences<']) {
       expect(html).not.toContain(heading);
     }
   });
@@ -255,7 +255,7 @@ describe('the licenses page', () => {
     expect(html).toContain('>Pro<');
     expect(html).toContain('>Active<');
     expect(html).toContain('Shared seats · 5 seats · Expires Nov 1, 2027 · Issued Nov 1, 2026');
-    expect(html).toContain('The full key was shown once, when it was issued, and cannot be shown again');
+    expect(html).toContain('a lost key cannot be shown again');
   });
 
   it('lists the machines holding seats, with seats used of total and Remove behind a confirmation', async () => {
@@ -263,7 +263,7 @@ describe('the licenses page', () => {
     const html = await licensesPage();
     expect(html).toContain('2 of 5 seats in use');
     expect(html).toContain('Work laptop');
-    expect(html).toContain('Machine ffee01…');
+    expect(html).toContain('Computer ffee01…');
     expect(html).not.toContain('Old desktop');
     expect(html).toContain('aria-label="Remove Work laptop from RK-7Q2F"');
     expect(html).toContain('<dialog');
@@ -289,7 +289,7 @@ describe('the licenses page', () => {
       'DELETE',
       '/api/v1/users/me/licenses/lic_1/activations/act_1',
     ]);
-    expect(await licensesPage({ done: 'machine_removed' })).toContain('The machine was removed, and its seat is free for another.');
+    expect(await licensesPage({ done: 'machine_removed' })).toContain('The computer was removed, and its seat is free for another.');
 
     vi.restoreAllMocks();
     api({ licenses: [LICENSE], release: () => ok({ ok: false, reason: 'revoked' }) });
@@ -304,13 +304,13 @@ describe('the licenses page', () => {
       '/acme/licenses?error=ORGANIZATION_ROLE_INSUFFICIENT',
     );
     expect(await licensesPage({ error: 'ORGANIZATION_ROLE_INSUFFICIENT' })).toContain(
-      "Only an owner or admin of the license&#x27;s organization can remove its machines.",
+      "Only an owner or admin of the team that holds this licence can remove its computers.",
     );
   });
 
   it('says what the page is for when there is no license', async () => {
     api();
-    expect(await licensesPage()).toContain('License keys you buy for Acme appear here');
+    expect(await licensesPage()).toContain('Licence keys you buy for Acme appear here');
   });
 });
 
@@ -331,19 +331,19 @@ describe('the free plan', () => {
     expect(row).not.toContain('Subscribe');
   });
 
-  it('offers Start on exactly the plan the API names as the default, never on another free plan', async () => {
+  it('offers Start on every free plan, not only the default', async () => {
     const other = PublicPlanDtoSchema.parse({ ...PLANS.free, id: 'plan_free2', slug: 'hobby', name: 'Hobby' }) as PublicPlanDto;
     client.getPlans.mockResolvedValue({ items: [PLANS.free, other], defaultPlanSlug: 'hobby' });
     api();
     const html = await dashboard();
     expect(planRow(html, 'Hobby')).toContain('Start<span class="sr-only"> Hobby</span>');
-    expect(planRow(html, 'Free')).not.toContain('Start');
+    expect(planRow(html, 'Free')).toContain('Start<span class="sr-only"> Free</span>');
   });
 
-  it('offers no Start when the application has no default plan', async () => {
+  it('offers Start on a free plan when the application has no default plan', async () => {
     client.getPlans.mockResolvedValue({ items: [PLANS.free], defaultPlanSlug: null });
     api();
-    expect(planRow(await dashboard(), 'Free')).not.toContain('Start');
+    expect(planRow(await dashboard(), 'Free')).toContain('Start<span class="sr-only"> Free</span>');
   });
 
   it('shows a customer already on the free plan as current, with no Start', async () => {
@@ -364,15 +364,15 @@ describe('the free plan', () => {
 
   it('starts it through the free-tier route and says so', async () => {
     client.subscribe.mockResolvedValue({ subscription: null, activated: true });
-    expect(await redirectOf(() => startFreePlanAction('acme', null))).toBe('/acme?free=started');
-    expect(client.subscribe).toHaveBeenCalledWith('at', undefined);
+    expect(await redirectOf(() => startFreePlanAction('acme', null, 'free'))).toBe('/acme?free=started');
+    expect(client.subscribe).toHaveBeenCalledWith('at', { planSlug: 'free' });
     api();
     expect(await dashboard({ free: 'started' })).toContain('You are on the free plan.');
   });
 
   it('explains a refusal', async () => {
     client.subscribe.mockRejectedValue(new RekeyError({ code: 'BILLING_FREE_TIER_ALREADY_CLAIMED', message: 'x', statusCode: 409 }));
-    expect(await redirectOf(() => startFreePlanAction('acme', null))).toBe(
+    expect(await redirectOf(() => startFreePlanAction('acme', null, 'free'))).toBe(
       '/acme?free_error=BILLING_FREE_TIER_ALREADY_CLAIMED',
     );
     api();

@@ -13,8 +13,8 @@
  * screen, so each one has a URL an operator can paste, and each action
  * redirects back to the tab it was made on.
  *
- * AppNav above already says Billing › Setup, so no tab here repeats a label
- * from those two rows: the first tab is Status, not a second Overview.
+ * The Settings list already says Billing setup, so the first tab is Status,
+ * not a second Overview.
  *
  * Only static chrome lives here. Anything that changes when an action runs,
  * like the enabled state or the notices, is rendered by the tab itself, since

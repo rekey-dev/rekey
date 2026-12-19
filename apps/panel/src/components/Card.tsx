@@ -28,7 +28,7 @@ export function Card({
 }): React.JSX.Element {
   const Tag = as;
   const cls = [
-    'rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]',
+    'panel-card rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]',
     padded ? 'p-5' : '',
     className,
   ]

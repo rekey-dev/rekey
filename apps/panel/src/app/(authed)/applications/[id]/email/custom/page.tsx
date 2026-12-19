@@ -23,12 +23,15 @@ import {
   type CustomEmailSettings,
 } from '@/lib/custom-email';
 import { Card, SectionHeader } from '@/components/Card';
+import { SavedBanner } from '@/components/SavedBanner';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
+import { MoreOptions } from '@/components/MoreOptions';
 import { ApiErrorText } from '@/components/api-error';
 import { Field, fieldInputCls } from '@/components/Field';
 import { VariableSchemaEditor } from '@/components/VariableSchemaEditor';
@@ -41,11 +44,11 @@ const ERR: Record<string, string> = {
   'missing-subject': 'Enter a subject.',
   'bad-variables': 'The variable list has a problem.',
   'bad-domains': 'A link domain is not a hostname. Use hostnames such as links.example.com, without https:// or a path.',
-  EMAIL_TEMPLATE_KEY_TAKEN: 'This Application already has a template with that key.',
-  EMAIL_TEMPLATE_LIMIT_REACHED: 'This Application already holds 200 custom templates.',
+  EMAIL_TEMPLATE_KEY_TAKEN: 'This product already has a template with that key.',
+  EMAIL_TEMPLATE_LIMIT_REACHED: 'This product already holds 200 custom templates.',
   VALIDATION_ERROR: 'A field did not pass validation. Keys cannot reuse a built-in email key such as welcome or password_reset.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this Application.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this product.',
 };
 
 async function createTemplate(applicationId: string, formData: FormData): Promise<void> {
@@ -125,10 +128,11 @@ export default async function CustomTemplatesPage({
       <SectionHeader
         title="Custom templates"
         count={page ? `(${page.page.total})` : undefined}
-        description="Your own transactional email. Register a template here, publish it, then send it from your backend by key with rekey.email.send(). The send call carries only the recipient and the variable values."
+        description="Emails for your own events, such as an order shipping. Create a template here and publish it; your server then sends it by key with rekey.email.send(), passing only the recipient and the variable values."
       />
 
       {sp.settings === 'saved' && <Banner tone="success">Settings saved.</Banner>}
+      {sp.deleted === '1' && <SavedBanner params={['deleted']} message="Template deleted." />}
       {error && (
         <Banner tone="error">
           <ApiErrorText code={error} detail={detail} fix={fix} map={ERR} />
@@ -152,18 +156,18 @@ export default async function CustomTemplatesPage({
         <Card className="space-y-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">Only send to end users</h3>
+              <h3 className="text-sm font-semibold">Only send to customers</h3>
               <p className="text-xs text-[var(--color-muted-fg)]">
                 {settings.recipientsMustBeEndUsers
-                  ? 'On. A send to an address that is not an end user of this Application is refused.'
+                  ? 'On. A send to an address that is not a customer of this product is refused.'
                   : 'Off. A send may go to any valid address.'}{' '}
-                Custom sends across this workspace are capped at {settings.caps.daily} per day and{' '}
+                Custom sends across this workspace are capped at {settings.caps.daily} per day (UTC) and{' '}
                 {settings.caps.recipientHourly} per recipient per hour.
               </p>
             </div>
             <ActionForm action={setRecipientsMustBeEndUsers.bind(null, id, !settings.recipientsMustBeEndUsers)}>
               <SubmitButton pendingLabel="Saving…">
-                {settings.recipientsMustBeEndUsers ? 'Allow any address' : 'Restrict to end users'}
+                {settings.recipientsMustBeEndUsers ? 'Allow any address' : 'Restrict to customers'}
               </SubmitButton>
             </ActionForm>
           </div>
@@ -172,12 +176,13 @@ export default async function CustomTemplatesPage({
 
       {page === null ? (
         <Banner tone="error">
-          The template list could not be read. Either the request failed, or your access to this Application
+          The template list could not be read. Either the request failed, or your access to this product
           does not cover it. This is <strong>not</strong> an empty list.
         </Banner>
       ) : page.items.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="mail" size={24} />}
           title="No custom templates yet"
           description="Create one below. It starts as a draft; nothing can be sent until it is published."
         />
@@ -252,13 +257,15 @@ export default async function CustomTemplatesPage({
               </select>
             </Field>
           </div>
-          <Field label="Link domains" hint="Hostnames that link variables may point at, one per line. Exact match, https only.">
-            <textarea name="linkDomains" rows={2} placeholder="track.example.com" className={`${inputCls} font-mono`} />
-          </Field>
           <div className="space-y-1">
             <span className="text-xs font-medium">Variables</span>
             <VariableSchemaEditor initial={[]} />
           </div>
+          <MoreOptions form="email-template-create" summary="Link domains" mustOpen={error === 'bad-domains'}>
+            <Field label="Link domains" hint="Hostnames that link variables may point at, one per line. Exact match, https only.">
+              <textarea name="linkDomains" rows={2} placeholder="track.example.com" className={`${inputCls} font-mono`} />
+            </Field>
+          </MoreOptions>
           <SubmitButton pendingLabel="Creating…">Create draft</SubmitButton>
         </ActionForm>
       </Card>

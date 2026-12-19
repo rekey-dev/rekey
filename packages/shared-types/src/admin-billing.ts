@@ -1,7 +1,6 @@
 /**
  * The money rows of the super-admin billing lists. The API types its answers
- * with these and the admin dashboard checks its own row types against them,
- * so neither side can change a money field alone.
+ * with these, so a caller that parses them sees a money field change.
  */
 
 import { z } from 'zod';

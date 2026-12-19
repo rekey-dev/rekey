@@ -16,6 +16,7 @@ specific identity the request has proved:
 | Operator (panel session, operator PAT, operator MCP token) | per operator | 600 | `RATE_LIMIT_AUTHENTICATED_MAX` |
 | End user with a session (`x-rekey-user-token`) | per end user | 600 | `RATE_LIMIT_AUTHENTICATED_MAX` |
 | Anyone else, including publishable-key calls before sign-in | per client IP | 100 | `RATE_LIMIT_MAX` |
+| Billing provider webhooks (`/api/v1/webhooks/billing/…`) | per sending IP | 1200, or `RATE_LIMIT_MAX` if that is higher | `RATE_LIMIT_BILLING_WEBHOOK_MAX` |
 
 `GET /api/v1/auth/me` takes the user token alone and counts against that end
 user, like any other session call. A backend that resolves many users' tokens
@@ -57,7 +58,8 @@ Some routes replace the global limiter with their own bucket:
 | --- | --- | --- |
 | Sign-in, operator sign-up, MFA, magic link, password reset, email verification (end user and operator) | (Application or none, email, client IP) | 10 per minute (some OAuth and MCP endpoints use 20 or 30) |
 | Change password, passkey enrolment step-up (end user and operator) | (Application or none, account, client IP) | 10 per minute |
-| End-user sign-up | (Application, client IP) | 10 per minute |
+| End-user sign-up | (Application, client IP) for publishable-key traffic; (Application, visitor) for secret-key traffic that sends `X-Rekey-Client-Ip` | 10 per minute |
+| End-user sign-up with a secret key that names no visitor | per secret key | 120 per minute (`RATE_LIMIT_SIGN_UP_KEY_MAX`) |
 | End-user sign-up with a publishable key, while the Application has `requireEmailVerification` off | (Application, client IP) | 30 per hour, on top of the 10 per minute |
 | Auth email to one mailbox (reset, magic link, verification, welcome, sign-up notices, operator reset, sign-in link and invitation) | (Application or `operator`, recipient) | 5 per hour and 15 per UTC day (`AUTH_EMAIL_RECIPIENT_HOURLY_CAP`, `AUTH_EMAIL_RECIPIENT_DAILY_CAP`). Not a request limit: see [auth.md](auth.md#how-much-auth-email-one-address-can-be-sent) for what each caller is told. |
 | The same routes, all together | per Application | 3000 (`RATE_LIMIT_AUTH_CEILING_MAX`) |
@@ -67,6 +69,7 @@ Some routes replace the global limiter with their own bucket:
 | `GET /api/v1/portal/config/:slug` | per (slug, client IP), plus a per-IP ceiling across all slugs | 30, ceiling `RATE_LIMIT_MAX` |
 | `POST /api/v1/usage/record` | per API key | 30000 (`RATE_LIMIT_USAGE_MAX`, defaults to the per-key budget) |
 | `POST /api/v1/licenses/verify`, `/deactivate` | (Application, client IP) | 60 per minute |
+| `POST /api/v1/lemon-squeezy/:slug/v1/licenses/{activate,validate,deactivate}` | (Application, client IP), plus a per-IP ceiling across all slugs checked before the slug is looked up | 60 per minute, ceiling 300 per minute |
 
 Account lockout after repeated wrong passwords (`TOO_MANY_FAILED_ATTEMPTS`) is
 a separate system and is not affected by any of these settings. A wrong current
@@ -124,6 +127,15 @@ sign-out of all sessions, with half of 50,000 users coming back inside 15
 minutes, is about 1,700 a minute. This ceiling used to be `RATE_LIMIT_MAX`,
 100 a minute for the whole Application, which a 50,000-DAU Application
 outgrows at an ordinary peak.
+
+**Sign-ups by a secret key that names no visitor: 120 per minute.** A backend
+that signs users up without `X-Rekey-Client-Ip` shows the API one address for
+all of them, so the 10-a-minute visitor cap cannot apply. It gets one bucket
+per key instead. 120 a minute is 7,200 new accounts an hour, and one twenty-fifth of
+what the per-Application ceiling alone would let a script behind your sign-up
+form create, each with its verification email. Send the visitor address and
+each visitor is held to 10 a minute instead; raise
+`RATE_LIMIT_SIGN_UP_KEY_MAX` for a bulk job, or use `POST /api/v1/users/import`.
 
 **One client IP across one Application's auth routes: 100 per minute.**
 Exactly what one address could do before this ceiling was split out, so

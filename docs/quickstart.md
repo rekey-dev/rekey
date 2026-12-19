@@ -3,8 +3,8 @@
 From a fresh clone to a working API + first Application + first key. Copy-pasteable for both humans and AI agents.
 
 > **Not self-hosting?** The canonical quickstart is
-> [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart): a free Rekey
-> Cloud workspace (no card) to a signed-in user in a Next.js app, with the
+> [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart): a Rekey
+> Cloud workspace to a signed-in user in a Next.js app, with the
 > drop-in `<SignIn>` form and two environment variables. Nothing on this page
 > is needed for that.
 >
@@ -157,7 +157,7 @@ is fixed at creation with no promotion path — a `PRODUCTION` Application is
 created from the panel or `POST /api/v1/tenant/applications`. And **billing is
 off**: `billingConfig.enabled` defaults to `false` on a new Application, so
 every billing endpoint answers `403 BILLING_DISABLED` until you turn it on in
-**Panel → Application → Billing**.
+**Panel → your product → Settings → Billing setup**.
 
 ### Prefer clicking?
 
@@ -321,7 +321,7 @@ if (!result.emailSent && result.resetToken) {
 ## 7 — Turn on billing (when you need it)
 
 Billing is off on a new Application, so this is a deliberate step rather than
-something you inherit. Enable it in **Panel → Application → Billing**, store the
+something you inherit. Enable it in **Panel → your product → Settings → Billing setup**, store the
 provider credentials for that Application (there is no deployment-wide Stripe
 key — see [docs/api-keys.md](api-keys.md)), then create plans:
 

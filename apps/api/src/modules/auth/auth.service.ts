@@ -1010,7 +1010,7 @@ export function ensurePasswordMethodEnabled(application: Application): void {
       statusCode: 400,
       code: 'AUTH_METHOD_DISABLED',
       message: 'Password sign-up/sign-in is not enabled for this application.',
-      fix: 'Enable the "password" method in the application\'s authConfig (Panel → Application → Auth methods).',
+      fix: 'Enable the "password" method in the application\'s authConfig (Panel → your product → Settings → Sign-in methods).',
     });
   }
 }
@@ -1049,7 +1049,7 @@ function ensureMagicLinkMethodEnabled(application: Application): void {
       statusCode: 400,
       code: 'AUTH_METHOD_DISABLED',
       message: 'Magic-link sign-in is not enabled for this application.',
-      fix: 'Enable the "magic_link" method in the application\'s authConfig (Panel → Application → Auth methods).',
+      fix: 'Enable the "magic_link" method in the application\'s authConfig (Panel → your product → Settings → Sign-in methods).',
     });
   }
 }
@@ -1089,7 +1089,7 @@ function emailNotVerifiedError(): RekeyError {
     // sent them there gave no hint why. `deliverVerificationEmail` declines to
     // mint a token when no link would resolve, which is correct, but the
     // caller has to know that to get out of the loop.
-    fix: 'The user has to open the email sent to their address. Signing up with a new address sends a verification link while this setting is on. Signing up with an address that already has an account sends that address what to do instead (sign in, or a link to choose a new password), and answers exactly like this so the response cannot be used to find out which addresses have accounts. Either mail is skipped once the address has reached its hourly email limit. If no verification link arrived, POST /api/v1/auth/resend-verification with the address, it needs no session, precisely because this refusal denies them one. That call only returns a token if a link can be built, so pass `verifyUrl` explicitly, set `authConfig.appUrl` or turn on the hosted portal first; without any of them it answers `verificationToken: null` and nothing is sent. Failing that, an operator can mark the address verified from Panel → Application → End-users.',
+    fix: 'The user has to open the email sent to their address. Signing up with a new address sends a verification link while this setting is on. Signing up with an address that already has an account sends that address what to do instead (sign in, or a link to choose a new password), and answers exactly like this so the response cannot be used to find out which addresses have accounts. Either mail is skipped once the address has reached its hourly email limit. If no verification link arrived, POST /api/v1/auth/resend-verification with the address, it needs no session, precisely because this refusal denies them one. That call only returns a token if a link can be built, so pass `verifyUrl` explicitly, set `authConfig.appUrl` or turn on the hosted portal first; without any of them it answers `verificationToken: null` and nothing is sent. Failing that, an operator can mark the address verified from Panel → your product → Customers.',
   });
 }
 
@@ -1180,7 +1180,7 @@ export async function deliverVerificationEmail(args: {
       eventKey: 'email_verification',
       endUserId: args.endUser.id,
       reason:
-        'No verification link could be built: set authConfig.appUrl (Panel → Application → Auth), add a redirect URL, turn on the hosted portal, or set DEFAULT_APP_URL.',
+        'No verification link could be built: set authConfig.appUrl (Panel → your product → Settings → Sign-in methods → Product URL), add a redirect URL, turn on the hosted portal, or set DEFAULT_APP_URL.',
     });
     return { emailSent: false, verificationToken: null };
   }

@@ -23,9 +23,9 @@ import { socialSignInProviders } from '@/lib/social-sign-in';
 const PASSWORD_FLOOR = AuthConfigSchema.innerType().shape.passwordMinLength.removeDefault().minValue ?? 8;
 
 const inputCls =
-  'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm';
+  'portal-input';
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
-const linkCls = 'underline hover:text-[var(--color-fg)]';
+const linkCls = 'portal-link';
 
 export default async function SignUpPage({
   params,
@@ -58,8 +58,8 @@ export default async function SignUpPage({
 
   if (sp.sent === '1' || sp.resend === 'sent' || resendError) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Check your inbox</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Check your inbox</h1>
         {resendError ? (
           <FocusOnArrival>
             <Banner tone="error">{verificationResendErrorCopy(resendError, retryAfterSeconds)}</Banner>
@@ -82,7 +82,7 @@ export default async function SignUpPage({
   const emailField = (
     <div className="space-y-1.5">
       <label className="block space-y-1.5">
-        <span className="text-sm font-medium text-[var(--color-fg)]">Email</span>
+        <span className="portal-label">Email</span>
         <input
           name="email"
           type="email"
@@ -113,8 +113,8 @@ export default async function SignUpPage({
   );
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Create an account</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Create an account</h1>
       {formError && (
         <FocusOnArrival>
           <Banner tone="error">

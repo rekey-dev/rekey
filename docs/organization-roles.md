@@ -28,9 +28,9 @@ before you had a catalog resolving to the authority they always had.
 
 | Act | Credential | Where |
 |---|---|---|
-| Define a role | operator, tenant session | Panel → Application → Users → Roles, `POST /tenant/applications/:id/organization-roles`, or the `create_organization_role` MCP tool |
+| Define a role | operator, tenant session | Panel → your product → Settings → Roles, `POST /tenant/applications/:id/organization-roles`, or the `create_organization_role` MCP tool |
 | Assign a role | an org OWNER/ADMIN, **their own end-user token** | `PATCH /users/me/organizations/:id/members/:euid` |
-| Assign a role as the operator | operator, tenant session | Panel → Application → Organizations, `POST` / `PATCH /tenant/applications/:id/organizations/:orgId/members`, or the `add_organization_member` / `set_organization_member_role` MCP tools |
+| Assign a role as the operator | operator, tenant session | Panel → your product → Customers → Team accounts, `POST` / `PATCH /tenant/applications/:id/organizations/:orgId/members`, or the `add_organization_member` / `set_organization_member_role` MCP tools |
 | Read the catalog | any signed-in end-user | `GET /users/me/organizations/roles` |
 | Invite (Rekey emails the link) | an org OWNER/ADMIN, their own end-user token | `POST /users/me/organizations/:id/invitations` with `{ email, role?, inviteUrl? }` |
 | List pending invitations | an org OWNER/ADMIN, their own end-user token | `GET /users/me/organizations/:id/invitations` |

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import { UNAVAILABLE_CURRENCY } from '@/lib/billing-config';
 import Link from '@/components/Link';
 import { getApplication, readErrorFlash } from '@/lib/api';
@@ -14,12 +15,19 @@ import { Banner } from '@/components/Banner';
 import { currencyRecord } from '@rekey.dev/shared-types/currency';
 import { CurrencyCatalog } from '@/components/CurrencyCatalog';
 import { hasScope } from '@/lib/operator-scopes';
-import { setBillingSubject, setDunningEnabled, setLocalPrices, setOnUnavailableCurrency, setReportingCurrency } from '../actions';
+import {
+  setBillingSubject,
+  setDunningEnabled,
+  setExternalExpiryGrace,
+  setLocalPrices,
+  setOnUnavailableCurrency,
+  setReportingCurrency,
+} from '../actions';
 import { ReportingCurrencyForm } from './ReportingCurrencyForm';
 import { BillingOffState } from '../notices';
 import { BILLING_ERR } from '../shared';
 
-const SUBJECT_LABEL = { user: 'Individual users', org: 'Organizations' } as const;
+const SUBJECT_LABEL = { user: 'Each customer', org: 'Their team account' } as const;
 
 const LOCAL_PRICES = {
   trusted: {
@@ -57,6 +65,7 @@ export default async function BillingSettingsPage({
   const subject = app.billingConfig.billingSubject ?? 'user';
   const { localPrices, reportingCurrency, onUnavailableCurrency } = app.billingConfig;
   const canWrite = hasScope(app.access.scopes, 'billing:write');
+  const graceDays = app.billingConfig.externalExpiryGraceDays ?? null;
   const orgsEnabled = app.authConfig.organizationsEnabled === true;
 
   if (!billingEnabled && !orgsEnabled) {
@@ -65,7 +74,7 @@ export default async function BillingSettingsPage({
 
   return (
     <div className="space-y-5">
-      {saved === 'subject' && <SavedBanner message="Billing subject updated." />}
+      {saved === 'subject' && <SavedBanner message="Saved who pays." />}
       {saved === 'localPrices' && (
         <SavedBanner message={`Local prices now follow: ${LOCAL_PRICES[localPrices].label.toLowerCase()}.`} />
       )}
@@ -75,12 +84,24 @@ export default async function BillingSettingsPage({
         />
       )}
       {saved === 'reportingCurrency' && (
-        <SavedBanner message={`This Application now reports in ${reportingCurrency}.`} />
+        <SavedBanner message={`This product now reports in ${reportingCurrency}.`} />
+      )}
+      {saved === 'externalExpiryGrace' && (
+        <SavedBanner
+          message={
+            graceDays === null
+              ? 'Externally billed subscriptions no longer lapse on their own.'
+              : `Externally billed subscriptions now lapse ${graceDays} ${graceDays === 1 ? 'day' : 'days'} after their period end.`
+          }
+        />
+      )}
+      {error === 'externalExpiryGraceDays' && (
+        <Banner tone="error">The grace period is a whole number of days from 0 to 365, or empty for never.</Banner>
       )}
       {saved === 'dunning' && (
-        <SavedBanner message={`Failed-payment recovery ${dunningEnabled ? 'turned on' : 'turned off'} for this application.`} />
+        <SavedBanner message={`Failed-payment recovery ${dunningEnabled ? 'turned on' : 'turned off'} for this product.`} />
       )}
-      {error && (
+      {error && error !== 'externalExpiryGraceDays' && (
         <Banner tone="error">
           <ApiErrorText code={error} detail={errorDetail} fix={errorFix} map={BILLING_ERR} />
         </Banner>
@@ -94,16 +115,16 @@ export default async function BillingSettingsPage({
           <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
             {orgsEnabled ? (
               <>
-                Bill each end-user on their own, or bill the organization they belong to. With{' '}
-                <strong className="font-medium text-[var(--color-fg)]">Organizations</strong>, members
-                share feature access and credits, and the owner pays. A checkout call can still pass{' '}
-                <code className="text-xs">organizationId</code> to override this.
+                Bill each customer on their own, or bill the team account they belong to. With{' '}
+                <strong className="font-medium text-[var(--color-fg)]">Their team account</strong>, members
+                share features and credits, and the team owner pays. Your code can still choose for one
+                checkout by passing <code className="text-xs">organizationId</code>, the team account&rsquo;s id.
               </>
             ) : (
               <>
-                Each end-user pays for their own subscription. To bill a whole team instead,{' '}
+                Each customer pays for their own subscription. To bill a whole team instead,{' '}
                 <Link href={`/applications/${id}/auth`} className="underline hover:text-[var(--color-fg)]">
-                  turn on organizations
+                  turn on team accounts
                 </Link>{' '}
                 first.
               </>
@@ -116,7 +137,7 @@ export default async function BillingSettingsPage({
               <ActionForm key={s} action={setBillingSubject.bind(null, id, s)}>
                 {subject === s ? (
                   <button type="button" disabled aria-pressed="true" className={chosenButton}>
-                    {SUBJECT_LABEL[s]} ✓
+                    {SUBJECT_LABEL[s]} <Icon name="check" size={14} className="inline" />
                   </button>
                 ) : (
                   <SubmitButton
@@ -138,8 +159,8 @@ export default async function BillingSettingsPage({
           <div>
             <h2 className="text-sm font-semibold text-[var(--color-fg)]">Reporting currency</h2>
             <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
-              The currency this Application&rsquo;s figures lead with: the headline on the Billing
-              overview, the currency offered first for a new price or coupon, and the currency
+              The currency this product&rsquo;s figures lead with: the headline on the Revenue
+              page, the currency offered first for a new price or coupon, and the currency
               shown for a plan with no flat price. There is no conversion. Your totals stay per
               currency and this one is listed first. Changing it changes no price, no subscription
               and no payment.
@@ -152,7 +173,7 @@ export default async function BillingSettingsPage({
               current={reportingCurrency}
               currentName={currencyRecord(reportingCurrency)?.name ?? reportingCurrency}
               writeRefusal={
-                canWrite ? null : 'Your access to this Application does not include billing changes, so you can read this and not change it.'
+                canWrite ? null : 'Your access to this product does not include billing changes, so you can read this and not change it.'
               }
             />
           </CurrencyCatalog>
@@ -183,7 +204,7 @@ export default async function BillingSettingsPage({
               <ActionForm key={choice} action={setLocalPrices.bind(null, id, choice)}>
                 {localPrices === choice ? (
                   <button type="button" disabled aria-pressed="true" className={chosenButton}>
-                    {LOCAL_PRICES[choice].label} ✓
+                    {LOCAL_PRICES[choice].label} <Icon name="check" size={14} className="inline" />
                   </button>
                 ) : choice === 'any' ? (
                   <ConfirmButton
@@ -211,9 +232,9 @@ export default async function BillingSettingsPage({
           <div>
             <h2 className="text-sm font-semibold text-[var(--color-fg)]">When a currency cannot be charged</h2>
             <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
-              Your server can open a checkout in a currency it names. When none of your enabled
-              providers can charge that currency, this setting decides what happens. It is the
-              default for this Application: a request that names its own choice wins, by sending{' '}
+              Your server can open a checkout in a currency it names. When none of the providers you
+              have on can charge that currency, this setting decides what happens. It is the
+              default for this product. Your code can choose differently for one checkout by sending{' '}
               <code className="text-xs">onUnavailableCurrency</code>.
             </p>
           </div>
@@ -241,7 +262,7 @@ export default async function BillingSettingsPage({
             {UNAVAILABLE_RULES.map((choice) =>
               onUnavailableCurrency === choice ? (
                 <button key={choice} type="button" disabled aria-pressed="true" className={chosenButton}>
-                  {UNAVAILABLE_CURRENCY[choice].label} ✓
+                  {UNAVAILABLE_CURRENCY[choice].label} <Icon name="check" size={14} className="inline" />
                 </button>
               ) : canWrite ? (
                 <ActionForm key={choice} action={setOnUnavailableCurrency.bind(null, id, choice)}>
@@ -265,7 +286,7 @@ export default async function BillingSettingsPage({
           </div>
           {!canWrite && (
             <p id="unavailable-currency-read-only" className="text-xs text-[var(--color-muted-fg)]">
-              Your access to this Application does not include billing changes, so you can read this and not change it.
+              Your access to this product does not include billing changes, so you can read this and not change it.
             </p>
           )}
           <dl className="max-w-prose space-y-2 text-sm">
@@ -288,6 +309,51 @@ export default async function BillingSettingsPage({
             </Link>
             .
           </p>
+        </Card>
+      )}
+
+      {billingEnabled && (
+        <Card className="space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--color-fg)]">Externally billed subscriptions</h2>
+            <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
+              For subscriptions your own billing system reports to Rekey through the billing
+              webhook. With a grace period, each message saying a subscription is active lasts only
+              so long: access ends that many days after the period end it gave, unless a later
+              message extends it. So a subscription your system stops reporting ends on its own. Left empty, such a
+              subscription keeps access until your system says it ended. Clearing it removes the
+              end date from the subscriptions that have one. Subscriptions Rekey bills through a
+              provider are not affected.
+            </p>
+          </div>
+          <ActionForm
+            key={String(graceDays)}
+            action={setExternalExpiryGrace.bind(null, id)}
+            className="flex flex-wrap items-end gap-3"
+          >
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--color-fg)]">Grace period (days)</span>
+              <input
+                type="number"
+                name="externalExpiryGraceDays"
+                min={0}
+                max={365}
+                step={1}
+                defaultValue={graceDays ?? ''}
+                placeholder="Never"
+                disabled={!canWrite}
+                className="block w-32 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 font-mono text-sm text-[var(--color-fg)] disabled:opacity-60"
+              />
+            </label>
+            {canWrite && (
+              <SubmitButton
+                pendingLabel="Saving…"
+                className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+              >
+                Save
+              </SubmitButton>
+            )}
+          </ActionForm>
         </Card>
       )}
 

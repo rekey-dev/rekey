@@ -3,8 +3,8 @@ import Link from '@/components/Link';
 import { EmptyState } from './EmptyState';
 
 /**
- * Shared "billing is off" placeholder for the billing-group pages (plans,
- * coupons, licenses, payments, usage, dunning). The Billing tab group is
+ * Shared "billing is off" placeholder for the billing pages (plans,
+ * coupons, licenses, payments, usage, dunning). Their tabs are
  * hidden while billing is disabled, but the routes stay reachable by URL,
  * instead of an empty table, point the operator at the master switch.
  * Mirrors the guard the Revenue page already renders.
@@ -16,7 +16,7 @@ export function BillingDisabledState({
 }): React.JSX.Element {
   return (
     <EmptyState
-      title="Billing isn't enabled"
+      title="Billing is off"
       description="Turn on billing and connect a provider to use plans, coupons, usage, and payments."
       action={
         <Link

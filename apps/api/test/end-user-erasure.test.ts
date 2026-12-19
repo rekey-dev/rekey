@@ -783,14 +783,14 @@ describe('end-user erasure (GDPR right to be forgotten)', () => {
     });
 
     /** Create an ACTIVE provider-backed (stripe) subscription for a user. */
-    async function seedProviderSub(b: Bootstrapped, euid: string, suffix: string): Promise<string> {
+    async function seedProviderSub(b: Bootstrapped, euid: string, suffix: string, status: 'ACTIVE' | 'PENDING' = 'ACTIVE'): Promise<string> {
       const plan = await seedPlan({ applicationId: b.applicationId, slug: `pcancel-${suffix}`, name: 'Pro' }, { currency: 'USD', amount: 999 });
       const sub = await prisma.subscription.create({
         data: {
           applicationId: b.applicationId,
           endUserId: euid,
           planId: plan.id,
-          status: 'ACTIVE',
+          status,
           provider: 'stripe',
           providerSubId: `sub_${suffix}_${euid}`,
         },
@@ -896,6 +896,19 @@ describe('end-user erasure (GDPR right to be forgotten)', () => {
       expect(res.statusCode).toBe(200);
       const row = await prisma.endUser.findUnique({ where: { id: euid } });
       expect(row!.erasedAt).not.toBeNull();
+    });
+
+    it('erasure cancels a subscription paused at the provider, which would bill again if resumed', async () => {
+      const b = await bootstrap('epaused');
+      const { euid } = await signUpUser(b, 'epaused@example.com');
+      const subId = await seedProviderSub(b, euid, 'paused', 'PENDING');
+
+      const cancelSpy = vi
+        .spyOn(FakeStripeProvider.prototype, 'cancelSubscription')
+        .mockResolvedValue(undefined);
+
+      expect((await erase(b, euid)).statusCode).toBe(200);
+      expect(cancelSpy.mock.calls.map((c) => (c[0] as { subscription: { id: string } }).subscription.id)).toEqual([subId]);
     });
 
     it('erasure path also cancels the provider subscription', async () => {

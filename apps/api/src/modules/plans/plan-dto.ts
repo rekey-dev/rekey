@@ -35,17 +35,21 @@ import type { PlanPrice } from '@prisma/client';
 import {
   formatMoney,
   type PlanDto,
+  type PlanLadderWarning,
   type PriceFallbackDto,
   type PublicPlanDto,
   type ResolvedPriceDto,
 } from '@rekey.dev/shared-types';
 import type { CheckoutPrice } from '../billing/checkout-price.js';
 import { resolvePlanPrices, type PlanPriceContext } from '../billing/checkout-price-resolution.js';
-import { withDefaultPrices, type PlanWithDefaultPrice } from './default-price.js';
+import { WITH_DEFAULT_PRICE, withDefaultPrices, type PlanWithDefaultPrice } from './default-price.js';
 import { planCheckoutReadiness, type PlanReadiness } from './plan-readiness.js';
 import { planPricesService, toPlanPriceDto, toPublicPlanPriceDto } from './plan-prices.service.js';
 import { NO_PRICE_USAGE, priceUsageFor, type PriceUsage } from './price-usage.js';
 import type { Plan } from '@prisma/client';
+import { prisma } from '../../lib/prisma.js';
+import { entitlementsService, parseFeatureValue } from '../billing/entitlements.service.js';
+import { ladderWarnings } from './plan-ladder.js';
 
 export type PlanAudience = 'public' | 'operator';
 
@@ -56,7 +60,7 @@ export type OperatorPlanBody = Omit<PlanDto, 'createdAt' | 'updatedAt' | 'checko
   metadata: Plan['metadata'];
 };
 export type PlanWithPrices = OperatorPlanBody;
-export type OperatorPlan = OperatorPlanBody & { checkout: PlanReadiness };
+export type OperatorPlan = OperatorPlanBody & { checkout: PlanReadiness; ladderWarnings: PlanLadderWarning[] };
 export type PublicPlan = PublicPlanDto;
 
 const READY: PlanReadiness = { ready: true, blockers: [] };
@@ -126,8 +130,54 @@ export function toPriceFallbackDto(selected: CheckoutPrice | null): PriceFallbac
   return { requested: side(selected.fallback.requested), charged: side(selected), reason: selected.fallback.reason };
 }
 
+/**
+ * The slug of each plan's required plan. Read from the page in hand, and from
+ * the database only for a required plan outside it, so a page with no
+ * requirements costs no query.
+ */
+async function requiredSlugs(plans: readonly Plan[]): Promise<Map<string, string>> {
+  const slugs = new Map(plans.map((plan) => [plan.id, plan.slug]));
+  const missing = [...new Set(plans.flatMap((plan) => (plan.requiresPlanId !== null && !slugs.has(plan.requiresPlanId) ? [plan.requiresPlanId] : [])))];
+  if (missing.length > 0) {
+    const rows = await prisma.plan.findMany({ where: { id: { in: missing } }, select: { id: true, slug: true } });
+    for (const row of rows) slugs.set(row.id, row.slug);
+  }
+  return slugs;
+}
+
+/** Every plan of the Application checked for steps a buyer can skip and requirements no one can buy. */
+async function ladderWarningsFor(applicationId: string): Promise<Map<string, PlanLadderWarning[]>> {
+  const plans = await prisma.plan.findMany({ where: { applicationId }, include: WITH_DEFAULT_PRICE });
+  const [entitlements, pricesByPlan] = await Promise.all([
+    entitlementsService.resolveForPlans(plans),
+    planPricesService.listForPlans(plans.map((plan) => plan.id)),
+  ]);
+  return ladderWarnings(
+    plans.map((plan) => {
+      const prices = new Map<string, number>();
+      for (const row of pricesByPlan.get(plan.id) ?? []) prices.set(row.currency, Math.min(row.amount, prices.get(row.currency) ?? row.amount));
+      return {
+        id: plan.id,
+        slug: plan.slug,
+        name: plan.name,
+        active: plan.active,
+        priority: plan.priority,
+        requiresPlanId: plan.requiresPlanId,
+        defaultCurrency: plan.defaultPrice?.currency ?? null,
+        prices,
+        intFeatures: new Map(
+          (entitlements.get(plan.id) ?? []).flatMap((e) => {
+            const value = e.kind === 'FEATURE' && e.valueType === 'INT' ? parseFeatureValue(e.valueType, e.value) : null;
+            return typeof value === 'number' ? [[e.key, value] as const] : [];
+          }),
+        ),
+      };
+    }),
+  );
+}
+
 /** The fields both audiences get. Every one is named: nothing is spread from the row. */
-function commonFields(plan: PlanWithDefaultPrice, price: ResolvedPriceDto | null) {
+function commonFields(plan: PlanWithDefaultPrice, price: ResolvedPriceDto | null, slugs: ReadonlyMap<string, string>) {
   return {
     id: plan.id,
     slug: plan.slug,
@@ -141,6 +191,7 @@ function commonFields(plan: PlanWithDefaultPrice, price: ResolvedPriceDto | null
     licenseDurationDays: plan.licenseDurationDays,
     meterSlug: plan.meterSlug,
     creditsAmount: plan.creditsAmount,
+    requiresPlan: plan.requiresPlanId === null ? null : (slugs.get(plan.requiresPlanId) ?? null),
     price,
   };
 }
@@ -150,13 +201,15 @@ function operatorPlan(
   prices: readonly PlanPrice[],
   price: ResolvedPriceDto | null,
   usage: ReadonlyMap<string, PriceUsage>,
+  slugs: ReadonlyMap<string, string>,
 ): OperatorPlanBody {
   return {
-    ...commonFields(plan, price),
+    ...commonFields(plan, price, slugs),
     applicationId: plan.applicationId,
     prices: prices.map((row) => toPlanPriceDto(row, plan, usage.get(row.id) ?? NO_PRICE_USAGE)),
     defaultPriceId: plan.defaultPriceId,
     localPrices: plan.localPrices,
+    priority: plan.priority,
     active: plan.active,
     registrationStatus: plan.registrationStatus,
     registrationError: plan.registrationError,
@@ -171,9 +224,10 @@ function publicPlan(
   prices: readonly PlanPrice[],
   price: ResolvedPriceDto | null,
   ready: boolean,
+  slugs: ReadonlyMap<string, string>,
 ): PublicPlan {
   return {
-    ...commonFields(plan, price),
+    ...commonFields(plan, price, slugs),
     prices: prices.map((row) => toPublicPlanPriceDto(row, plan)),
     checkout: { ready },
   };
@@ -200,12 +254,13 @@ export async function withPricesForAll(rows: Plan[]): Promise<PlanWithPrices[]> 
   const plans = await withDefaultPrices(rows);
   const pricesByPlan = await planPricesService.listForPlans(plans.map((plan) => plan.id));
   const applicationId = plans[0]?.applicationId ?? '';
-  const [selected, usage] = await Promise.all([
+  const [selected, usage, slugs] = await Promise.all([
     resolvePlanPrices(applicationId, plans, NO_BUYER, additionalOnly(plans, pricesByPlan)),
     priceUsageFor(priceIdsOf(pricesByPlan)),
+    requiredSlugs(plans),
   ]);
   return plans.map((plan) =>
-    operatorPlan(plan, defaultFirst(plan, pricesByPlan.get(plan.id) ?? []), toResolvedPriceDto(selected.get(plan.id)?.price), usage),
+    operatorPlan(plan, defaultFirst(plan, pricesByPlan.get(plan.id) ?? []), toResolvedPriceDto(selected.get(plan.id)?.price), usage, slugs),
   );
 }
 
@@ -226,10 +281,12 @@ export async function serializePlans(
   const pricesByPlan = await planPricesService.listForPlans(plans.map((plan) => plan.id));
   const additional = additionalOnly(plans, pricesByPlan);
   // Who is on each price is the operator's to know, and is not read for a pricing page.
-  const [readiness, selected, usage] = await Promise.all([
+  const [readiness, selected, usage, slugs, warnings] = await Promise.all([
     planCheckoutReadiness(applicationId, plans, additional),
     resolvePlanPrices(applicationId, plans, context, additional),
     audience === 'operator' ? priceUsageFor(priceIdsOf(pricesByPlan)) : NO_USAGE,
+    requiredSlugs(plans),
+    audience === 'operator' && plans.length > 0 ? ladderWarningsFor(applicationId) : new Map<string, PlanLadderWarning[]>(),
   ]);
   return plans.map((plan) => {
     const checkout = readiness.get(plan.id) ?? READY;
@@ -237,7 +294,7 @@ export async function serializePlans(
     const selection = selected.get(plan.id);
     const price = toResolvedPriceDto(selection?.price);
     return audience === 'operator'
-      ? { ...operatorPlan(plan, prices, price, usage), checkout }
-      : publicPlan(plan, prices, price, checkout.ready && selection?.buyerCanCheckOut !== false);
+      ? { ...operatorPlan(plan, prices, price, usage, slugs), checkout, ladderWarnings: warnings.get(plan.id) ?? [] }
+      : publicPlan(plan, prices, price, checkout.ready && selection?.buyerCanCheckOut !== false, slugs);
   });
 }

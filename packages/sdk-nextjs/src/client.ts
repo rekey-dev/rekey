@@ -72,7 +72,7 @@ export function rekeyBrowser(opts: RekeyBrowserOptions = {}): RekeyBrowserClient
   if (!publishableKey) {
     throw new Error(
       '@rekey.dev/nextjs/client: NEXT_PUBLIC_REKEY_PUBLIC_KEY is not set (or pass { publishableKey }). ' +
-        'Copy the publishable key (rp_pub_…) from Panel → Application. Never put the secret key in the browser.',
+        'Copy the publishable key (rp_pub_…) from Panel → your product → Developers → API keys. Never put the secret key in the browser.',
     );
   }
 

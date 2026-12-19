@@ -2,11 +2,11 @@ export const PRIMARY_METHODS: Array<{ key: string; label: string; hint: string }
   {
     key: 'password',
     label: 'Email + password',
-    hint: 'Standard sign-up / sign-in. Argon2id-hashed at rest. Toggle off for OAuth-only apps.',
+    hint: 'Sign-up and sign-in with an email and password. Turn it off if customers only sign in with a provider.',
   },
   {
     key: 'magic_link',
     label: 'Magic link',
-    hint: "One-click sign-in via email, using the SDK's auth.requestMagicLink() + verifyMagicLink(). Delivered through this app's configured email transport (set one on the Email tab; otherwise the raw token is returned to your server to send).",
+    hint: 'A one-click link sent by email. Without a sender under Settings, Email sending, the token is returned to your server to send.',
   },
 ];

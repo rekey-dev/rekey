@@ -787,8 +787,15 @@ export function authRateLimit(maxPerMinute: number): AuthRateLimitConfig {
   };
 }
 
+/** Sign-ups a minute one secret key may make without naming the visitor. */
+export const DEFAULT_SIGN_UP_KEY_MAX = 120;
+
+/** Marks the per-key bucket; a visitor's bucket is marked `:ip:`, so no address can name this one. */
+const SIGN_UP_UNNAMED_VISITOR = ':key:';
+
 /**
- * Per-route config for end-user sign-up: 10 per (Application, client IP).
+ * Per-route config for end-user sign-up: 10 a minute per (Application, end
+ * user's address).
  *
  * Sign-up had no cap of its own, so under identity keying one address could
  * create an account a request and then spend a full authenticated budget from
@@ -796,14 +803,29 @@ export function authRateLimit(maxPerMinute: number): AuthRateLimitConfig {
  * (every sign-up names a new email), so this one keys on the Application and
  * the address. It keeps the per-Application auth ceiling and fails closed,
  * like the rest of the tier: every sign-up can send an email.
+ *
+ * The address is the one `attributedAuthClientIp` vouches for. A secret key's
+ * own address is its backend, shared by every user it signs up, so keying on
+ * it held a whole Application to 10 sign-ups a minute. A secret key that
+ * names a visitor counts per visitor; one that names none counts per key, at
+ * `maxPerKeyPerMinute`, so a script behind a customer's public form cannot
+ * spend the whole per-Application ceiling on new accounts and their emails.
  */
-export function signUpRateLimit(maxPerMinute: number): AuthRateLimitConfig & { [SIGN_UP_HOURLY_MARKER]: true } {
-  // Per (Application, IP) only means something when the IP is the client's;
-  // behind an unidentified proxy the per-Application auth ceiling still holds.
+export function signUpRateLimit(
+  maxPerVisitorPerMinute: number,
+  maxPerKeyPerMinute: number,
+): Omit<AuthRateLimitConfig, 'max'> & {
+  max: (req: FastifyRequest, key: string) => number;
+  [SIGN_UP_HOURLY_MARKER]: true;
+} {
+  const perVisitor = globalRateLimitMax(maxPerVisitorPerMinute);
+  const perKey = globalRateLimitMax(maxPerKeyPerMinute);
   return {
-    ...authRateLimit(maxPerMinute),
+    ...authRateLimit(maxPerVisitorPerMinute),
+    max: (_req, key) => (key.includes(SIGN_UP_UNNAMED_VISITOR) ? perKey : perVisitor),
     keyGenerator: signUpRateLimitKey,
-    allowList: skipUnvouchedIp,
+    // Only a publishable-key call through a proxy nobody can vouch for has neither address nor key.
+    allowList: (req) => !req.apiKey && attributedAuthClientIp(req) === null,
     [SIGN_UP_HOURLY_MARKER]: true,
   };
 }
@@ -884,7 +906,9 @@ export function invitationPreviewRateLimitKey(req: FastifyRequest): string {
 
 export function signUpRateLimitKey(req: FastifyRequest): string {
   const app = req.application?.id ?? 'anon';
-  return `signup:${app}:${req.ip}`;
+  const visitor = attributedAuthClientIp(req);
+  if (visitor !== null) return `signup:${app}:ip:${visitor}`;
+  return req.apiKey ? `signup:${app}${SIGN_UP_UNNAMED_VISITOR}${req.apiKey.id}` : `signup:${app}:-`;
 }
 
 /**

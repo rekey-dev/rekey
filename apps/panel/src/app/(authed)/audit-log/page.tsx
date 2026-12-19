@@ -9,6 +9,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { Table, THead, TBody, TR, TH, TD, readSort, sortToggleHref } from '@/components/Table';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ActorCell } from '@/components/ActorCell';
 import { Badge } from '@/components/Badge';
 import {
@@ -20,6 +21,11 @@ import {
 import { savedStateKey } from '@/lib/saved-state-key';
 
 const ACTOR_TYPES = ['operator', 'end_user', 'system'] as const;
+const ACTOR_LABEL: Record<(typeof ACTOR_TYPES)[number], string> = {
+  operator: 'Team member',
+  end_user: 'Customer',
+  system: 'Rekey (automatic)',
+};
 
 const TYPE_OPTIONS = eventTypeOptions();
 
@@ -123,13 +129,14 @@ export default async function AuditLogPage({
     <section className="mx-auto max-w-7xl space-y-6 px-6 py-8 lg:px-8">
       <PageHeader
         title="Audit log"
-        description="Security-relevant events for this workspace: sign-ins, API-key lifecycle, session kill-switch, access-control changes. Newest first."
+        description="Security events in this workspace, newest first: sign-ins, API keys created or revoked, sessions ended, and changes to who can do what."
         action={
           <a
             href={exportHref}
             className="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)] whitespace-nowrap"
             title="Download the filtered log as CSV (capped at 5000 rows, newest first)"
           >
+            <Icon name="download" size={14} />
             Export CSV
           </a>
         }
@@ -157,7 +164,7 @@ export default async function AuditLogPage({
             <option value="">All actors</option>
             {ACTOR_TYPES.map((a) => (
               <option key={a} value={a}>
-                {a}
+                {ACTOR_LABEL[a]}
               </option>
             ))}
           </select>
@@ -181,7 +188,7 @@ export default async function AuditLogPage({
             href="/audit-log"
             className="px-1 py-2 text-sm text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]"
           >
-            filtered (clear)
+            Clear filters
           </a>
         )}
       </ActionForm>
@@ -189,6 +196,7 @@ export default async function AuditLogPage({
       {events.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="shield" size={24} />}
           title={filtered ? 'No events match these filters' : 'No security events yet'}
           description={filtered ? 'Try widening the date range or clearing a filter.' : undefined}
         />

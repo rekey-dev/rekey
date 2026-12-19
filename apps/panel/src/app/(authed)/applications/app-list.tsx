@@ -31,7 +31,7 @@ function Keys({ app }: { app: ApplicationRow }): React.JSX.Element {
       href={`/applications/${app.id}/api-keys`}
       className="relative z-10 inline-flex items-center gap-1 rounded text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
-      Mint a key
+      Create a key
       <span aria-hidden="true">→</span>
     </Link>
   ) : (
@@ -53,7 +53,7 @@ export function AppList({ apps }: { apps: ApplicationRow[] }): React.JSX.Element
         <Table>
           <THead>
             <TR>
-              <TH>Application</TH>
+              <TH>Product</TH>
               <TH>Environment</TH>
               {showKeys && <TH>API keys</TH>}
               {showActive && <TH>Last active</TH>}

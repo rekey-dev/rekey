@@ -24,6 +24,7 @@ import { pruneLogs, type LogArchiver } from './log-retention.js';
 import { resolveStalePendingSends } from '../modules/email/custom/custom-send.service.js';
 import { pruneExpiredSubmissions, pruneExpiredTombstones } from '../modules/contacts/submission-retention.js';
 import { recheckPortalDomains } from '../modules/applications/portal-domain.js';
+import { expireLapsedLeases } from '../modules/billing/billing.service.js';
 import { withLease, type LeaseOutcome, type LeaseRedis } from './sweep-lease.js';
 
 export const PRUNE_SWEEP_LEASE_KEY = 'lease:prune-sweep';
@@ -77,6 +78,9 @@ async function sweepOnce(options: PruneSweepOptions): Promise<void> {
   // Not a prune: withdraws verification from custom portal domains whose DNS
   // record is gone. It rides this sweep for its lease and its cadence.
   await step(log, 'lapsed portal domains', () => recheckPortalDomains());
+  // Also not a prune: marks subscriptions EXPIRED once the lease an external
+  // billing system's last activation set has run out (billing.service.ts).
+  await step(log, 'lapsed subscription leases', () => expireLapsedLeases());
   // Inbound billing-webhook receipts; a provider retries for days, not months.
   const webhookDays = options.webhookEventRetentionDays;
   if (webhookDays !== null) {

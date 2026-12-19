@@ -13,7 +13,16 @@ import type { PaymentFailedEvent } from '../providers/module-types.js';
 import { enqueuePaymentEvent, enqueueSubscriptionEvent } from './billing-events.js';
 import { LOGGED_PAYMENT, originOf } from './apply-payment.js';
 import { logNotRecorded } from './not-recorded.js';
-import { findOwnedSubscription, localSubscriptionWhere, safeAmount, transitionAllowed, type ApplyContext } from './apply-shared.js';
+import {
+  findOwnedSubscription,
+  isStaleObservation,
+  localSubscriptionWhere,
+  lockedSubscription,
+  recordObservation,
+  safeAmount,
+  transitionAllowed,
+  type ApplyContext,
+} from './apply-shared.js';
 
 /** How many failure event ids a FAILED payment remembers, for replay safety. */
 const REMEMBERED_FAILURE_EVENTS = 50;
@@ -97,8 +106,13 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
   }
   const currency = await failedChargeCurrency(ev, localSub);
   // A failure against a CANCELED or EXPIRED row is recorded, but it does not
-  // bring the row back into an entitling status or open dunning for it.
-  const mayGoPastDue = localSub !== null && transitionAllowed(localSub.status, 'PAST_DUE');
+  // bring the row back into an entitling status or open dunning for it. Nor
+  // does a failure the provider reported before the subscription's latest
+  // state: a retried old failure must not reopen dunning on a recovered row.
+  // Decided on the locked row, so a newer recovery that commits first wins.
+  const mayGoPastDue = (sub: Subscription | null): sub is Subscription =>
+    sub !== null && transitionAllowed(sub.status, 'PAST_DUE') && !isStaleObservation(sub.metadata, ev.providerObservedAt);
+  let wentPastDue = false;
   const origin = originOf(ev, ctx, localSub);
 
   // The FAILED payment, the PAST_DUE flip, the log and the outbox rows commit
@@ -107,6 +121,8 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
   let deliveryIds: string[];
   try {
     deliveryIds = await prisma.$transaction(async (tx) => {
+      const locked = localSub ? await lockedSubscription(tx, localSub.id) : null;
+      wentPastDue = mayGoPastDue(locked);
       const payment = await tx.payment.create({
         data: {
           applicationId: ev.applicationId,
@@ -125,13 +141,14 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
         },
         select: LOGGED_PAYMENT,
       });
-      if (localSub && mayGoPastDue) {
-        await tx.subscription.update({ where: { id: localSub.id }, data: { status: 'PAST_DUE' } });
+      if (wentPastDue && locked) {
+        await tx.subscription.update({ where: { id: locked.id }, data: { status: 'PAST_DUE' } });
+        if (ev.providerObservedAt !== undefined) await recordObservation(tx, locked.id, ev.providerObservedAt);
       }
       await logPaymentFailed(tx, payment, origin);
       const ids = await enqueuePaymentEvent(tx, 'payment.failed', payment.id);
-      if (localSub && mayGoPastDue && localSub.status !== 'PAST_DUE') {
-        ids.push(...(await enqueueSubscriptionEvent(tx, 'subscription.past_due', localSub.id)));
+      if (wentPastDue && locked && locked.status !== 'PAST_DUE') {
+        ids.push(...(await enqueueSubscriptionEvent(tx, 'subscription.past_due', locked.id)));
       }
       return ids;
     });
@@ -141,7 +158,7 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
       // Stripe retries the SAME invoice, so a second failed attempt lands
       // here under a new event id. It is a real failure and counts on the
       // open dunning case; nothing new is recorded or announced.
-      if (localSub && mayGoPastDue) {
+      if (mayGoPastDue(localSub)) {
         await dunningService.recordPaymentFailure({ subscriptionId: localSub.id, log: ctx.log });
       }
       ctx.log.info({ providerPaymentId: ev.providerPaymentId }, 'payment.failed: repeat attempt counted');
@@ -152,7 +169,7 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
   }
 
   kickDeliveries(deliveryIds);
-  if (localSub && mayGoPastDue) {
+  if (localSub && wentPastDue) {
     // Open (or bump) the dunning case. The provider keeps retrying the card
     // itself, the case tracks state + notifies; it never re-charges.
     await dunningService.recordPaymentFailure({ subscriptionId: localSub.id, log: ctx.log });

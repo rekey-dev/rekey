@@ -30,11 +30,11 @@ import { banEndUser, unbanEndUser } from '../actions';
 import { getEndUserBan, getEndUserBilling, getEndUserDetail } from '../shared';
 
 const BAN_ERR: Record<string, string> = {
-  BAN_REASON_INVALID: 'Write a reason of up to 500 characters. Your team reads it later; the end-user never does.',
-  END_USER_ERASED: 'This end-user was erased. There is no account left to ban.',
-  END_USER_NOT_FOUND: 'That end-user no longer exists in this Application.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot ban end-users on this Application.',
+  BAN_REASON_INVALID: 'Write a reason of up to 500 characters. Your team reads it later; the customer never does.',
+  END_USER_ERASED: 'This customer was erased. There is no account left to ban.',
+  END_USER_NOT_FOUND: 'That customer no longer exists in this product.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot ban customers in this product.',
 };
 
 const LIVE_SUBSCRIPTION = new Set(['ACTIVE', 'TRIALING', 'PAST_DUE']);
@@ -87,7 +87,7 @@ export default async function EndUserAccessPage({
         <SectionHeader title="Access" />
         <Banner tone="error">
           The ban state could not be read. Either the request failed, or your access to this
-          Application does not cover it. This does <strong>not</strong> mean the end-user is
+          product does not cover it. This does <strong>not</strong> mean the customer is
           unbanned. Reload; if it persists, check the API and your access.
         </Banner>
       </div>
@@ -118,7 +118,7 @@ export default async function EndUserAccessPage({
       <section className="space-y-3">
         <SectionHeader
           title="Access"
-          description="Ban this end-user to sign them out everywhere and refuse every sign-in until you lift it. To stop one machine instead, block it on the Devices tab."
+          description="Ban this customer to sign them out everywhere and refuse every sign-in until you lift it. To stop one device instead, block it on the Devices tab."
         />
         <Card className="space-y-3">
           <div className="flex items-center gap-2">
@@ -147,7 +147,7 @@ export default async function EndUserAccessPage({
             </dl>
           ) : (
             <p className="text-sm text-[var(--color-muted-fg)]">
-              Nothing is stopping this end-user from signing in.
+              Nothing is stopping this customer from signing in.
             </p>
           )}
 
@@ -166,9 +166,9 @@ export default async function EndUserAccessPage({
                 </ActionForm>
               ) : (
                 <Modal
-                  title="Ban this end-user?"
-                  description="They are signed out everywhere now, and every sign-in is refused until you lift the ban. Licence keys they hold stop verifying, apart from organization licences. Your reason stays with your team and is never shown to them."
-                  trigger="Ban end-user"
+                  title="Ban this customer?"
+                  description="They are signed out everywhere now, and every sign-in is refused until you lift the ban. Licence keys they hold stop verifying, apart from team account licences. Your reason stays with your team and is never shown to them."
+                  trigger="Ban customer"
                   triggerClassName="text-xs text-red-600 dark:text-red-400 hover:underline"
                 >
                   <ActionForm action={banEndUser.bind(null, id, euid)} className="space-y-3">
@@ -183,7 +183,7 @@ export default async function EndUserAccessPage({
                         className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)]"
                       />
                     </Field>
-                    <SubmitButton pendingLabel="Banning…">Ban end-user</SubmitButton>
+                    <SubmitButton pendingLabel="Banning…">Ban customer</SubmitButton>
                   </ActionForm>
                 </Modal>
               )}
@@ -197,7 +197,7 @@ export default async function EndUserAccessPage({
         <SectionHeader
           title="Ban history"
           count={`(${history.length})`}
-          description="Every ban and lift on this account, newest first, with the operator who did it."
+          description="The last 50 bans and lifts on this account, newest first, with who on your team did each."
         />
         {history.length === 0 ? (
           <EmptyState variant="inline" title="Never banned" />
