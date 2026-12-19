@@ -235,3 +235,109 @@ export function readCouponLimits(formData: FormData): CouponLimitsRead {
   if (maxRedemptions === undefined || maxRedemptionsPerUser === undefined) return { ok: false, code: 'limit' };
   return { ok: true, limits: { endsAt: end === null ? null : end.toISOString(), maxRedemptions, maxRedemptionsPerUser } };
 }
+
+/** The end-date shortcuts the coupon form offers, besides a date of the owner's choosing. */
+export const COUPON_END_CHOICES = [
+  { value: 'never', label: 'Never' },
+  { value: 'week', label: 'In 1 week' },
+  { value: 'month', label: 'In 1 month' },
+  { value: 'quarter', label: 'In 3 months' },
+  { value: 'custom', label: 'On a date' },
+] as const;
+
+export type CouponEndChoice = (typeof COUPON_END_CHOICES)[number]['value'];
+
+/**
+ * The instant a shortcut ends a coupon, counted from `now` in the browser's
+ * own calendar, so "in 1 month" from 31 January is the last day of February.
+ * Null for "never" and for a date the owner picks.
+ *
+ * @example
+ * couponEndFor('week', new Date('2026-03-01T10:00:00Z')); // '2026-03-08T10:00:00.000Z'
+ * couponEndFor('never', new Date());                       // null
+ */
+export function couponEndFor(choice: CouponEndChoice, now: Date): string | null {
+  if (choice === 'never' || choice === 'custom') return null;
+  const at = new Date(now.getTime());
+  if (choice === 'week') {
+    at.setDate(at.getDate() + 7);
+    return at.toISOString();
+  }
+  const day = at.getDate();
+  at.setDate(1);
+  at.setMonth(at.getMonth() + (choice === 'month' ? 1 : 3));
+  const lastDay = new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate();
+  at.setDate(Math.min(day, lastDay));
+  return at.toISOString();
+}
+
+/**
+ * The key of the new-coupon form. It changes when a coupon is added, which
+ * empties the form, and stays the same through a refused save, so what was
+ * typed survives. Keying on the success flag wiped the form when a refusal
+ * followed an earlier create, because the refusal's URL drops that flag.
+ *
+ * @example
+ * couponCreateFormKey(2, ['c_1', 'c_2']); // '[2,["c_1","c_2"]]'
+ */
+export function couponCreateFormKey(total: number, couponIds: readonly string[]): string {
+  return JSON.stringify([total, couponIds]);
+}
+
+/**
+ * How a coupon applies over a subscription's life. True for every provider:
+ * Stripe applies it once, PayPal and Razorpay take coupons on one-time
+ * purchases only, and an external billing system takes none.
+ */
+export const COUPON_FIRST_PAYMENT_NOTE = 'A coupon comes off the first payment only. Renewals are charged the full price.';
+
+/** The same line for a product with no Rekey checkout that takes coupons, where a saved coupon takes nothing off. */
+export const COUPON_NO_CHECKOUT_NOTE = 'Rekey takes nothing off for this coupon: set the same discount up where the buyer pays.';
+
+/**
+ * Whether a buyer can meet these coupons at a checkout Rekey runs. False when
+ * every enabled provider is inbound only (the owner's own billing system), so
+ * no screen should say a buyer "enters it at checkout".
+ *
+ * @example
+ * rekeyRunsCheckout([{ capabilities: { checkout: false }, status: { enabled: true } }]); // false
+ */
+export function rekeyRunsCheckout(
+  providers: readonly { capabilities: { checkout: boolean }; status: { enabled: boolean } | null }[],
+): boolean {
+  const enabled = providers.filter((p) => p.status?.enabled === true);
+  return enabled.length === 0 || enabled.some((p) => p.capabilities.checkout);
+}
+
+/**
+ * Whether a checkout Rekey runs for this product can take a Rekey coupon. False
+ * when every enabled checkout provider declares no discounts (Tebex): the
+ * checkout then refuses every code.
+ *
+ * @example
+ * checkoutTakesCoupons([{ capabilities: { checkout: true }, status: { enabled: true } }]); // false
+ */
+export function checkoutTakesCoupons(
+  providers: readonly { capabilities: { checkout: boolean; discounts?: { oneTime: boolean; recurring: boolean } }; status: { enabled: boolean } | null }[],
+): boolean {
+  const checkout = providers.filter((p) => p.status?.enabled === true && p.capabilities.checkout);
+  return checkout.length === 0 || checkout.some((p) => p.capabilities.discounts?.oneTime === true || p.capabilities.discounts?.recurring === true);
+}
+
+/** What the coupons page says a coupon is for, by whether Rekey runs a checkout for the product and that checkout takes coupons. */
+export function couponsPageDescription(hasCheckout: boolean, takesCoupons = true): string {
+  if (hasCheckout && !takesCoupons) {
+    return 'The payment providers this product sells through do not take Rekey coupons, so a buyer who enters one of these codes is refused at checkout. To let buyers use them, connect a provider that takes coupons, such as Stripe, under Billing setup.';
+  }
+  return hasCheckout
+    ? 'Discount codes a buyer enters at checkout. A coupon comes off the first payment only. A percentage works in any currency unless you limit it. A fixed amount is set per currency and is refused in a currency it has no amount for. Totals are kept per currency and never added together.'
+    : 'This product sells only through your own billing system, so Rekey runs no checkout for it and a buyer has nowhere to enter these codes. A coupon saved here takes nothing off on its own: set the discount up in your billing system too. To let buyers type a code at a checkout Rekey runs, connect a payment provider under Billing setup.';
+}
+
+/** A refusal about a cap, which lives under More options. */
+export const COUPON_CAP_ERRORS: ReadonlySet<string> = new Set(['limit']);
+
+/** Whether a coupon has a use cap, so its edit form opens More options. */
+export function hasCouponCaps(initial: { maxRedemptions: number | null; maxRedemptionsPerUser: number | null }): boolean {
+  return initial.maxRedemptions !== null || initial.maxRedemptionsPerUser !== null;
+}

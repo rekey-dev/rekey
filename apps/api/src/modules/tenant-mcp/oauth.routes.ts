@@ -43,6 +43,8 @@ import { ok, errs, ref, raw, type JsonSchema } from '../../lib/openapi.js';
 import { assertOperatorMcpEnabled } from './workspace-mcp-switch.js';
 import { CLIENT_REGISTRATION_BODY_LIMIT, TOKEN_BODY_LIMIT } from '../../lib/body-limits.js';
 import { operatorSessionEndedMeanwhile } from '../../lib/session-refusals.js';
+import { supportPortalOnly } from '../../lib/support-membership.js';
+import { recordSecurityEvent, requestContext } from '../../lib/security-events.js';
 
 // This plugin only mounts when OPERATOR_MCP_ENABLED is on (see app.ts), so
 // there is no per-request feature-toggle 404 here. Most of these are OAuth
@@ -407,7 +409,9 @@ export async function operatorMcpOAuthRoutes(app: FastifyInstance): Promise<void
               'TENANT_MEMBERSHIP_REVOKED: the session operator is no longer a member of ANY ' +
               'workspace; or TENANT_MEMBERSHIP_REQUIRED: the session operator is not a member ' +
               'of the specific `tenant_id` they picked at consent; or OPERATOR_MCP_DISABLED: ' +
-              'that workspace has switched the operator MCP server off, so no consent is granted.',
+              'that workspace has switched the operator MCP server off, so no consent is granted; or ' +
+              'SUPPORT_PORTAL_ONLY: the operator is a support agent in the workspace they picked ' +
+              '(or in the active one), and a support agent cannot connect an MCP client.',
             429: 'RATE_LIMITED: too many requests. Honour the `Retry-After` header.',
           }),
         },
@@ -472,14 +476,30 @@ export async function operatorMcpOAuthRoutes(app: FastifyInstance): Promise<void
 
       // The operator may consent for ANY workspace they belong to, not just
       // their active session workspace. Re-check membership against the DB.
-      const role = await operatorMcpOAuthService.memberRole(operator.id, data.tenant_id);
-      if (!role) {
+      const membership = await operatorMcpOAuthService.memberRole(operator.id, data.tenant_id);
+      if (!membership) {
         throw new RekeyError({
           statusCode: 403,
           code: 'TENANT_MEMBERSHIP_REQUIRED',
           message: 'You are not a member of the chosen workspace.',
           fix: 'Pick a workspace you belong to.',
         });
+      }
+      // The session middleware has refused a session whose ACTIVE membership
+      // is a support agent's. This is the other shape: signed in to a
+      // workspace they are a member of, consenting for one where they are a
+      // support agent. The MCP endpoint would refuse the token on use, but the
+      // grant and its refresh token would exist. Refused here, before either.
+      if (membership.kind === 'SUPPORT') {
+        void recordSecurityEvent({
+          type: 'operator.support_membership_denied',
+          actorType: 'operator',
+          actorId: operator.id,
+          tenantId: data.tenant_id,
+          ...requestContext(req),
+          metadata: { via: 'mcp', code: 'SUPPORT_PORTAL_ONLY', route: `${req.method} ${req.routeOptions?.url ?? ''}` },
+        });
+        throw supportPortalOnly();
       }
 
       // Membership is necessary but not sufficient: the workspace itself may
@@ -523,7 +543,8 @@ export async function operatorMcpOAuthRoutes(app: FastifyInstance): Promise<void
             'invalid_request: the body did not parse, or a required parameter (code / ' +
               'code_verifier / redirect_uri / refresh_token) is missing; invalid_grant: the ' +
               'code, PKCE verifier, or refresh_token is invalid, expired, already used, or the ' +
-              "operator is no longer a member of the code/token's workspace; or " +
+              "operator is no longer a member of the code/token's workspace, or is a support " +
+              'agent there (the description then starts with `SUPPORT_PORTAL_ONLY`); or ' +
               'unsupported_grant_type: `grant_type` is neither `authorization_code` nor `refresh_token`.',
           ),
           ...errs({

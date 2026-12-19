@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { ACCESS_COOKIE, api, PanelApiError, getMe } from '@/lib/api';
+import { ACCESS_COOKIE, api, errorQuery, PanelApiError, getMe, readErrorFlash } from '@/lib/api';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { Banner } from '@/components/Banner';
@@ -84,6 +84,8 @@ export default async function McpConsentReviewPage({
   const wantsWrite = wantsAdmin || scopeList.includes(WRITE_SCOPE);
   const sp = await searchParams;
   const errored = typeof sp.error === 'string';
+  // The API's own reason for refusing the grant, when it gave one.
+  const refusal = await readErrorFlash(errored ? (sp.error as string) : undefined);
 
   async function decide(formData: FormData): Promise<void> {
     'use server';
@@ -129,7 +131,7 @@ export default async function McpConsentReviewPage({
         },
       });
     } catch (err) {
-      if (err instanceof PanelApiError) redirect('/mcp-consent/review?error=grant');
+      if (err instanceof PanelApiError) redirect(`/mcp-consent/review?${await errorQuery(err)}`);
       throw err;
     }
     // Done, drop the pending cookie and hand the browser back to the client.
@@ -140,14 +142,20 @@ export default async function McpConsentReviewPage({
   const card =
     'w-full max-w-md space-y-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 shadow-sm';
 
-  if (me.memberships.length === 0) {
+  // A support agent's membership cannot hold an MCP client: the API refuses
+  // the grant, the code exchange and every call. So a workspace where the
+  // account is one is not offered here.
+  const workspaces = me.memberships.filter((m) => m.kind !== 'SUPPORT');
+
+  if (workspaces.length === 0) {
     return (
       <main className="min-h-screen grid place-items-center px-6">
         <div className={card}>
           <h1 className="text-xl font-semibold">No workspaces</h1>
           <p className="text-sm text-[var(--color-muted-fg)]">
-            Your operator account isn&apos;t a member of any workspace. Ask an owner for an invite,
-            then retry the connection.
+            {me.memberships.length === 0
+              ? 'Your account isn\u2019t in any workspace. Ask a workspace owner or admin to invite you, then connect again.'
+              : 'Your account is a support agent, which works in the support portal only and cannot connect an MCP client. An owner or admin can make you a workspace member.'}
           </p>
         </div>
       </main>
@@ -160,8 +168,8 @@ export default async function McpConsentReviewPage({
         <div className="space-y-1">
           <h1 className="text-xl font-semibold">Authorize MCP connection</h1>
           <p className="text-sm text-[var(--color-muted-fg)]">
-            Signed in as {me.user.email}. An MCP client is requesting access to one of your
-            workspaces.
+            Signed in as {me.user.email}. An AI assistant or other MCP client is asking to work in
+            one of your workspaces as you.
           </p>
         </div>
 
@@ -183,7 +191,9 @@ export default async function McpConsentReviewPage({
           <Banner tone="error">
             {sp.error === 'workspace'
               ? 'Pick a workspace to continue.'
-              : 'Could not complete authorization. Try again, or restart the connection from your client.'}
+              : refusal.detail
+                ? [refusal.detail, refusal.fix].filter(Boolean).join(' ')
+                : 'Could not complete authorization. Try again, or restart the connection from your client.'}
           </Banner>
         )}
 
@@ -201,22 +211,22 @@ export default async function McpConsentReviewPage({
               <strong>Admin</strong> access: in addition to read &amp; write, the client can act
               as you in the selected workspace. It can invite, promote and remove owners and
               admins, change sign-in settings and where sign-in links point, add webhook endpoints
-              that receive your users&apos; data, mint API keys, configure billing-provider
-              credentials, cancel subscriptions and issue refunds. Only grant this to a client you
-              fully trust; secrets you give it travel through that client.
+              that receive your customers&apos; data, mint API keys, configure billing-provider
+              credentials, cancel subscriptions and issue refunds, as far as your own role allows.
+              Only grant this to a client you fully trust; secrets you give it travel through that client.
             </>
           ) : wantsWrite ? (
             <>
-              <strong>Read &amp; write</strong> access: the client can create applications, edit
+              <strong>Read &amp; write</strong> access: the client can create products, edit
               plans, prices and coupons, invite and remove members, and manage member-level
-              organization roles in the selected workspace. It cannot create or change an owner or
+              team account roles in the selected workspace, as far as your own role allows. It cannot create or change an owner or
               admin, change sign-in settings, add webhook endpoints, mint API keys, configure
               billing credentials, cancel subscriptions or issue refunds.
             </>
           ) : (
             <>
-              <strong>Read-only</strong> access: the client can view applications, end-users,
-              payments, and webhooks in the selected workspace.
+              <strong>Read-only</strong> access: the client can view products, customers,
+              payments and webhooks in the selected workspace.
             </>
           )}
         </div>
@@ -232,7 +242,7 @@ export default async function McpConsentReviewPage({
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Workspace</legend>
             <ul className="space-y-1.5">
-              {me.memberships.map((m, i) => (
+              {workspaces.map((m, i) => (
                 <li key={m.tenantId}>
                   <label className="flex items-center gap-2 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm cursor-pointer hover:bg-[var(--color-surface-muted)]">
                     <input

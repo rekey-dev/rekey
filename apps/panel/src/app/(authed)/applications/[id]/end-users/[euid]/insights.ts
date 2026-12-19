@@ -80,7 +80,7 @@ const VIA_LABEL: Record<string, string> = {
   magic_link: 'magic link',
   oauth: 'OAuth',
   passkey: 'passkey',
-  mfa: 'password + MFA',
+  mfa: 'password + two-step code',
 };
 
 /** `magic_link` → `magic link`; an unknown method is shown as sent. */

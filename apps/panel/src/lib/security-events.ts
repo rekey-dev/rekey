@@ -12,12 +12,51 @@
  * the panel puts around an event and its actor.
  */
 
-export {
-  SECURITY_EVENT_LABEL as EVENT_TYPE_LABEL,
-  humanizeSecurityEventType as humanizeEventType,
-  securityEventTypeOptions as eventTypeOptions,
+import {
+  SUPPORT_ACTION_LABEL,
+  humanizeSecurityEventType,
+  securityEventTypeOptions,
   type SecurityEventType,
 } from '@rekey.dev/shared-types';
+import { APP_GRANT_LABEL } from './workspace-roles';
+
+export { SECURITY_EVENT_LABEL as EVENT_TYPE_LABEL, type SecurityEventType } from '@rekey.dev/shared-types';
+
+// The shared labels use the API's words, which the SDKs ship; the panel says them the owner's way.
+const OWNER_LABEL: Partial<Record<SecurityEventType, string>> = {
+  'app.created': 'Product created',
+  'app.settings_updated': 'Product settings updated',
+  'release.offer_changed': 'Release minimum version or who may download it changed',
+  'app.promoted': 'Product promoted to production',
+  'app.disabled': 'Product turned off',
+  'app.enabled': 'Product turned back on',
+  'app.organization_role_created': 'Team account role created',
+  'app.organization_role_updated': 'Team account role updated',
+  'app.organization_role_deleted': 'Team account role deleted',
+  'app.organization_member_added': 'Team account member added by operator',
+  'app.organization_member_role_changed': 'Team account member role changed by operator',
+  'app.plan_entitlement_updated': 'Item in what a plan includes updated',
+  'app.plan_entitlement_removed': 'Item removed from what a plan includes',
+  'app.plan_entitlements_updated': 'What a plan includes replaced (via MCP)',
+  'app.subscription_entitlements_overridden': 'What a subscription includes overridden',
+  'user.session_handoff_granted': "Customer session handed off by your app's server",
+  'end_user.device_released': "Device released by an operator, your app's server, or Rekey over a lowered limit",
+  'member.app_grant_set': 'Product access granted to member',
+  'member.app_grant_removed': 'Product access removed from member',
+  'license.org_key_rotated': 'Team account licence key rotated',
+};
+
+/** An event type's label in the panel's words. */
+export function humanizeEventType(type: string): string {
+  return OWNER_LABEL[type as SecurityEventType] ?? humanizeSecurityEventType(type).replace(/^End-user /, 'Customer ');
+}
+
+/** Options for an Event-type `<select>`, in the panel's words, sorted by label. */
+export function eventTypeOptions(): Array<{ value: string; label: string }> {
+  return securityEventTypeOptions()
+    .map(({ value }) => ({ value, label: humanizeEventType(value) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
 
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -42,6 +81,10 @@ export interface EventDetail {
  * argument shapes that mean nothing in a table cell.
  */
 const DETAIL_KEYS: ReadonlyArray<{ key: string; label: string; verbatim?: true }> = [
+  // A support action: what was done, by which level, and why it was refused.
+  { key: 'action', label: 'action', verbatim: true },
+  { key: 'level', label: 'level', verbatim: true },
+  { key: 'code', label: 'refused', verbatim: true },
   { key: 'tool', label: 'tool' },
   { key: 'scope', label: 'scope' },
   { key: 'enabled', label: 'state' },
@@ -62,6 +105,9 @@ const DETAIL_KEYS: ReadonlyArray<{ key: string; label: string; verbatim?: true }
   { key: 'write', label: 'write' },
 ];
 
+/** Stored keys the panel has words for: support actions and grant levels. */
+const WORDS: Record<string, string> = { ...SUPPORT_ACTION_LABEL, ...APP_GRANT_LABEL };
+
 const MAX_DETAILS = 5;
 const MAX_VALUE_CHARS = 48;
 
@@ -73,7 +119,7 @@ export function eventDetails(metadata: unknown): EventDetail[] {
     if (!(key in m)) continue;
     const v = m[key];
     let value: string | null = null;
-    if (typeof v === 'string') value = verbatim ? v : v.replace(/_/g, ' ');
+    if (typeof v === 'string') value = WORDS[v] ?? (verbatim ? v : v.replace(/_/g, ' '));
     else if (typeof v === 'number') value = String(v);
     else if (typeof v === 'boolean') {
       // `enabled` reads as a state; the other flags only matter when set.
@@ -109,7 +155,7 @@ export type ActorEmails = Map<string, string>;
  * Security tabs). Operators by email, which is what the operator asked for:
  * "which of us did this to my customer?" used to be answered "operator".
  *
- *   - the end-user themselves: "this user"
+ *   - the end-user themselves: "this customer"
  *   - an operator: their email, or the id when it cannot be resolved
  *   - `system` acting with an API key (a backend granting credits): the key,
  *     by name and prefix, from the event's metadata
@@ -121,9 +167,9 @@ export function actorLabel(
   subjectEndUserId: string,
 ): string {
   if (e.actorType === 'end_user') {
-    return e.actorId === subjectEndUserId ? 'this user' : (e.actorEmail ?? e.actorId ?? 'an end-user');
+    return e.actorId === subjectEndUserId ? 'this customer' : (e.actorEmail ?? e.actorId ?? 'a customer');
   }
-  if (e.actorType === 'operator') return e.actorEmail ?? (e.actorId ? `operator ${e.actorId}` : 'an operator');
+  if (e.actorType === 'operator') return e.actorEmail ?? (e.actorId ? `team member ${e.actorId}` : 'a team member');
   if (e.actorType === 'system') return apiKeyLabel(e.metadata) ?? 'system';
   return e.actorId ? `${e.actorType.replace('_', ' ')} ${e.actorId}` : e.actorType.replace('_', ' ');
 }

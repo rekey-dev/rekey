@@ -26,6 +26,7 @@ import { Banner } from '@/components/Banner';
 import { Modal } from '@/components/Modal';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
+import { MoreOptions } from '@/components/MoreOptions';
 import { ApiErrorText } from '@/components/api-error';
 import { Field, fieldInputCls } from '@/components/Field';
 
@@ -34,10 +35,10 @@ const inputCls = `${fieldInputCls} text-[var(--color-fg)]`;
 const ERR: Record<string, string> = {
   'bad-key': 'Keys are 3 to 64 characters of a-z, 0-9 and _, starting with a letter.',
   'missing-name': 'Give the list a name.',
-  LIST_KEY_TAKEN: 'This Application already has a list with that key, possibly archived.',
+  LIST_KEY_TAKEN: 'This product already has a list with that key, possibly archived.',
   CONTACT_LIST_QUOTA_EXCEEDED: 'This workspace is at its list limit. Archive a list you no longer use.',
   SCOPE_INSUFFICIENT: 'Your access does not include lists and contacts.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
 };
 
 async function createList(applicationId: string, formData: FormData): Promise<void> {
@@ -127,15 +128,6 @@ export default async function ListsPage({
           <Field label="Name" required hint="Shown in the panel and returned to your form.">
             <input name="name" required maxLength={120} placeholder="Launch waitlist" className={inputCls} />
           </Field>
-          <Field label="Kind" hint="Only changes labels in the panel.">
-            <select name="kind" defaultValue="waitlist" className={inputCls}>
-              {CONTACT_LIST_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABEL[k]}
-                </option>
-              ))}
-            </select>
-          </Field>
           <Field label="Lawful basis" hint="With consent, every subscribe must say the person ticked your box.">
             <select name="lawfulBasis" defaultValue="consent" className={inputCls}>
               {CONTACT_LAWFUL_BASES.map((b) => (
@@ -152,6 +144,17 @@ export default async function ListsPage({
         >
           <textarea name="consentText" rows={2} maxLength={2000} placeholder="Email me when it launches." className={inputCls} />
         </Field>
+        <MoreOptions form="list-create" summary="Kind">
+          <Field label="Kind" hint="Only changes labels in the panel.">
+            <select name="kind" defaultValue="waitlist" className={inputCls}>
+              {CONTACT_LIST_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </MoreOptions>
         <div className="flex justify-end">
           <SubmitButton pendingLabel="Creating…">Create list</SubmitButton>
         </div>
@@ -176,7 +179,7 @@ export default async function ListsPage({
 
       {page === null ? (
         <Banner tone="error">
-          The lists could not be read. Either the request failed, or your access to this Application does not
+          The lists could not be read. Either the request failed, or your access to this product does not
           include lists and contacts. This is <strong>not</strong> an empty list.
         </Banner>
       ) : page.items.length === 0 ? (
@@ -253,7 +256,7 @@ export default async function ListsPage({
                       </Badge>
                     )}
                     {capture === 'browser-no-sites' && (
-                      <Badge tone="warning" title="The Application has no allowed sites, so browsers are refused.">
+                      <Badge tone="warning" title="The product has no allowed sites, so browsers are refused.">
                         On, no sites
                       </Badge>
                     )}

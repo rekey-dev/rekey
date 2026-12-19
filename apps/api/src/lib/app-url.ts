@@ -17,7 +17,7 @@
  *   1. `explicit`, what the SDK caller passed (`input.appUrl`, `resetUrl`, …).
  *      The caller knows best; this has always been supported.
  *   2. `authConfig.appUrl`, the per-Application setting an operator edits in
- *      the panel (Applications → Auth → Application URL).
+ *      the panel (Settings → Sign-in methods → Product URL).
  *   3. The ORIGIN of `authConfig.redirectUrls[0]`, an inferred default. Those
  *      URLs are already the customer's own app, vetted by the operator as the
  *      post-sign-in redirect allowlist, so their origin is a safe guess.
@@ -305,16 +305,25 @@ export function assertAllowedTokenUrl(
     });
   }
 
-  if (registeredOrigins(application).has(candidate.origin)) return;
-  if (isOwnPortalUrl(application, url, candidate)) return;
-
-  throw new RekeyError({
+  const allowed = registeredOrigins(application).has(candidate.origin) || isOwnPortalUrl(application, url, candidate);
+  if (!allowed) throw new RekeyError({
     statusCode: 400,
     code: 'AUTH_URL_NOT_ALLOWED',
     message: `\`${field}\` points at ${candidate.origin}, which this Application has not registered.`,
     fix:
-      'Add the origin to the Application\'s redirect URLs (Panel → Application → Auth methods), ' +
-      'or set its App URL. This link is emailed to your users carrying a login token, so it is ' +
+      'Add the origin to the Application\'s redirect URLs (Panel → your product → Settings → Sign-in methods → Redirect URLs), ' +
+      'or set its Product URL (same page). This link is emailed to your users carrying a login token, so it is ' +
       'refused rather than sent somewhere unrecognised.',
   });
+
+  // Without the placeholder the token is never put in the link, and the email
+  // goes out with a button that cannot work.
+  if (!url.includes('{token}')) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'AUTH_URL_INVALID',
+      message: `\`${field}\` has no \`{token}\` placeholder, so the emailed link would carry no token.`,
+      fix: `Put the literal text {token} where the token goes, for example https://app.example.com/page?token={token}. Or leave \`${field}\` out to use the Application's default page.`,
+    });
+  }
 }

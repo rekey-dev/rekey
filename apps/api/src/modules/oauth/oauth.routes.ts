@@ -17,7 +17,8 @@
  * in tenant-applications.routes.ts.
  */
 
-import type { FastifyInstance } from 'fastify';
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ClientHintSchema, CLIENT_PLATFORMS, DeviceBindingRequestSchema } from '@rekey.dev/shared-types';
 import { requestClient } from '../../lib/client-platform.js';
@@ -32,6 +33,7 @@ import { refuseWhileImpersonating } from '../../middleware/impersonation.js';
 import { shapeSignInOutcome } from '../auth/auth.routes.js';
 import { ok, okArray, errs, ref } from '../../lib/openapi.js';
 import { CREDENTIAL_BODY_LIMIT, TOKEN_BODY_LIMIT } from '../../lib/body-limits.js';
+import { authRateLimit } from '../../lib/rate-limit.js';
 import { assertVerifiedForCredential } from '../auth/user-lifecycle.js';
 
 const ProviderParam = z.object({ provider: z.string().min(1).max(40) });
@@ -44,6 +46,20 @@ const CallbackBody = z.object({
   client: ClientHintSchema.optional(),
 });
 const SignInCallbackBody = CallbackBody.extend({ redirectUri: RedirectUri.optional() });
+/** One bucket per (caller, token): see the route's `rateLimit` config. */
+function tokenExchangeRateLimitKey(req: FastifyRequest): string {
+  const token = (req.body as { accessToken?: unknown } | undefined)?.accessToken;
+  const subject = typeof token === 'string' ? createHash('sha256').update(token).digest('hex').slice(0, 32) : '-';
+  return `auth:${req.apiKey?.id ?? req.application?.id ?? 'anon'}:token:${subject}`;
+}
+
+const TokenExchangeBody = z.object({
+  // Printable ASCII: what a bearer token is, and nothing that can break out of
+  // the Authorization header it is forwarded in.
+  accessToken: z.string().min(1).max(4096).regex(/^[\x21-\x7e]+$/),
+  device: DeviceBindingRequestSchema.optional(),
+  client: ClientHintSchema.optional(),
+});
 
 /**
  * Errors from `requirePublishableOrSecretKey` + `requireScope('auth:write')`,
@@ -240,6 +256,111 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         },
         // Signup policy: refuse OAuth-first user creation via a pub key in
         // `secret_only` apps (and entirely in `invite_only`).
+        ...(req.authKind !== undefined && { authKind: req.authKind }),
+      });
+      return { success: true, data: shapeSignInOutcome(outcome) };
+    },
+  );
+
+  app.post(
+    '/:provider/token-exchange',
+    {
+      bodyLimit: TOKEN_BODY_LIMIT,
+      // Every call makes Rekey ask the issuer, so one token gets the tight
+      // auth cap. Keyed on the token, not the caller: the caller is usually a
+      // backend signing in all of its users from one address with one key, and
+      // a per-caller cap would be a cap on the whole Application. Different
+      // tokens stay bounded by the per-Application auth ceiling.
+      config: { rateLimit: { ...authRateLimit(10), keyGenerator: tokenExchangeRateLimitKey, allowList: () => false } },
+      schema: {
+        tags: ['Public · OAuth'],
+        summary: "Exchange the identity provider's access token for a Rekey session",
+        description:
+          'For an app that signed its user in against the identity provider directly and holds that ' +
+          "provider's access token. Rekey asks the provider's UserInfo endpoint whose token it is and signs " +
+          'that identity in, on the same account a code sign-in reaches. Off unless the operator set ' +
+          '`tokenExchangeAudiences` for the provider. A token is accepted once. Send it in the body only.',
+        params: { type: 'object', properties: { provider: { type: 'string' } }, required: ['provider'] },
+        body: {
+          type: 'object',
+          required: ['accessToken'],
+          properties: {
+            accessToken: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 4096,
+              pattern: '^[\\x21-\\x7e]+$',
+              description: 'Printable ASCII, no spaces.',
+            },
+            device: {
+              type: 'object',
+              required: ['fingerprint'],
+              description:
+                'Bind the session to a device (docs/devices.md). Optional unless the Application ' +
+                'sets `authConfig.deviceBinding = "required"`.',
+              properties: {
+                fingerprint: { type: 'string', minLength: 8, maxLength: 256 },
+                label: { type: 'string', minLength: 1, maxLength: 120 },
+              },
+            },
+            client: {
+              type: 'object',
+              properties: {
+                platform: { type: 'string', enum: [...CLIENT_PLATFORMS] },
+                appVersion: { type: 'string', pattern: '^[\\w.+-]{1,32}$' },
+              },
+            },
+          },
+        },
+        security: [{ apiKey: [] }, { publishableKey: [] }],
+        response: {
+          200: ok(
+            ref('SignInOutcome'),
+            'Either a finished session, or `mfaRequired: true` + a challenge token to ' +
+              'exchange at POST /api/v1/auth/mfa-verify.',
+          ),
+          ...errs({
+            400:
+              'VALIDATION_ERROR: `accessToken` is missing, too long or not printable ASCII; or ' +
+              'OAUTH_PROVIDER_NOT_CONFIGURED: this Application has no config for this provider; or ' +
+              'OAUTH_TOKEN_EXCHANGE_UNSUPPORTED: the issuer publishes no UserInfo endpoint.',
+            401:
+              `${KEY_ERRORS[401]}; or OAUTH_ACCESS_TOKEN_REJECTED: the provider did not accept the token; or ` +
+              'OAUTH_ACCESS_TOKEN_AUDIENCE: the token was not issued to a listed party; or ' +
+              'OAUTH_ACCESS_TOKEN_REUSED: the token was already exchanged; or OAUTH_EMAIL_NOT_VERIFIED: the ' +
+              'provider did not vouch for the email and this identity is not yet known; or ' +
+              'OAUTH_EMAIL_HELD_BY_ANOTHER_IDENTITY: the account with this email is linked to a different ' +
+              'account at the same provider.',
+            403:
+              `${KEY_ERRORS[403]}; or OAUTH_TOKEN_EXCHANGE_DISABLED: the operator has not enabled the ` +
+              'exchange for this provider; or SIGNUP_DISABLED / SIGNUP_REQUIRES_SECRET_KEY / ' +
+              'TENANT_QUOTA_EXCEEDED, as for /callback.',
+            404: 'OAUTH_PROVIDER_UNKNOWN: the provider is not registered.',
+            429: KEY_ERRORS[429],
+            502:
+              'OAUTH_USERINFO_FAILED: the provider could not be asked. Retry; or OAUTH_ID_TOKEN_INVALID: the ' +
+              'provider accepted the token but its answer carried no subject.',
+            503: 'The single-use store could not be reached, so the token was not accepted. Retry.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { provider } = ProviderParam.parse(req.params);
+      const body = TokenExchangeBody.parse(req.body);
+      const client = requestClient(req, body.client);
+      const outcome = await oauthService.exchangeAccessToken({
+        application: req.application!,
+        providerName: provider,
+        accessToken: body.accessToken,
+        device: {
+          userAgent: client.userAgent,
+          ip: req.ip || null,
+          fingerprint: body.device?.fingerprint ?? null,
+          label: body.device?.label ?? null,
+          client,
+          internalCaller: req.internalCaller,
+        },
         ...(req.authKind !== undefined && { authKind: req.authKind }),
       });
       return { success: true, data: shapeSignInOutcome(outcome) };

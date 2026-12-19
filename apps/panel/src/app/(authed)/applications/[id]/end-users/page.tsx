@@ -5,23 +5,27 @@ import { ApiErrorText } from '@/components/api-error';
 import { emptyPage, type Page } from '@/lib/paginate';
 import { redirect } from 'next/navigation';
 import { OnboardingBadge } from './onboarding-badge';
-import { errorQuery, readErrorFlash, api, getApplication, unlessBusy, PanelApiError, type EndUserRow, type ApplicationRoleRow, type OrganizationRow } from '@/lib/api';
+import { errorQuery, readErrorFlash, api, getApplication, getMe, unlessBusy, PanelApiError, type EndUserRow, type ApplicationRoleRow, type OrganizationRow } from '@/lib/api';
 import { hasScope, type Scope } from '@/lib/operator-scopes';
 import type { ProfileField } from '@rekey.dev/shared-types';
 import { platformLabel } from './[euid]/insights';
 import { isAnswered } from '@/lib/profile-answers';
 import { Modal } from '@/components/Modal';
+import { MoreOptions } from '@/components/MoreOptions';
 import { TypedConfirmButton } from '@/components/TypedConfirmButton';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { formatDate, formatDateTime, formatRelative } from '@/lib/date';
 import { SectionHeader } from '@/components/Card';
-import { Table, THead, TBody, TR, TH, TD, readSort, sortToggleHref } from '@/components/Table';
+import { Table, THead, TBody, TR, TH, TD, RowLink, readSort, sortToggleHref } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { statusLabel } from '@/components/StatusPill';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { Banner } from '@/components/Banner';
 import { savedStateKey } from '@/lib/saved-state-key';
+import { SearchAsYouType } from '@/components/SearchAsYouType';
+import { nearMatchSearch } from '@/lib/customer-near-match';
 
 
 /** Most profile fields shown as list columns, so the table stays readable. */
@@ -148,22 +152,24 @@ async function deleteUser(applicationId: string, euid: string): Promise<void> {
 
 const ERR: Record<string, string> = {
   missing: 'Required fields are empty.',
-  metadata_invalid_json: 'Metadata must be valid JSON.',
-  metadata_not_object: 'Metadata must be a JSON object (not an array or primitive).',
-  EMAIL_ALREADY_EXISTS: 'An end-user with that email already exists in this Application.',
-  END_USER_NOT_FOUND: 'End-user not found.',
-  END_USER_ROLE_UNKNOWN: 'That role is not in the catalog. Pick an existing role or add it first.',
+  metadata_invalid_json: 'The extra data is not valid JSON.',
+  metadata_not_object: 'The extra data must be a JSON object, written inside { }.',
+  EMAIL_ALREADY_EXISTS: 'A customer with that email already exists in this product.',
+  END_USER_NOT_FOUND: 'Customer not found.',
+  END_USER_ROLE_UNKNOWN: 'That role does not exist. Pick an existing role or add it first.',
   END_USER_ROLE_NAME_TAKEN: 'A role with that name already exists.',
   END_USER_ROLE_NAME_INVALID:
-    'Role name must be lowercase letters, digits, hyphens, or underscores (2–40 chars).',
+    'A role name takes 2 to 40 lowercase letters, digits, hyphens or underscores.',
   END_USER_ROLE_NOT_FOUND: 'Role not found.',
   END_USER_ROLE_IS_DEFAULT: 'Cannot delete the default role. Mark another as default first.',
-  END_USER_ROLE_IN_USE: 'Cannot delete: end-users still hold this role. Reassign them first.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage end-users + roles.',
-  ORGANIZATIONS_NOT_ENABLED: 'organizations are not enabled for this Application',
-  ORGANIZATION_NOT_FOUND: 'the organization no longer exists',
-  ORGANIZATION_ALREADY_MEMBER: 'they are already a member of that organization',
+  END_USER_ROLE_IN_USE: 'Cannot delete: customers still hold this role. Reassign them first.',
+  TENANT_ROLE_INSUFFICIENT: 'Your workspace role cannot make this change. Only the workspace owner can delete a customer.',
+  ORGANIZATIONS_NOT_ENABLED: 'team accounts are turned off for this product',
+  ORGANIZATION_NOT_FOUND: 'the team account no longer exists',
+  ORGANIZATION_ALREADY_MEMBER: 'they are already a member of that team account',
 };
+
+const NEW_CUSTOMER_MORE_OPTIONS_ERRORS = new Set(['metadata_invalid_json', 'metadata_not_object', 'END_USER_ROLE_UNKNOWN']);
 
 
 /** List filters the API accepts that the form here does not edit, kept when linked in. */
@@ -247,7 +253,7 @@ export default async function EndUsersPage({
     // would take the whole list down; drop them and say so instead.
     const need = LINKED_SCOPE[k];
     if (need !== undefined && !hasScope(scopes, need)) {
-      dropped.push(`${linkedLabel(k)} (needs ${need.split(':')[0]} read access)`);
+      dropped.push(`${linkedLabel(k)} (needs ${need === 'organizations:read' ? 'team accounts' : need.split(':')[0]} read access)`);
       return [];
     }
     return [[k, v] as [string, string]];
@@ -294,7 +300,7 @@ export default async function EndUsersPage({
     });
 
   let refused: PanelApiError | null = null;
-  const [usersPage, roles, orgsPage, profileSchema] = await Promise.all([
+  const [usersPage, roles, orgsPage, profileSchema, me] = await Promise.all([
     api<Page<EndUserRow>>({
       method: 'GET',
       path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/end-users?${qs.toString()}`,
@@ -326,8 +332,20 @@ export default async function EndUsersPage({
       method: 'GET',
       path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/profile-schema`,
     }).catch(unlessBusy(() => ({ fields: [] as ProfileField[] }))),
+    getMe(),
   ]);
   const { items: users, page } = usersPage;
+  // Deleting a customer is workspace-owner only; nobody else gets a button that cannot work.
+  const canDelete = me.activeRole === 'OWNER';
+  const nearSearch = search && users.length === 0 ? nearMatchSearch(search) : null;
+  const nearMatches = nearSearch
+    ? (
+        await api<Page<EndUserRow>>({
+          method: 'GET',
+          path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/end-users?search=${encodeURIComponent(nearSearch)}&limit=3`,
+        })
+      ).items
+    : [];
   const listFields = profileSchema.fields.filter((f) => f.showInList).slice(0, MAX_PROFILE_COLUMNS);
   const organizations = orgsPage.items;
 
@@ -354,22 +372,22 @@ export default async function EndUsersPage({
       )}
       {orgError && (
         <Banner tone="warning">
-          End-user{createdEmail ? ` ${createdEmail}` : ''} was created, but adding them to the
-          organization failed ({ERR[orgError] ?? 'something went wrong'}). Add them manually from the
-          Organizations tab.
+          Customer{createdEmail ? ` ${createdEmail}` : ''} was created, but adding them to the
+          team account failed ({ERR[orgError] ?? 'something went wrong'}). Add them manually from the
+          Team accounts tab.
         </Banner>
       )}
 
       {/* ─── End-users section ─────────────────────── */}
       <section className="space-y-3">
         <SectionHeader
-          title="End-users"
+          title="Customers"
           count={`(${users.length === 0 ? 0 : `${offset + 1}–${offset + users.length}`})`}
           description={
             <>
               The people who sign up to your app. People usually join through your app&apos;s sign-up
               page, and you can also add someone by hand here. Only your team can change a
-              person&apos;s role or metadata; people cannot change their own.
+              person&apos;s role or extra data; people cannot change their own.
             </>
           }
           action={
@@ -378,8 +396,7 @@ export default async function EndUsersPage({
         />
 
         <form className="flex flex-wrap items-center gap-2">
-          <input
-            type="search"
+          <SearchAsYouType
             name="search"
             defaultValue={search}
             placeholder="Search by email…"
@@ -455,18 +472,35 @@ export default async function EndUsersPage({
 
         {users.length === 0 ? (
           <EmptyState
+            icon={<Icon name="users" size={24} />}
             title={
               search
-                ? `No end-users matching "${search}"`
+                ? `No customers matching "${search}"`
                 : filtered
-                  ? 'No end-users match these filters'
-                  : 'No end-users yet'
+                  ? 'No customers match these filters'
+                  : 'No customers yet'
             }
             description={
               <>
                 People appear here when they sign up through your app. You can also add someone by
-                hand with the &quot;+ New end-user&quot; button.
+                hand with the &quot;+ New customer&quot; button.
               </>
+            }
+            action={
+              nearMatches.length > 0 ? (
+                <p className="text-sm text-[var(--color-muted-fg)]">
+                  Did you mean{' '}
+                  {nearMatches.map((u, i) => (
+                    <React.Fragment key={u.id}>
+                      {i > 0 && ', '}
+                      <Link href={`/applications/${id}/end-users/${u.id}`} className="font-medium text-[var(--color-fg)] underline">
+                        {u.email}
+                      </Link>
+                    </React.Fragment>
+                  ))}
+                  ?
+                </p>
+              ) : undefined
             }
           />
         ) : (
@@ -492,7 +526,7 @@ export default async function EndUsersPage({
                 <TR key={u.id} hover>
                   <TD>
                     <span className="inline-flex items-center gap-2">
-                      {u.email}
+                      <RowLink href={`/applications/${id}/end-users/${u.id}`}>{u.email}</RowLink>
                       {u.bannedAt && (
                         <Badge tone="danger" dot>
                           banned
@@ -549,15 +583,17 @@ export default async function EndUsersPage({
                         errorDetail={errorDetail}
                         errorFix={errorFix}
                       />
-                      <ActionForm action={deleteUser.bind(null, id, u.id)} className="inline">
-                        <TypedConfirmButton
-                          expected={u.email}
-                          title={`Delete ${u.email}?`}
-                          description="This permanently removes the end-user along with their subscriptions, refresh tokens, OAuth links, and licenses. This cannot be undone."
-                          triggerLabel="Delete"
-                          confirmLabel="Delete end-user"
-                        />
-                      </ActionForm>
+                      {canDelete && (
+                        <ActionForm action={deleteUser.bind(null, id, u.id)} className="inline">
+                          <TypedConfirmButton
+                            expected={u.email}
+                            title={`Delete ${u.email}?`}
+                            description="This permanently removes the customer and everything tied to them: subscriptions, payments, licences, credits, usage, sign-ins and linked accounts. A subscription still billing with a payment provider is cancelled there first; if the provider refuses, nothing is deleted. To answer a data request and keep the payment records, use Erase on the customer's Data & privacy tab instead. This cannot be undone."
+                            triggerLabel="Delete"
+                            confirmLabel="Delete customer"
+                          />
+                        </ActionForm>
+                      )}
                     </div>
                   </TD>
                 </TR>
@@ -604,9 +640,9 @@ function NewUserModal({
   return (
     <Modal
       modalKey="newUser"
-      title="Create end-user"
-      description="Add someone by hand, for example when moving users over from another system. Most people sign up through your app instead. Their email is marked verified by default, since you are vouching for it."
-      trigger="+ New end-user"
+      title="Add a customer"
+      description="Add someone by hand, for example when moving customers over from another system. Most people sign up through your app instead. Their email is marked verified by default, since you are vouching for it."
+      trigger="+ New customer"
     >
       <ActionForm action={createUser.bind(null, applicationId)} className="space-y-3">
         {error && (
@@ -619,10 +655,15 @@ function NewUserModal({
         </Field>
         <Field
           label="Password"
-          hint="Optional. If omitted, the user can sign in via OAuth or by hitting the password-reset flow."
+          hint="Optional. Without one, they can sign in with another account such as Google, or reset their password to set one."
         >
           <input type="password" name="password" minLength={8} autoComplete="new-password" className={inputCls} />
         </Field>
+        <MoreOptions
+          form="customer-create"
+          summary={organizations.length > 0 ? 'Role, extra data, verified, team account' : 'Role, extra data, verified'}
+          mustOpen={error !== undefined && NEW_CUSTOMER_MORE_OPTIONS_ERRORS.has(error)}
+        >
         <Field
           label="Role"
           hint="The default role is already selected. Add or edit roles on the Roles tab."
@@ -636,8 +677,8 @@ function NewUserModal({
           </select>
         </Field>
         <Field
-          label="Metadata (JSON object)"
-          hint='Custom per-user data your app stores: display name, avatar URL, feature flags. e.g. {"name":"Alice","tier":"pro"}'
+          label="Extra data for your app (JSON object)"
+          hint='Extra data your app keeps for each customer, such as a display name or picture address. For example {"name":"Alice","tier":"pro"}'
         >
           <textarea
             name="metadata"
@@ -652,7 +693,7 @@ function NewUserModal({
         </label>
         {organizations.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-[var(--color-border)] pt-3">
-            <Field label="Add to organization" hint="Optional. Drops the new user into a team.">
+            <Field label="Add to team account" hint="Optional. Puts the new customer in a team account.">
               <select name="organizationId" defaultValue="" className={inputCls}>
                 <option value="">(None)</option>
                 {organizations.map((o) => (
@@ -660,7 +701,7 @@ function NewUserModal({
                 ))}
               </select>
             </Field>
-            <Field label="Org role">
+            <Field label="Team account role">
               <select name="orgRole" defaultValue="MEMBER" className={inputCls}>
                 <option value="OWNER">OWNER</option>
                 <option value="ADMIN">ADMIN</option>
@@ -669,7 +710,8 @@ function NewUserModal({
             </Field>
           </div>
         )}
-        <SubmitButton pendingLabel="Creating end-user…">Create end-user</SubmitButton>
+        </MoreOptions>
+        <SubmitButton pendingLabel="Adding customer…">Add customer</SubmitButton>
       </ActionForm>
     </Modal>
   );
@@ -694,7 +736,7 @@ function EditUserModal({
       modalKey="editUser"
       modalValue={user.id}
       title={`Edit ${user.email}`}
-      description="Email is immutable: it's the natural key per-Application. Use password-reset to change a password. Metadata replaces wholesale (no deep merge)."
+      description="The email cannot change: it identifies the customer in this product. To change a password, send a password reset. Extra data is replaced as a whole, not merged."
       trigger="Edit"
       triggerClassName="text-xs text-[var(--color-fg)] font-medium hover:underline cursor-pointer"
     >
@@ -714,7 +756,7 @@ function EditUserModal({
         )}
         <Field
           label="Role"
-          hint="Pick from the role catalog. Add or edit roles on the Roles tab."
+          hint="Pick from your roles. Add or edit roles on the Roles tab."
         >
           <select name="role" defaultValue={user.role} required className={inputCls}>
             {roles.map((r) => (
@@ -725,8 +767,8 @@ function EditUserModal({
           </select>
         </Field>
         <Field
-          label="Metadata (JSON object)"
-          hint="Empty input clears metadata. Otherwise replaces the whole object."
+          label="Extra data for your app (JSON object)"
+          hint="Leave empty to clear it. Anything you enter replaces all of it."
         >
           <textarea
             name="metadata"

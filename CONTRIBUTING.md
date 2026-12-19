@@ -49,6 +49,15 @@ separate build step. Running an app's own `dev` script directly (`pnpm --filter
   sets both. Leave `PUBLIC_PORTAL_URL` out and the API treats the stack as
   having no hosted portal, so portal password resets fail with
   `AUTH_URL_NOT_ALLOWED`.
+- Support portal: `http://localhost:3051/<slug>`. The panel learns its address
+  from `SUPPORT_PORTAL_URL` in the root `.env`; without it the Support team page
+  shows no address and names the variable instead. Add these two lines to `.env`
+  (the second lets the portal link agents back to the panel's account pages):
+
+  ```sh
+  SUPPORT_PORTAL_URL=http://localhost:3051
+  PANEL_URL=http://localhost:3031
+  ```
 
 Redis is required infrastructure, not just a rate-limiter: the outbound-webhook
 delivery queue runs on it and the API refuses to start if Redis is unreachable.

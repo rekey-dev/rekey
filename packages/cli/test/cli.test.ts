@@ -747,7 +747,9 @@ describe('rekey lists', () => {
   it('lists commands need an Application secret key, not the admin key', async () => {
     const r = await runCli(['lists', 'ls', '--json'], { REKEY_URL: stub.url, SUPER_ADMIN_KEY: 'x'.repeat(40), REKEY_SECRET: '' });
     expect(r.code).toBe(1);
-    expect((JSON.parse(r.stderr) as { error: { code: string } }).error.code).toBe('CLI_SECRET_KEY_MISSING');
+    const { error } = JSON.parse(r.stderr) as { error: { code: string; fix: string } };
+    expect(error.code).toBe('CLI_SECRET_KEY_MISSING');
+    expect(error.fix).toContain('Developers → API keys');
   });
 
   it('lists ls sends the secret key and prints the lists', async () => {

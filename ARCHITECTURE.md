@@ -330,6 +330,7 @@ apps/
     test/                    — vitest suites
   panel/                     — Next.js operator panel (App Router, server actions, Tailwind)
   portal/                    — hosted multi-app customer billing portal
+  support/                   — optional support portal (port 3051): agents help one Application's customers, see docs/support-portal.md
 packages/
   shared-types/              — Zod schemas + types shared between API and SDKs
   sdk-node/                  — server SDK (Application secret key)

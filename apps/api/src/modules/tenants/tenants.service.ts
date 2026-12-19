@@ -32,6 +32,7 @@ import {
   resolveNewTenantLimits,
 } from '../../lib/tenant-limits.js';
 import type { Prisma, Tenant, TenantRole } from '@prisma/client';
+import { workspaceManagedBytes } from '../releases/release-storage-limits.js';
 import type { TenantLimits } from '@rekey.dev/shared-types';
 
 export interface CreateTenantInput {
@@ -58,6 +59,8 @@ export interface TenantLimitsView {
     contacts: number;
     /** Lists that are not archived, across every Application. */
     contactLists: number;
+    /** Bytes of installers held in the managed release storage, across every Application. */
+    releaseStorageBytes: number;
   };
 }
 
@@ -108,6 +111,7 @@ export const tenantsService = {
         productionApps: await countProductionApps(id),
         contacts: await countContacts(id, prisma),
         contactLists: await countLiveContactLists(id, prisma),
+        releaseStorageBytes: await workspaceManagedBytes(id),
       },
     };
   },

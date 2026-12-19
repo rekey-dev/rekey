@@ -55,7 +55,7 @@ export function cancelCopy(
       label: 'Cancel subscription',
       confirmLabel: 'Yes, cancel now',
       message:
-        'This subscription has no renewal date left to run out, so canceling takes effect ' +
+        'This subscription has no renewal date left to run out, so cancelling takes effect ' +
         "straight away, access ends now and there's no refund for any unused time. " +
         'You can resubscribe any time.',
     };

@@ -2,12 +2,14 @@
 
 /**
  * When a coupon ends and how often it may be redeemed, shared by the create
- * and edit coupon forms. Every field is held in state, so a refused save
- * keeps what was typed.
+ * and edit coupon forms. The end stays in view; the caps sit under More
+ * options. Every field is held in state, so a refused save keeps what was
+ * typed.
  */
 
 import * as React from 'react';
 import { Field, fieldInputCls } from '@/components/Field';
+import { COUPON_END_CHOICES, couponEndFor, type CouponEndChoice } from '@/lib/coupon-form';
 
 export interface CouponLimitsInitial {
   /** ISO 8601, or null for a coupon that never ends. */
@@ -31,7 +33,76 @@ function instantOf(local: string): string {
   return local === '' || Number.isNaN(at.getTime()) ? '' : at.toISOString();
 }
 
-export function CouponLimitFields({
+export function CouponEndFields({ initial = NONE }: { initial?: CouponLimitsInitial }): React.JSX.Element {
+  // The instant is what is submitted. It is worked out here, in the browser,
+  // because the server does not know which time zone the operator typed in.
+  const [endsAt, setEndsAt] = React.useState(initial.endsAt ?? '');
+  const [local, setLocal] = React.useState('');
+  const endsLabelId = React.useId();
+  // After mount, so the server render and the browser agree before the local time is shown.
+  React.useEffect(() => {
+    setLocal(initial.endsAt === null ? '' : localText(initial.endsAt));
+  }, [initial.endsAt]);
+
+  // Buttons, not a select: the dialog resets its forms when it opens, and a
+  // reset select would show its first choice while the state held another.
+  const [choice, setChoice] = React.useState<CouponEndChoice>(initial.endsAt === null ? 'never' : 'custom');
+
+  function choose(next: CouponEndChoice): void {
+    setChoice(next);
+    if (next === 'custom') return;
+    const end = couponEndFor(next, new Date());
+    setEndsAt(end ?? '');
+    setLocal(end === null ? '' : localText(end));
+  }
+
+  return (
+    <div className="space-y-2">
+      <span className="text-xs font-medium text-[var(--color-fg)]" id={endsLabelId}>
+        Ends
+      </span>
+      <div role="group" aria-labelledby={endsLabelId} className="flex flex-wrap gap-1.5">
+        {COUPON_END_CHOICES.map((c) => (
+          <button
+            key={c.value}
+            type="button"
+            aria-pressed={choice === c.value}
+            onClick={() => choose(c.value)}
+            className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+              choice === c.value
+                ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary-soft-fg)]'
+                : 'border-[var(--color-border)] text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]'
+            }`}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+      <input type="hidden" name="endsAt" value={endsAt} />
+      {choice === 'never' ? (
+        <p className="text-xs text-[var(--color-muted-fg)]">The coupon works until you turn it off.</p>
+      ) : choice === 'custom' ? (
+        <Field label="End date and time" hint="In your time zone.">
+          <input
+            type="datetime-local"
+            value={local}
+            onChange={(e) => {
+              setLocal(e.currentTarget.value);
+              setEndsAt(instantOf(e.currentTarget.value));
+            }}
+            className={`${fieldInputCls} sm:w-64`}
+          />
+        </Field>
+      ) : (
+        <p className="text-xs text-[var(--color-muted-fg)]">
+          Ends {new Date(endsAt).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })}, in your time zone.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function CouponCapFields({
   initial = NONE,
   held,
 }: {
@@ -39,35 +110,15 @@ export function CouponLimitFields({
   /** Redemptions already settled, for the hint under the cap of a coupon being edited. */
   held?: number;
 }): React.JSX.Element {
-  // The instant is what is submitted. It is worked out here, in the browser,
-  // because the server does not know which time zone the operator typed in.
-  const [endsAt, setEndsAt] = React.useState(initial.endsAt ?? '');
-  const [local, setLocal] = React.useState('');
   const [maxRedemptions, setMaxRedemptions] = React.useState(initial.maxRedemptions === null ? '' : String(initial.maxRedemptions));
   const [maxPerUser, setMaxPerUser] = React.useState(
     initial.maxRedemptionsPerUser === null ? '' : String(initial.maxRedemptionsPerUser),
   );
-  // After mount, so the server render and the browser agree before the local time is shown.
-  React.useEffect(() => {
-    setLocal(initial.endsAt === null ? '' : localText(initial.endsAt));
-  }, [initial.endsAt]);
 
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
-      <Field label="Expires at" hint="In your time zone. Empty means it never expires.">
-        <input type="hidden" name="endsAt" value={endsAt} />
-        <input
-          type="datetime-local"
-          value={local}
-          onChange={(e) => {
-            setLocal(e.currentTarget.value);
-            setEndsAt(instantOf(e.currentTarget.value));
-          }}
-          className={fieldInputCls}
-        />
-      </Field>
+    <div className="grid gap-3 sm:grid-cols-2">
       <Field
-        label="Max redemptions"
+        label="Total uses allowed"
         hint={
           held === undefined
             ? 'Counted across every currency. Empty means no limit.'
@@ -84,7 +135,7 @@ export function CouponLimitFields({
           className={`${fieldInputCls} font-mono`}
         />
       </Field>
-      <Field label="Max per end-user" hint="Empty means no limit.">
+      <Field label="Uses per customer" hint="Empty means no limit.">
         <input
           type="number"
           name="maxRedemptionsPerUser"

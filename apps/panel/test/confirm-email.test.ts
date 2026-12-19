@@ -22,6 +22,7 @@ const read = (path: string): string => readFileSync(fileURLToPath(new URL(`../sr
 describe('operator email confirmation in the panel', () => {
   const verifyPage = read('app/verify-email/page.tsx');
   const layout = read('app/(authed)/layout.tsx');
+  const send = read('lib/send-confirmation-email.ts');
 
   it('the link page calls the API from its server action only, never while rendering, and with the session', () => {
     const action = verifyPage.slice(verifyPage.indexOf('async function confirm('), verifyPage.indexOf('const ERR'));
@@ -57,7 +58,6 @@ describe('operator email confirmation in the panel', () => {
   });
 
   it('neither the send action nor the confirm action revalidates', () => {
-    const send = layout.slice(layout.indexOf('async function sendConfirmationEmail('), layout.indexOf('export default async function AuthedLayout'));
     expect(send).toContain("path: '/api/v1/tenant/auth/resend-verification'");
     expect(send).toContain("redirect('/account/confirm-email')");
     expect(send).not.toContain('revalidatePath');

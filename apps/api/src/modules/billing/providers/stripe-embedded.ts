@@ -17,7 +17,7 @@ import type { CheckoutSessionInput, EmbeddedCheckoutInput, ProviderCheckoutSessi
 type Discounts = Stripe.Checkout.SessionCreateParams.Discount[] | undefined;
 
 const PUBLISHABLE_KEY_FIX =
-  'Enter the publishable key (pk_test_… or pk_live_…, same mode as the secret key) in Panel → Application → Billing → Setup → Providers → Stripe → Edit.';
+  'Enter the publishable key (pk_test_… or pk_live_…, same mode as the secret key) in Panel → your product → Settings → Billing setup → Providers → Stripe → Edit.';
 
 /**
  * The publishable key the page initialises Stripe.js with, or the named

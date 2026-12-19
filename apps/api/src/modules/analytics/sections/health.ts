@@ -18,7 +18,7 @@ export const LIVE_USAGE_DAYS = 7;
 const BILLING_OFF = {
   kind: 'unavailable',
   reason: 'billing_disabled',
-  fix: 'Turn billing on under Billing → Setup to see subscription and usage counts.',
+  fix: 'Turn billing on under Settings → Billing setup → Status to see subscription and usage counts.',
 } as const;
 
 async function computeSecurity(db: Prisma.TransactionClient, ctx: SectionContext): Promise<SectionResult<AnalyticsSecurity>> {

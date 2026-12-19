@@ -368,7 +368,7 @@ export async function tenantDevicesRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/:id/end-users/:euid/devices/:deviceId/release',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'devices.release', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · Devices'],
         security: [{ tenantSession: [] }],
@@ -402,7 +402,7 @@ export async function tenantDevicesRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/:id/end-users/:euid/devices/release-all',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'devices.release', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · Devices'],
         security: [{ tenantSession: [] }],
@@ -530,7 +530,7 @@ export async function tenantDevicesRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/:id/end-users/:euid/devices/:deviceId/block',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'devices.block', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · Devices'],
         security: [{ tenantSession: [] }],
@@ -568,7 +568,7 @@ export async function tenantDevicesRoutes(app: FastifyInstance): Promise<void> {
   app.post(
     '/:id/end-users/:euid/devices/:deviceId/unblock',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'devices.block', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · Devices'],
         security: [{ tenantSession: [] }],

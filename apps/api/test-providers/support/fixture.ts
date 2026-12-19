@@ -119,6 +119,11 @@ export async function createFixture(label: string): Promise<SandboxFixture> {
       },
     })
     .then((r) => (r.json().data as { accessToken: string }).accessToken);
+  // Minting an API key needs a confirmed operator email; the harness has no inbox.
+  await prisma.tenantUser.updateMany({
+    where: { email: `${HARNESS_PREFIX}-op-${suffix}@example.com` },
+    data: { emailVerified: true },
+  });
 
   const applicationId = await app
     .inject({
@@ -140,7 +145,11 @@ export async function createFixture(label: string): Promise<SandboxFixture> {
         scopes: ['auth:write', 'billing:read', 'billing:write'],
       },
     })
-    .then((r) => (r.json().data as { rawKey: string }).rawKey);
+    .then((r) => {
+      const data = r.json().data as { rawKey?: string } | undefined;
+      if (!data?.rawKey) throw new Error(`minting the sandbox API key failed: ${r.statusCode} ${r.body}`);
+      return data.rawKey;
+    });
 
   const session = await app
     .inject({
@@ -216,6 +225,8 @@ export function startCheckout(
     headers: {
       authorization: `Bearer ${fixture.liveKey}`,
       'x-rekey-user-token': fixture.userToken,
+      // A server-started checkout names its buyer; Tebex refuses a basket without one.
+      'x-rekey-client-ip': '203.0.113.10',
     },
     payload: {
       successUrl: 'https://example.com/thanks',

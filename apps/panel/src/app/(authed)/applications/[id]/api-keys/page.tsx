@@ -9,15 +9,19 @@ import { TypedConfirmButton } from '@/components/TypedConfirmButton';
 import { Modal } from '@/components/Modal';
 import { Banner } from '@/components/Banner';
 import { SectionHeader } from '@/components/Card';
+import Link from '@/components/Link';
+import { publicApiBase } from '../billing/shared';
 import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { EmptyState, EmptyStateCreate } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ActionForm } from '@/components/ActionForm';
 import { RevealActionForm, type RevealResult } from '@/components/RevealActionForm';
 import { WhileUrlHas } from '@/components/WhileUrlHas';
 import { SubmitButton } from '@/components/SubmitButton';
+import { MoreOptions } from '@/components/MoreOptions';
 import { formatDate, formatDateTime } from '@/lib/date';
 import { keyPrefixFor } from '@/components/EnvironmentBadge';
-import { isElevatedApiKeyScope, type ElevatedApiKeyScope } from '@rekey.dev/shared-types';
+import { isElevatedApiKeyScope, type ElevatedApiKeyScope, type StandardApiKeyScope } from '@rekey.dev/shared-types';
 import { keyScopesFromForm } from '@/lib/api-key-scopes';
 
 /**
@@ -38,12 +42,12 @@ const KEY_SCOPES = [
   {
     value: 'auth:read',
     label: 'auth:read',
-    help: 'Read end-users, sessions, and profile state.',
+    help: 'Read customers, sessions, and profile state.',
   },
   {
     value: 'auth:write',
     label: 'auth:write',
-    help: 'Create and modify end-users, OAuth links, MFA, organizations. Includes auth:read.',
+    help: 'Create and modify customers, OAuth links, two-factor, team accounts. Includes auth:read.',
   },
   {
     value: 'billing:read',
@@ -65,45 +69,69 @@ const KEY_SCOPES = [
     label: 'contacts:write',
     help: 'Add people to lists with POST /lists/:key/subscribe and read a list form.',
   },
-] as const;
+] as const satisfies ReadonlyArray<{ value: StandardApiKeyScope; label: string; help: string }>;
+
+// A standard scope added to shared-types and left out above fails the typecheck here.
+const everyStandardScopeListed: [Exclude<StandardApiKeyScope, (typeof KEY_SCOPES)[number]['value']>] extends [never]
+  ? true
+  : never = true;
+void everyStandardScopeListed;
 
 /**
  * Scopes "Full access" (`*`) does NOT include, mirroring
  * `ELEVATED_API_KEY_SCOPES` in shared-types. A key holds one only if it is
  * ticked here, which is the point: `*` is on nearly every key already minted,
- * so an authority that mints value must be something an operator adds to one
+ * so an authority added later must be something an operator adds to one
  * key on purpose. They combine with either "Full access" or a narrow list.
  */
 const ELEVATED_KEY_SCOPES = [
   {
     value: 'credits:grant',
     label: 'credits:grant',
-    help: 'Grant credits to end-users and organizations with POST /credits/grant (up to 1,000,000 per call, audited per key). Not part of Full access.',
+    help: 'Grant credits to customers and team accounts with POST /credits/grant (up to 1,000,000 per call, audited per key). Not part of Full access.',
   },
   {
     value: 'email:send',
     label: 'email:send',
-    help: "Send published custom email templates with POST /email/send, through this Application's own email provider and within its send limits. Not part of Full access.",
+    help: "Send published custom email templates with POST /email/send, through this product's own email provider and within its send limits. Not part of Full access.",
   },
   {
     value: 'contacts:read',
     label: 'contacts:read',
     help: 'Read every address on a list with GET /lists/:key/members, to sync it to your email tool. Minting it needs the Lists and contacts scope. Not part of Full access.',
   },
+  {
+    value: 'data:read',
+    label: 'data:read',
+    help: 'Read every app data document of this product, server-only collections included. Not part of Full access.',
+  },
+  {
+    value: 'data:write',
+    label: 'data:write',
+    help: 'Create, replace and delete every app data document of this product. Includes data:read. Not part of Full access.',
+  },
 ] as const satisfies ReadonlyArray<{ value: ElevatedApiKeyScope; label: string; help: string }>;
+
+// An elevated scope added to shared-types and left out above fails the typecheck here.
+const everyElevatedScopeListed: [Exclude<ElevatedApiKeyScope, (typeof ELEVATED_KEY_SCOPES)[number]['value']>] extends [never]
+  ? true
+  : never = true;
+void everyElevatedScopeListed;
 
 const ERR: Record<string, string> = {
   missing: 'A key name is required.',
   EXPIRY_INVALID: 'That expiry date could not be read. Use the date picker.',
   API_KEY_LIMIT_REACHED:
-    'This application has reached its API key limit. Revoke an unused key first.',
+    'This product already has 25 active API keys, the most allowed. Revoke one you no longer use first.',
   API_KEY_EXPIRY_IN_PAST: 'The expiry date must be in the future.',
   API_KEY_SCOPE_UNKNOWN: 'One of the selected scopes is not recognised. Reload the page and pick again.',
   PUBLIC_KEY_ROTATION_IN_GRACE:
     'A previous publishable key is still in its grace window. Confirm the forced rotation to drop it.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage API keys.',
-  APPLICATION_NOT_FOUND: 'Application not found.',
+  APPLICATION_NOT_FOUND: 'Product not found.',
 };
+
+const KEY_MORE_OPTIONS_ERRORS = new Set(['EXPIRY_INVALID', 'API_KEY_EXPIRY_IN_PAST', 'API_KEY_SCOPE_UNKNOWN']);
 
 interface CreateKeyResp {
   apiKey: ApiKeyRow;
@@ -214,6 +242,12 @@ async function revokeKey(applicationId: string, keyId: string): Promise<void> {
   redirect(`/applications/${applicationId}/api-keys?e=apikey_revoked`);
 }
 
+const CONNECT_ROW = 'flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:gap-4';
+const CONNECT_LABEL = 'shrink-0 text-sm font-medium text-[var(--color-fg)] sm:w-56';
+const CONNECT_HINT = 'block text-xs font-normal text-[var(--color-muted-fg)]';
+const CONNECT_VALUE = 'flex min-w-0 flex-1 items-center gap-2';
+const CONNECT_CODE = 'min-w-0 flex-1 break-all rounded-md bg-[var(--color-bg)] px-3 py-2 font-mono text-xs';
+
 export default async function ApiKeysPage({
   params,
   searchParams,
@@ -249,6 +283,7 @@ export default async function ApiKeysPage({
       ? app.previousPublicKeyValidUntil
       : null;
   const hasCors = (app.corsOrigins?.length ?? 0) > 0;
+  const apiUrl = publicApiBase();
 
   return (
     <div className="space-y-6">
@@ -259,39 +294,53 @@ export default async function ApiKeysPage({
           </p>
         </WhileUrlHas>
       )}
-      <SectionHeader
-        title="Publishable key"
-        description={
-          <>
-            Browser-safe credential (<code className="font-mono text-xs">rp_pub_…</code>) for
-            your frontend, mobile, or desktop app. Pass it to <code>@rekey.dev/react</code> for
-            sign-in, sign-up, magic links, passkeys, license checks, and plan listing with{' '}
-            <strong>no backend required</strong>. It only identifies this application and carries no
-            privileges of its own, so it's safe to ship in client code. Charging customers and
-            changing accounts still need your secret key.
-          </>
-        }
-      />
-      <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3">
-        <div className="flex items-center gap-3">
-          <code className="flex-1 break-all rounded-md bg-[var(--color-bg)] px-3 py-2 text-xs font-mono">
-            {app.publicKey}
-          </code>
-          <CopyButton value={app.publicKey} label="Copy" />
-          <ActionForm action={rotatePublicKey.bind(null, id, Boolean(graceUntil))}>
-            <TypedConfirmButton
-              expected={app.name}
-              title="Rotate the publishable key?"
-              description={
-                graceUntil
-                  ? `A previous key is still active until ${formatDateTime(graceUntil)}. Rotating again will drop that key immediately, and any client still on it stops working at once. Only do this if the previous key leaked. Type the app name to confirm.`
-                  : 'Mints a new publishable key and keeps the current one valid for a 30-day grace window, so already-shipped clients keep working while you roll out the new key. After the window the old key stops working. Type the app name to confirm.'
-              }
-              triggerLabel="Rotate"
-              confirmLabel={graceUntil ? 'Drop previous + rotate' : 'Rotate key'}
-            />
-          </ActionForm>
-        </div>
+      <section aria-labelledby="connect-heading" className="space-y-3">
+        <h2 id="connect-heading" className="text-sm font-semibold text-[var(--color-fg)]">
+          Connect your app
+        </h2>
+        <dl className="divide-y divide-[var(--color-border)] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+          <div className={CONNECT_ROW}>
+            <dt className={CONNECT_LABEL}>
+              API URL
+              <span className={CONNECT_HINT}>Where the SDK sends requests</span>
+            </dt>
+            <dd className={CONNECT_VALUE}>
+              {apiUrl ? (
+                <>
+                  <code className={CONNECT_CODE}>{apiUrl}</code>
+                  <CopyButton value={apiUrl} label="Copy" />
+                </>
+              ) : (
+                <span className="text-xs text-[var(--color-muted-fg)]">
+                  Set <code className="font-mono">NEXT_PUBLIC_API_URL</code> on the panel to show it here.
+                </span>
+              )}
+            </dd>
+          </div>
+          <div className={CONNECT_ROW}>
+            <dt className={CONNECT_LABEL}>
+              Publishable key
+              <span className={CONNECT_HINT}>For browsers and apps. Safe to ship.</span>
+            </dt>
+            <dd className={CONNECT_VALUE}>
+              <code className={CONNECT_CODE}>{app.publicKey}</code>
+              <CopyButton value={app.publicKey} label="Copy" />
+              <ActionForm action={rotatePublicKey.bind(null, id, Boolean(graceUntil))}>
+                <TypedConfirmButton
+                  expected={app.name}
+                  title="Rotate the publishable key?"
+                  description={
+                    graceUntil
+                      ? `A previous key is still active until ${formatDateTime(graceUntil)}. Rotating again will drop that key immediately, and any client still on it stops working at once. Only do this if the previous key leaked. Type the product name to confirm.`
+                      : 'Mints a new publishable key and keeps the current one valid for a 30-day grace window, so already-shipped clients keep working while you roll out the new key. After the window the old key stops working. Type the product name to confirm.'
+                  }
+                  triggerLabel="Rotate"
+                  confirmLabel={graceUntil ? 'Drop previous + rotate' : 'Rotate key'}
+                />
+              </ActionForm>
+            </dd>
+          </div>
+        </dl>
         {graceUntil && (
           <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/60 dark:bg-amber-950/60 dark:text-amber-300">
             Rotation in progress. The <strong>previous</strong> key keeps working until{' '}
@@ -301,11 +350,34 @@ export default async function ApiKeysPage({
         )}
         {!hasCors && (
           <p className="text-xs text-[var(--color-muted-fg)]">
-            No origin allowlist set, so any website can use this key. Add allowed browser origins
-            under <strong>Access</strong> to restrict where it works.
+            Any website can use the publishable key until you list yours under{' '}
+            <Link href={`/applications/${id}/access`} className="underline underline-offset-2 hover:text-[var(--color-fg)]">
+              Allowed origins &amp; IPs
+            </Link>
+            .
           </p>
         )}
-      </div>
+        <details className="group text-xs text-[var(--color-muted-fg)]">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded font-medium text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]">
+            <Icon name="chevron-down" size={14} className="-rotate-90 transition-transform group-open:rotate-0 motion-reduce:transition-none" />
+            Which key goes where
+          </summary>
+          <div className="mt-2 max-w-2xl space-y-2 leading-relaxed">
+            <p>
+              The publishable key (<code className="font-mono">rp_pub_…</code>) goes in your web,
+              mobile or desktop app. Pass it to <code className="font-mono">@rekey.dev/react</code>{' '}
+              for sign-in, sign-up, magic links, passkeys, licence checks and plan listing, with no
+              backend required. It only names this product. Anything that touches a
+              customer&apos;s account also needs that customer to be signed in.
+            </p>
+            <p>
+              A secret key stays on your server. It can act on every customer of this product, so
+              never ship one inside an app. Send it as{' '}
+              <code className="font-mono">Authorization: Bearer &lt;key&gt;</code>.
+            </p>
+          </div>
+        </details>
+      </section>
 
       {/* Promotion deliberately does not touch existing keys: revoking them
           would break the integration at the exact moment the operator goes
@@ -317,7 +389,7 @@ export default async function ApiKeysPage({
           had a test-prefixed key to begin with. */}
       {app.promotedAt != null && keys.some((k) => k.keyPrefix.startsWith('rp_test_')) && (
         <Banner tone="info">
-          This application was promoted to production on{' '}
+          This product was promoted to production on{' '}
           {new Date(app.promotedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}. Keys
           minted before then still start with <code>rp_test_</code> and keep working exactly as
           they did: the prefix is a label, not a capability. Mint a{' '}
@@ -326,19 +398,13 @@ export default async function ApiKeysPage({
       )}
 
       <SectionHeader
-        title="API keys"
-        description={
-          <>
-            Server-side credentials for your backend + SDKs. Pass as
-            <code className="mx-1 font-mono text-xs">Authorization: Bearer &lt;key&gt;</code>.
-            Hashed at rest; the raw key is shown <strong>exactly once</strong> when minted.
-          </>
-        }
+        title="Secret API keys"
+        description="For your server. You see a key once, when you create it."
         action={
           <Modal
             modalKey="newKey"
-            title="Mint a new API key"
-            description={`Server-side key for your backend + SDKs (${keyPrefixFor(app.environment)}…, from this application's environment). Shown once at creation.`}
+            title="Create an API key"
+            description={`A secret key for your server. It starts with ${keyPrefixFor(app.environment)} because of this product's environment.`}
             trigger="+ New API key"
           >
             <RevealActionForm action={createKey.bind(null, id)} className="space-y-3">
@@ -356,88 +422,92 @@ export default async function ApiKeysPage({
                 <span className="block text-xs text-[var(--color-muted-fg)]">Internal label, to help you identify the key in this list later.</span>
               </label>
 
-              {/* Scopes and expiry: the API has always accepted both on this
-                  POST, but the panel sent neither, so every panel-minted key
-                  was full-access and never expired. */}
-              <fieldset className="space-y-2">
-                <legend className="text-xs font-medium">Permissions</legend>
-                <label className="flex items-start gap-2 text-sm">
-                  <input type="checkbox" name="fullAccess" value="1" defaultChecked className="mt-0.5" />
-                  <span>
-                    Full access
-                    <span className="block text-xs text-[var(--color-muted-fg)]">
-                      Every standard scope. Fine for a first key; narrow it for a key that only
-                      does one job. Elevated scopes, below, are never included.
+              <MoreOptions
+                form="api-key-create"
+                summary="Permissions, expiry"
+                mustOpen={mintModalOpen && error !== undefined && KEY_MORE_OPTIONS_ERRORS.has(error)}
+              >
+                {/* Scopes and expiry: the API has always accepted both on this
+                    POST, but the panel sent neither, so every panel-minted key
+                    was full-access and never expired. */}
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-medium">Permissions</legend>
+                  <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" name="fullAccess" value="1" defaultChecked className="mt-0.5" />
+                    <span>
+                      Full access
+                      <span className="block text-xs text-[var(--color-muted-fg)]">
+                        Every standard scope. Fine for a first key; narrow it for a key that only
+                        does one job. Elevated scopes, below, are never included.
+                      </span>
                     </span>
+                  </label>
+                  <div className="rounded-md border border-[var(--color-border)] px-3 py-2">
+                    <p className="text-xs text-[var(--color-muted-fg)]">Or pick specific scopes…</p>
+                    <div className="mt-2 space-y-1.5">
+                      {KEY_SCOPES.map((s) => (
+                        <label key={s.value} className="flex items-start gap-2 text-xs">
+                          <input type="checkbox" name="scopes" value={s.value} className="mt-0.5" />
+                          <span>
+                            <span className="font-mono">{s.label}</span>
+                            <span className="block text-[var(--color-muted-fg)]">{s.help}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-xs text-[var(--color-muted-fg)]">
+                      Untick “Full access” above to use this list. Otherwise it is ignored. Leaving
+                      every box clear also mints a full-access key.
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-[var(--color-border)] px-3 py-2">
+                    <p className="text-xs font-medium">Elevated scopes</p>
+                    <p className="mt-0.5 text-xs text-[var(--color-muted-fg)]">
+                      Never part of Full access. Tick one to add it to this key, whichever of the two
+                      choices above you made.
+                    </p>
+                    <div className="mt-2 space-y-1.5">
+                      {ELEVATED_KEY_SCOPES.map((s) => (
+                        <label key={s.value} className="flex items-start gap-2 text-xs">
+                          <input type="checkbox" name="elevatedScopes" value={s.value} className="mt-0.5" />
+                          <span>
+                            <span className="font-mono">{s.label}</span>
+                            <span className="block text-[var(--color-muted-fg)]">{s.help}</span>
+                          </span>
+                        </label>
+                      ))}
+                      <label className="flex items-start gap-2 text-xs">
+                        <input type="checkbox" name="elevatedOnly" value="1" className="mt-0.5" />
+                        <span>
+                          Nothing else
+                          <span className="block text-[var(--color-muted-fg)]">
+                            The key gets only the elevated scopes ticked here, ignoring the choice
+                            above. Use it for the one service that grants credits.
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </fieldset>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">Expires on <span className="font-normal text-[var(--color-muted-fg)]">(optional)</span></span>
+                  <input
+                    type="date"
+                    name="expiresOn"
+                    min={tomorrowIso}
+                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
+                  />
+                  <span className="block text-xs text-[var(--color-muted-fg)]">
+                    The key stops working at the end of this day (UTC). Leave empty for a key that
+                    never expires.
                   </span>
                 </label>
-                <details className="rounded-md border border-[var(--color-border)] px-3 py-2">
-                  <summary className="cursor-pointer text-xs text-[var(--color-muted-fg)]">
-                    Or pick specific scopes…
-                  </summary>
-                  <div className="mt-2 space-y-1.5">
-                    {KEY_SCOPES.map((s) => (
-                      <label key={s.value} className="flex items-start gap-2 text-xs">
-                        <input type="checkbox" name="scopes" value={s.value} className="mt-0.5" />
-                        <span>
-                          <span className="font-mono">{s.label}</span>
-                          <span className="block text-[var(--color-muted-fg)]">{s.help}</span>
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-xs text-[var(--color-muted-fg)]">
-                    Untick “Full access” above to use this list. Otherwise it is ignored. Leaving
-                    every box clear also mints a full-access key.
-                  </p>
-                </details>
-                <div className="rounded-md border border-[var(--color-border)] px-3 py-2">
-                  <p className="text-xs font-medium">Elevated scopes</p>
-                  <p className="mt-0.5 text-xs text-[var(--color-muted-fg)]">
-                    Never part of Full access. Tick one to add it to this key, whichever of the two
-                    choices above you made.
-                  </p>
-                  <div className="mt-2 space-y-1.5">
-                    {ELEVATED_KEY_SCOPES.map((s) => (
-                      <label key={s.value} className="flex items-start gap-2 text-xs">
-                        <input type="checkbox" name="elevatedScopes" value={s.value} className="mt-0.5" />
-                        <span>
-                          <span className="font-mono">{s.label}</span>
-                          <span className="block text-[var(--color-muted-fg)]">{s.help}</span>
-                        </span>
-                      </label>
-                    ))}
-                    <label className="flex items-start gap-2 text-xs">
-                      <input type="checkbox" name="elevatedOnly" value="1" className="mt-0.5" />
-                      <span>
-                        Nothing else
-                        <span className="block text-[var(--color-muted-fg)]">
-                          The key gets only the elevated scopes ticked here, ignoring the choice
-                          above. Use it for the one service that grants credits.
-                        </span>
-                      </span>
-                    </label>
-                  </div>
-                </div>
-              </fieldset>
+              </MoreOptions>
 
-              <label className="block space-y-1">
-                <span className="text-xs font-medium">Expires on <span className="font-normal text-[var(--color-muted-fg)]">(optional)</span></span>
-                <input
-                  type="date"
-                  name="expiresOn"
-                  min={tomorrowIso}
-                  className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
-                />
-                <span className="block text-xs text-[var(--color-muted-fg)]">
-                  The key stops working at the end of this day (UTC). Leave empty for a key that
-                  never expires.
-                </span>
-              </label>
-
-              <SubmitButton pendingLabel="Minting key…">Mint key</SubmitButton>
+              <SubmitButton pendingLabel="Creating key…">Create key</SubmitButton>
               <p className="text-xs text-[var(--color-muted-fg)]">
-                You'll see the key once, right after you mint it, so copy it then. Rekey keeps only a one-way fingerprint of it.
+                You see the key once, right after you create it, so copy it then. Rekey keeps only a hash of it.
               </p>
             </RevealActionForm>
           </Modal>
@@ -446,9 +516,10 @@ export default async function ApiKeysPage({
 
       {keys.length === 0 ? (
         <EmptyState
-          title="No active keys yet"
-          description="Your backend uses a secret key to call Rekey."
-          action={<EmptyStateCreate modalKey="newKey">Mint API key</EmptyStateCreate>}
+          icon={<Icon name="key" size={24} />}
+          title="No API keys yet"
+          description="Your server needs a secret API key to call Rekey."
+          action={<EmptyStateCreate modalKey="newKey">Create API key</EmptyStateCreate>}
         />
       ) : (
         <Table minWidth="min-w-[52rem]">
@@ -502,7 +573,7 @@ export default async function ApiKeysPage({
                     <TypedConfirmButton
                       expected={k.name}
                       title={`Revoke API key "${k.name}"?`}
-                      description="Any code using this key will immediately stop working. Re-issue is a 30-second flow but the new key has to be deployed everywhere it's used. This cannot be undone."
+                      description="Rekey refuses every request made with this key from now on. This cannot be undone: create a new key and deploy it everywhere the old one is used."
                       triggerLabel="Revoke"
                       confirmLabel="Revoke key"
                     />

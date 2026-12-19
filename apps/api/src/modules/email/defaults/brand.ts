@@ -28,10 +28,13 @@ export interface EmailBrand {
 
 export const NEUTRAL_ACCENT = '#18181b';
 
+/** The panel's ember, so mail from Rekey looks like the panel it came from. */
+const SYSTEM_ACCENT = '#c2410c';
+
 export const SYSTEM_BRAND: EmailBrand = {
   name: 'Rekey',
   logoUrl: null,
-  accent: NEUTRAL_ACCENT,
+  accent: SYSTEM_ACCENT,
   supportEmail: null,
   supportUrl: null,
   attribution: false,

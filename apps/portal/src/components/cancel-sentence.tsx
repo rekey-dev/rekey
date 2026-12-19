@@ -27,7 +27,7 @@ export function CancelSentence({
         <a className={linkClassName} href={manageHref}>
           your account
         </a>
-        ; canceling stops the next renewal.
+        ; cancelling stops the next renewal.
       </>
     );
   }
@@ -38,7 +38,7 @@ export function CancelSentence({
         <a className={linkClassName} href={supportUrl}>
           {merchantName} support
         </a>
-        ; canceling stops the next renewal.
+        ; cancelling stops the next renewal.
       </>
     );
   }
@@ -49,9 +49,9 @@ export function CancelSentence({
         <a className={`${linkClassName} [overflow-wrap:anywhere]`} href={`mailto:${supportEmail}`}>
           {supportEmail}
         </a>
-        ; canceling stops the next renewal.
+        ; cancelling stops the next renewal.
       </>
     );
   }
-  return <>You can cancel any time from your {merchantName} account; canceling stops the next renewal.</>;
+  return <>You can cancel any time from your {merchantName} account; cancelling stops the next renewal.</>;
 }

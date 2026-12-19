@@ -38,7 +38,7 @@ export function RetentionGrid({
               Signed up
             </th>
             <th scope="col" className="px-2 py-1 text-right font-medium">
-              Users
+              Customers
             </th>
             {Array.from({ length: weeks }, (_, k) => (
               <th key={k} scope="col" className="px-1 py-1 text-center font-medium">

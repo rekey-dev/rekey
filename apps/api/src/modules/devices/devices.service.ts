@@ -30,7 +30,7 @@
  */
 
 import type { Device, DeviceStatus, Prisma } from '@prisma/client';
-import { DEVICE_LIMIT_FEATURE_KEY } from '@rekey.dev/shared-types';
+import { AuthConfigSchema, DEVICE_LIMIT_FEATURE_KEY } from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { recordSecurityEvent } from '../../lib/security-events.js';
@@ -205,6 +205,49 @@ export const devicesService = {
   },
 
   /**
+   * Release the ACTIVE devices an end-user holds beyond `limit`, when the
+   * Application's `authConfig.deviceOverLimit` says to.
+   *
+   * `touch` never admits a device past the limit, so a count above it means
+   * the limit came down: a downgrade, a subscription that ended, a plan
+   * edit. Run from `touch` and `preflight` rather than from each of those
+   * causes, so it holds whatever lowered the limit, the next time any of the
+   * end-user's devices signs in or refreshes. A released device's access
+   * tokens stop at once (see `release`).
+   *
+   * Ordered by `firstSeenAt`, which no sign-in moves, so the answer does not
+   * depend on which device happened to ask.
+   */
+  async releaseSurplus(applicationId: string, endUserId: string, limit: number): Promise<void> {
+    const where = { applicationId, endUserId, status: 'ACTIVE' as const };
+    const surplus = (await prisma.device.count({ where })) - limit;
+    if (surplus <= 0) return;
+    const app = await prisma.application.findUnique({ where: { id: applicationId }, select: { authConfig: true } });
+    const policy = AuthConfigSchema.parse(app?.authConfig ?? {}).deviceOverLimit;
+    if (policy === 'keep') return;
+    const devices = await prisma.device.findMany({
+      where,
+      orderBy: [{ firstSeenAt: policy === 'release_oldest' ? 'asc' : 'desc' }, { id: 'asc' }],
+      take: surplus,
+      select: { id: true },
+    });
+    for (const { id } of devices) {
+      // A device blocked or released since the read is no longer surplus.
+      await this.release({
+        applicationId,
+        endUserId,
+        deviceId: id,
+        actor: { type: 'system', id: null },
+        unlessWithin: limit,
+      }).catch(
+        (err: unknown) => {
+          if (!(err instanceof RekeyError)) throw err;
+        },
+      );
+    }
+  },
+
+  /**
    * Register or refresh a device for an end-user, enforcing the limit.
    *
    * - Known + ACTIVE → refresh `lastSeenAt` / `lastSeenIp` / `label`. Never
@@ -221,6 +264,7 @@ export const devicesService = {
    */
   async touch(input: TouchDeviceInput): Promise<TouchDeviceOutcome> {
     const limit = await this.maxDevicesFor(input.applicationId, input.endUserId);
+    if (limit !== null) await this.releaseSurplus(input.applicationId, input.endUserId, limit);
     const now = new Date();
     const ip = input.ip ? input.ip.slice(0, 64) : null;
     const label = input.label === undefined ? undefined : input.label?.slice(0, 120) ?? null;
@@ -321,7 +365,9 @@ export const devicesService = {
   },
 
   /**
-   * Would `touch` with this input be refused, and why? Nothing is written.
+   * Would `touch` with this input be refused, and why? Nothing is written
+   * for the device that asks; devices held over a lowered limit may be
+   * released first (`releaseSurplus`), as `touch` would.
    *
    * For the refresh flow, which has to make the device DECISION before it
    * spends the presented token (a refusal must not cost the client its
@@ -337,6 +383,7 @@ export const devicesService = {
    */
   async preflight(input: TouchDeviceInput): Promise<PreflightDeviceOutcome> {
     const limit = await this.maxDevicesFor(input.applicationId, input.endUserId);
+    if (limit !== null) await this.releaseSurplus(input.applicationId, input.endUserId, limit);
     const ip = input.ip ? input.ip.slice(0, 64) : null;
 
     const outcome = await prisma.$transaction(async (tx) => {
@@ -424,9 +471,17 @@ export const devicesService = {
      * Who asked. `server` is the customer's own backend on a secret key
      * (`id` is the API key id); it is recorded as an operator-side action
      * because the end-user did not do it, and a support tool releasing a
-     * device must not read as the user releasing it.
+     * device must not read as the user releasing it. `system` is Rekey itself
+     * releasing a device over the limit (`releaseSurplus`).
      */
-    actor: { type: 'end_user' | 'operator' | 'server'; id: string | null };
+    actor: { type: 'end_user' | 'operator' | 'server' | 'system'; id: string | null };
+    /**
+     * Leave the device alone when the ACTIVE count, read under the lock, is
+     * already at or below this. `releaseSurplus` picks its devices before
+     * any lock is held, so two of them running at once would otherwise
+     * each release their own share and leave the end-user below the limit.
+     */
+    unlessWithin?: number;
   }): Promise<{ device: Device; sessionsRevoked: number }> {
     const found = await this.get(args.applicationId, args.endUserId, args.deviceId);
     const now = new Date();
@@ -444,6 +499,14 @@ export const devicesService = {
       }
       if (current.status === 'RELEASED') {
         return { device: current, sessionsRevoked: 0, changed: false, deliveryIds: [] };
+      }
+      if (args.unlessWithin !== undefined) {
+        const active = await tx.device.count({
+          where: { applicationId: args.applicationId, endUserId: args.endUserId, status: 'ACTIVE' },
+        });
+        if (active <= args.unlessWithin) {
+          return { device: current, sessionsRevoked: 0, changed: false, deliveryIds: [] };
+        }
       }
       const device = await tx.device.update({
         where: { id: current.id },

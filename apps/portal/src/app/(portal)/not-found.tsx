@@ -20,12 +20,9 @@ export default function NotFound(): React.JSX.Element {
   return (
     <div className="mx-auto max-w-md px-5 pt-20 pb-10">
       <Card className="text-center">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">
-          This billing portal isn&apos;t available
-        </h1>
+        <h1 className="portal-title">This page isn&apos;t available</h1>
         <p className="mt-3 text-sm text-[var(--color-muted-fg)]">
-          The link you followed doesn&apos;t open a billing portal. Check that you copied the
-          whole address, or ask the business you bought from to send you a working link.
+          Check that you copied the whole address, or ask the business you bought from for a working link.
         </p>
       </Card>
       <p className="mt-8 text-center text-xs text-[var(--color-muted-fg)]">Powered by Rekey</p>

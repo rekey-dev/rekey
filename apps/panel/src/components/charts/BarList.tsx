@@ -67,7 +67,7 @@ export function BarList({
           </span>
           <span className="relative shrink-0 text-xs tabular-nums text-[var(--color-muted-fg)]">
             {r.count === null ? (
-              <span title="Fewer than 5. Exact small counts need end-user read access.">fewer than 5</span>
+              <span title="Fewer than 5. Exact small counts need read access to customers.">fewer than 5</span>
             ) : (
               <>
                 <span className="text-[var(--color-fg)]" title={formatExact(r.count)}>

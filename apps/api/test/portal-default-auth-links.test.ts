@@ -101,7 +101,7 @@ describe('hosted portal as the default auth-link destination', () => {
     expect(refused.statusCode).toBe(409);
     const error = refused.json().error as { code: string; fix: string };
     expect(error.code).toBe('EMAIL_VERIFICATION_URL_REQUIRED');
-    expect(error.fix).toMatch(/Application URL/);
+    expect(error.fix).toMatch(/Product URL/);
     expect(error.fix).toMatch(/hosted portal/);
   });
 

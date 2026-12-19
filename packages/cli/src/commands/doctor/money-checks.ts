@@ -25,7 +25,7 @@ export interface UnappliedPaymentRow {
   refundedAmount: number;
 }
 
-const PROVIDERS_PANEL = 'Panel, Application, Billing, Setup, Providers, Edit';
+const PROVIDERS_PANEL = 'Panel → your product → Settings → Billing setup → Providers → Edit';
 
 function selling(plans: readonly PlanDto[]): PlanDto[] {
   return plans.filter((plan) => plan.active);
@@ -217,7 +217,7 @@ export function unappliedPaymentsCheck(applicationId: string, open: readonly Una
     status: 'warn',
     message: `${plural(total, 'open unapplied payment')}, net of refunds${counted} ${held}`,
     fix:
-      'A buyer paid for something they did not receive. Resolve each in Panel, Application, Billing, Unapplied payments: refund it, grant what was paid for, or dismiss it. ' +
+      'A buyer paid for something they did not receive. Resolve each in Panel → your product → Payments → Unapplied: refund it, grant what was paid for, or dismiss it. ' +
       `GET /api/v1/tenant/applications/${applicationId}/unapplied-payments?status=OPEN lists them, oldest first.`,
   };
 }

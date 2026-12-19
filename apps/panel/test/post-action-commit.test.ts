@@ -49,6 +49,9 @@ const NOTHING_TO_REFRESH: Record<string, string> = {
   // needs and writes nothing the operator sees. The finishing action redirects.
   'startRegistration': 'passkey registration options',
   'startPasskeyLogin': 'passkey sign-in options',
+  // The first half of an installer upload: returns the address the browser
+  // sends the file to. Adding the file, which finishes it, revalidates.
+  'startReleaseUpload': 'installer upload address',
 };
 
 describe('rule 1: every Server Action re-renders the page', () => {

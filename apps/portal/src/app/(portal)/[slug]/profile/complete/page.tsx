@@ -33,8 +33,8 @@ export default async function CompleteProfilePage({
   const asked = fields.filter((f) => f.writableBy === 'user');
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Finish setting up your account</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Finish setting up your account</h1>
       <p className="text-sm text-[var(--color-muted-fg)]">{PROFILE_COMPLETE_INTRO}</p>
       <ProfileQuestionsForm
         fields={asked}

@@ -50,7 +50,7 @@ export async function GET(
     status: 200,
     headers: {
       'content-type': 'application/json; charset=utf-8',
-      'content-disposition': `attachment; filename="end-user-${euid}-export.json"`,
+      'content-disposition': `attachment; filename="customer-${euid}-export.json"`,
       'cache-control': 'no-store',
     },
   });

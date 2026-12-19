@@ -188,7 +188,7 @@ export async function tenantSupportCaseRoutes(app: FastifyInstance): Promise<voi
   app.post(
     '/:id/end-users/:euid/support',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'support-mode.manage', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],
@@ -255,7 +255,7 @@ export async function tenantSupportCaseRoutes(app: FastifyInstance): Promise<voi
   app.patch(
     '/:id/end-users/:euid/support',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'support-mode.manage', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],
@@ -308,7 +308,7 @@ export async function tenantSupportCaseRoutes(app: FastifyInstance): Promise<voi
   app.post(
     '/:id/end-users/:euid/support/end',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'support-mode.manage', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],
@@ -337,7 +337,9 @@ export async function tenantSupportCaseRoutes(app: FastifyInstance): Promise<voi
   app.post(
     '/:id/end-users/:euid/support/notes',
     {
-      config: { access: { scope: 'end-users:write' } },
+      // The note is the written record, so a support grant is not asked for a
+      // separate reason here even where the Application requires one.
+      config: { supportAction: 'support-mode.manage', supportReason: 'exempt', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],
@@ -346,7 +348,9 @@ export async function tenantSupportCaseRoutes(app: FastifyInstance): Promise<voi
           'Requires **write** access to this Application. Notes are operator-only and append-only: ' +
           'there is no route to edit or delete one. A note is never sent to the end-user, in a ' +
           'webhook, in a security event or in the data export, and writes no webhook or security ' +
-          "event itself. Erasing or deleting the end-user deletes their cases' notes.",
+          "event itself. Erasing or deleting the end-user deletes their cases' notes. A support grant " +
+          'needs no `X-Rekey-Support-Reason` here, even where the Application requires a reason: the ' +
+          'note is the record.',
         params: PARAMS_SCHEMA,
         body: {
           type: 'object',

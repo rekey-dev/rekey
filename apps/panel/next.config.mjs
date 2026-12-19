@@ -40,6 +40,9 @@ const nextConfig = {
   // workspace runtime helpers Just Works.
   transpilePackages: ['@rekey.dev/shared-types'],
   reactStrictMode: true,
+  // Next's dev badge covers the account menu bottom-left and the save bar
+  // bottom-right. Build and runtime errors still open the overlay without it.
+  devIndicators: false,
   poweredByHeader: false,
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];

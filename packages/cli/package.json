@@ -1,11 +1,11 @@
 {
   "name": "@rekey.dev/cli",
-  "version": "2.4.0",
+  "version": "3.0.0",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
   },
-  "description": "Rekey command-line interface \u2014 designed for both human developers and AI agents.",
+  "description": "Rekey command-line interface — designed for both human developers and AI agents.",
   "type": "module",
   "bin": {
     "rekey": "./dist/index.js"

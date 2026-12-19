@@ -41,7 +41,7 @@ export function OAuthPortalOption({
       {singleCallbackHost && (
         <p className="text-xs text-[var(--color-muted-fg)]">
           A {providerLabel} OAuth App allows a single callback host, and this page holds one {providerLabel} app per
-          Application, so the portal would need a second OAuth App that Rekey cannot store yet. Keep this off unless
+          product, so the portal would need a second OAuth App that Rekey cannot store yet. Keep this off unless
           this OAuth App calls back to the portal.
         </p>
       )}

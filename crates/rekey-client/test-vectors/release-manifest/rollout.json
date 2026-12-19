@@ -1,0 +1,61 @@
+{
+  "description": "A staged rollout: 1.4.0 is offered to everyone and 1.5.0 to installs whose bucket is below 25. The floor 1.5.0 sets counts only inside the rollout.",
+  "document": {
+    "type": "rekey.release-manifest",
+    "v": 1,
+    "applicationId": "app_vector",
+    "channel": "latest",
+    "platform": "windows",
+    "issuedAt": "2026-12-13T10:00:00.000Z",
+    "version": "1.4.0",
+    "releaseDate": "2026-12-10T09:00:00.000Z",
+    "minimumVersion": "1.2.0",
+    "files": [
+      {
+        "arch": "arm64",
+        "format": "exe",
+        "fileName": "MyApp-Setup-1.4.0-arm64.exe",
+        "size": 81234567,
+        "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      },
+      {
+        "arch": "x64",
+        "format": "exe",
+        "fileName": "My App-Setup-1.4.0.exe",
+        "size": 81234567,
+        "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      },
+      {
+        "arch": "x64",
+        "format": "msi",
+        "fileName": "MyApp-1.4.0.msi",
+        "size": 80000001,
+        "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+      }
+    ],
+    "rollout": {
+      "version": "1.5.0",
+      "releaseDate": "2026-12-12T09:00:00.000Z",
+      "minimumVersion": "1.4.0",
+      "files": [
+        {
+          "arch": "x64",
+          "format": "exe",
+          "fileName": "MyApp-Setup-1.5.0.exe",
+          "size": 81234567,
+          "sha512": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+        }
+      ],
+      "rolloutPercentage": 25
+    },
+    "kid": "Crx_ePCnJ-KhdBMHA6qB0MmFaBpkwrOka-6A0qgPR50",
+    "sig": {
+      "ed25519": "S9U72tSzqwo-TWI1oODQFbtSvA9b3a9HhMEFq-9pfnJuBJeMrF9iNJHH3V03nVVfO5ocI_O7ZF3Lmh4A9Zu3DA",
+      "mlDsa65": "1f1RPF15qBhxP1J1FPplZ993cnovy6KjCQl8kRHFVoSIq2y9J6QqoE-u-LtxNYarjeZpXqPJLDrPp910kQiIlZuu5Dc1DZVk6g2OfT1vmev5C3T6a7YDqkCZPDK-cKJ4W_CDjKjdGWbPFno1rqCPeWSJ6mGPosDheOREPxFU-OroDhcu94ScKhRBcQXEjRcOaah6MUPadSFcltu0Mb9XNha4Nb-bdlVpAhf3SABzOmxQWqWMvazOOw0UgIalrX4ZGWqdLWShHRU6XlNaHSCK-OXWv-kXo4-ybSFoyoIvbwqDGpNIf4hdcopmWLsYQljP3NZHxRIMiBHf-WkVG_SVaiLMQ6okY9Hgr338B5lE6SQBkEfgIXBMnC4NkjOxHLEmT1g_m3w8ORCxSU_lsJmZcCLKzmbQDQhYtWnWI1lJdDkp0XEvg1D2h5eX2oRB5B_vO42cc0oOzp5OSe7lpUnBmUF9jA2wqTEquTEQ9eRr5AuudNpcy-JOcNhfM3ZNKpDKHYkbexH6eV5sDYNNa5m6xAyvUC_PhZdL1cSpxCR6v6-UNo9Ou2qPGBuYHAY4vXFh3eoRs_iY8U6dCGuTt0Y2D8SC6J_hZbRFdHvCKGtiC2vwLrxbpDQs6BSvDCfLqhyedhPwwpH8Fndn2l6fl03wVqUaZHlOOoihd1nSzX8nF9xOOSm9ZColUjT8PpwoxPvT8RGJyLoSyv3zSwDCoqYyIyf0aLxETHknwX-KC7CKylGE6tn5JPdKDPjC7HO3aNJG8ESG5MkLJ5nWikR0MOB97p6wFiWXOqKPFhZTIJMuYXLIEaDyHhPLd7UFEPAPRkBaayJxVRxo0gXcExfUKxLLksAfcMJLedcjMY8eKVs6VTUnouYqlOw8GIo1bLK4oaGwGQS-rG9twGHDosL0EQSHRwVxWmPCj8q6NmIJrNV85nuK6RPxzon82ImKFtLflL4xvElIxG4Jpz2Lh5GK3p2G9GO9Hs4cozId44JmCMH2bQ_UT5rYEAtQVIO8aCixE7IPSCaMSqkuNGUAVUPFkU5FHdEURapjysKG1rRb8_QZBLr4xWluog5wnUVk4IhIEC0VT9Zhz7xTAqKihtFuGnSY4rT3eGa6vr2LU35K0llzMCSHVGGCWr0m5bqlWOOwoI_On5iSHu2clHcpkmCbra6nBlfKqmgLaDhAbAHnN3jqpy0YL6QB12Nay4xLwpuzcwnPIetiE3M5A26yfA17WiZ-dVfUNd3r2rIlzYY4h_OAlnwUxHmlJcmbP328lN905ex73VkRbsnkoZ1lBYKsDbRxaiiL5xHpeNbBEbR02wY0x7WvDbzN7hGmubBHpLm3rhE3drmoWanmLxuadhvUY41fhl8M019AU4XRkqWion6Gfrpy1QxAOhR6wZX7wcXDx9SJasNWtUWd_lCbo3trVZRdXgn4ukia_mYySNT9mn8B5SSdo7nS_IbovRe6Zl7LD99o25bJBcD1g1Lpuy4BfAzpEqa7q-93GX7SYnq1TkMcsJM6Uq3EVkxpPmuG8TUXp9L1kARRHTS7aSlJzcu4AzWGsWaBDlMfmAKsTgz70XcALPQn2LMK88TCgbjE_AjRJ2zbMwQWDVBFUKea4YBQ8lYjSmatxvK4Lu1AQrzLa_nisp_qIhrNw8yOnVOaEauNt0TQKFaVTibZ0dvq-2YiAcXPBPGSho95PAU67jI0EmabSGwPUOu5AVSKXSI5DYcmItvbxbsmnNUgjlPifgysMj9cnAVlHm-7pIoBKrgSgan_0-L_niclqDc1c5rjU7jT2lf1otYdgP7nwoMvSi5ZfOqn2NvBeEtcL6xl_m1DuyIKERaYluBdFisQP49zKNdxEKHpaOslAD9Zik1dMrXmjMa6C1K5SQzA7xz8ZaIrzarzjh5ZtZbX7yaP2tCw1g5jF82fW9TCMmRvjJiwFxdAiyLrI68WgzCY50hssztIUeaIllKn_lQkhXTnS-p1JX1877Ez9LlCntqSmqWY6d7u7buk1bAErOOjakJVJeZ_lrO5iyw0W27YzPgBfdNbQ2PAd0Aplt6N_25NT4dSsL2LXoQUhpiZNzGYZ1y_egGFCUsQ1GkPTCy2O0RG2GFxO3n4VHwC-Xt4qdlxv2mzB6Ehady723ocUtXCdsNJgz20kuyWBFdc9-H8UkiyLHLxc3N9wroL1giR0wv9RFzqksdUauJrush3O2yuMSZtxpPjZzsjC1WDRtQdxtPkuQbEUH7CmobIcy6ryZQCKpJTsDE1f5TVcwYE7AtC1PeSEboCNaZpZMXM7uSlekrCtb9tK7uqsiVFx1dp8LphVKicwVPAQ03MlGVUR6Vay2jfast04nFVQHzGfXsnOKk_Q5OPyWPgqM5hhXEr1WfPoMGCUrz2AQON2fL0sn5pprVIyUzh9p03ek_6dCr7-P4XaGE4_kkmFgWTntikn_sQBc3IObzyL6hq3scVGD82nddeFztno-VwrbGLFyMVETSLxPTUmqt4yFVzvA0mCX4AYgqJ1rJ7zjwoIS28iQtWWRcaeYJFhuQMec6Y3UF81ykmY6B0LaiOZ03f4858qVLoN8iiTGtc2TwLmkGdZoaiiJuJjUKr0j1rOHZlHVvMC2BP-_oD0M27LM_8y2PQKWHGO9bhA47F3IpNSQK88K8Hz9sAElauiCQlbg8bc__-O1FK0xaPITT33AOWupYMG1d4c0he9Q4fpPWQbQhEALRIr4K3fSmt2EoeGIKkCR_aw8KQfOfV4EL_tnn3AVuQSeEqZplvdhSr6HekpzjPqZ2yl4YfFrlU5TJ8KuuY4kriL5ppH2HFvrtacB0phvjqr8oyYG6K_dEcMbroxAJKaIZ4pkXMF_dUP-SUV73A9w32D_QULkw6y24LtVRG8-ukiLqQLc8UvvhT4-sTtHAsRP7vDLpq9nIakk2wKRVGd2WIuIsokQreMXtiWs7VDjX_rXNlqERT2wPUMUh9LHSHYfuAoZefGLXm8RjXprlLmfuhHrsB7fjU8hXM9_UPQ8up1_h9UAq3FA822hDDu0RQvyTUk2HLKy8zqbk8GxwjB5n6CDmJW6jvg922oy5enEYxp9-byuKLmlhjXpUTdh6irheiC3-cXqCKW2K3Dx14Ogtp5ti0OIcteijWVdYwWvldp3JCY8IaLHwQBXEGt-6B5nTqjZQEfj7aR9XIrfNcLsa8AcoCqtOz_3XOCVcL5cQsfSQILvGjRtPTujxpRj09CoztABFqCzo0tFoJ0b74wF6xroYv4hsi6REQEBH2t1a_zoSTL9tqlV2YN0At3-qq1O4b3VYleCRxvvSSrut44HOkqKoFJyKsgHZFOVVDtCLchsFH3n8G8339h5kYQWgS1HiJgvi5msDCK-7BHCLvw3wxEK-uCbRNw2e_qRMqHWEBg5f0YgwVkAJtZXiZmY5VpLropVnn8zbq2Z6oBlL_bN_M1dOLygq_TLHeDXg27CYfn0BeJNwx9LOj6RbkFtZbVFNhIXBzRL9ZO-mBGpx38FUBec873wvgKE6E5zpRIeSMuzx68k9HLNBz26Cti42MVOIq6TFVEVKSLT1itCelsZvBU_rrGnqEMioCCirY592X8HfzO863-7M13sy3KCEi-2_TT9rjU9roU5WIlpRuFY0xvIxz45n8gdR3r9nN6g3B4vrJ78LqeCq2MZbn4SWaTRPBMPD6joPvJE3nkTk0H7fooAns-oySnjNdM89qJRkrGrbEqRbubQVuY-4uGgPv_HhlmemzdrsNiA5E-_tpTXBmlRZGy0t3sHCSxDlYiM_VD3w94Hcq9CCFAzdq0MAilQ2eS2oIsZx9NxDxKg06hszuekjmT5maOlx8XO9jXhXTbthB9AzRnzVJ7fSwwRfehWVhGpF9Fb8sbjk6Q9msBoAk7dXOVOZeMU3dxlF7nClRRD5uc5xZqKNw76xMRAhOIfHf4IlpzVW96o90EccR9jjtrCgD1blmRgNk1V18XWt4h-CMhwtPYdIjxzr0dSBj4JhtzEKJvza4O47FoHHHei2O_cVPd7be4A6Mbo93AV5nWkMoHSi_4OxNTVtX-MjDhp29KxvoiHHuBT1bXBrq1AgdIwuUVUTtoBS_quetdpMIOgHeBJGYGTAhzGzK2yjsL941mMAChsGprELNInQkmrQB7Rgqtu5jwF_-54vNGFn9v3bTS1AZXvpc_TlszLV9CDp7ys2mDpfF39jB-VN2_TxiLGUt-hGoJx0S5-N7RdUrQoGUaPH--OBfVZ72QgJesdTLyrO853SbP1aRWPhdh5DGJ0tos_rx4j2LMwp6vCn28wpgl6RsFSnol9K9_1ris3pyaUKbxw2CHqX0eB0jQFV2ugEFCTpKe4wkcYa9wtrbCDRocc0POUp5ssPxDFNZerLd6QAAAAAAAAAAAAAAAAAAAAAABQwTGB8m"
+    }
+  },
+  "expected": {
+    "dual": true,
+    "ed25519": true
+  }
+}

@@ -105,6 +105,8 @@ import {
   EndUserLicenseDtoSchema,
   FeatureCheckDtoSchema,
   LicenseVerifyResultDtoSchema,
+  LicenseRefreshResultDtoSchema,
+  LicenseFileKeySetDtoSchema,
   DeviceDtoSchema,
   EndUserDeviceDtoSchema,
   LicenseActivationDtoSchema,
@@ -411,6 +413,14 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
       tenantId: { type: 'string' },
       tenantName: { type: 'string' },
       role: { type: 'string', enum: ['OWNER', 'ADMIN', 'MEMBER'] },
+      kind: {
+        type: 'string',
+        enum: ['STANDARD', 'SUPPORT'],
+        description:
+          'SUPPORT: the membership is for the support portal only. The operator panel and API ' +
+          'refuse it with 403 `SUPPORT_PORTAL_ONLY` outside its own account and its Applications, ' +
+          'so send such a session to its support portal. Always a MEMBER.',
+      },
       scopes: {
         type: 'array',
         nullable: true,
@@ -420,7 +430,7 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
           'unrestricted. OWNER and ADMIN are always null. Drive navigation from this.',
       },
     },
-    required: ['tenantId', 'tenantName', 'role', 'scopes'],
+    required: ['tenantId', 'tenantName', 'role', 'kind', 'scopes'],
   },
 
   /**
@@ -457,6 +467,14 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
       email: { type: 'string', format: 'email' },
       name: { type: 'string', nullable: true },
       role: { type: 'string', enum: ['OWNER', 'ADMIN', 'MEMBER'] },
+      kind: {
+        type: 'string',
+        enum: ['STANDARD', 'SUPPORT'],
+        description:
+          'STANDARD: a member of the workspace. SUPPORT: a support agent, who works in the support ' +
+          'portal only, is always a MEMBER and holds only the support levels. Convert with ' +
+          '`PUT /tenant/workspace/members/:id/kind`.',
+      },
       joinedAt: { type: 'string', format: 'date-time' },
       grants: { type: 'array', items: { $ref: 'MemberGrant#' } },
       scopes: {
@@ -466,10 +484,17 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
         description:
           'The member\'s scopes as stored, or null when unrestricted. Only meaningful on a MEMBER.',
       },
+      hasSecondFactor: {
+        type: 'boolean',
+        description:
+          'The account has an authenticator app or a passkey: what an Application\'s support portal ' +
+          'asks of a support level when it requires two-factor. OWNER/ADMIN callers only.',
+      },
     },
-    // `grants` and `scopes` are present for OWNER/ADMIN callers only. A MEMBER
-    // listing the roster gets the people, not their permissions.
-    required: ['membershipId', 'tenantUserId', 'email', 'role', 'joinedAt'],
+    // `grants`, `scopes` and `hasSecondFactor` are present for OWNER/ADMIN
+    // callers only. A MEMBER listing the roster gets the people, not their
+    // permissions or their account security.
+    required: ['membershipId', 'tenantUserId', 'email', 'role', 'kind', 'joinedAt'],
   },
 
   /**
@@ -485,6 +510,16 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
       id: { type: 'string' },
       email: { type: 'string', format: 'email' },
       role: { type: 'string', enum: ['OWNER', 'ADMIN', 'MEMBER'] },
+      kind: {
+        type: 'string',
+        enum: ['STANDARD', 'SUPPORT'],
+        description:
+          'The kind of membership the invitation creates for someone not yet in the workspace. ' +
+          'SUPPORT invites a support agent: decided when the invitation is sent (role MEMBER, at ' +
+          'least one app grant, every one a support level) and not changed by a resend, even one ' +
+          'that clears the grants. Someone already in the workspace when they accept keeps the ' +
+          'kind they have.',
+      },
       expiresAt: { type: 'string', format: 'date-time' },
       createdAt: { type: 'string', format: 'date-time' },
       invitedById: { type: 'string' },
@@ -500,13 +535,13 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
           type: 'object',
           properties: {
             applicationId: { type: 'string' },
-            role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER'] },
+            role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER', 'APP_SUPPORT', 'APP_SUPPORT_SENIOR'] },
           },
           required: ['applicationId', 'role'],
         },
       },
     },
-    required: ['id', 'email', 'role', 'expiresAt', 'createdAt', 'invitedById', 'status', 'appGrants'],
+    required: ['id', 'email', 'role', 'kind', 'expiresAt', 'createdAt', 'invitedById', 'status', 'appGrants'],
   },
 
   /**
@@ -673,6 +708,14 @@ const HAND_WRITTEN_COMPONENTS: Record<string, JsonSchema> = {
         description:
           'The contact at this address, if they joined any list: each membership with its consent ' +
           'proof (version, the exact text, time, network prefix) and every submission. Empty when none.',
+        items: { type: 'object' },
+      },
+      appDataDocuments: {
+        type: 'array',
+        description:
+          'App data documents this user owns (collections with owner scope `user`), most recently ' +
+          'changed first: `id`, `collection`, `data`, `version`, `createdAt`, `updatedAt`. Documents ' +
+          'their organizations own are left out. Capped at 1000; `notes` says when the cap was hit.',
         items: { type: 'object' },
       },
     },
@@ -922,6 +965,8 @@ const ZOD_COMPONENTS: Record<string, z.ZodTypeAny> = {
   License: LicenseDtoSchema,
   EndUserLicense: EndUserLicenseDtoSchema,
   LicenseVerifyResult: LicenseVerifyResultDtoSchema,
+  LicenseRefreshResult: LicenseRefreshResultDtoSchema,
+  LicenseFileKeySet: LicenseFileKeySetDtoSchema,
 
   Device: DeviceDtoSchema,
   EndUserDevice: EndUserDeviceDtoSchema,

@@ -26,8 +26,38 @@
  * route ships without one. Method inference is not an option:
  * `POST …/email-templates/:eventKey/preview` is a read.
  *
- * Nothing here enforces anything yet. This is the classification (WS2). The
- * gate that reads it is WS3, and it will read exactly these declarations.
+ * ## What reads it
+ *
+ * This file holds the declarations and the table. The gates live elsewhere
+ * and read exactly these declarations off the route the router matched:
+ *
+ *   - `applicationAccess` (`lib/access-context.ts`, reached through
+ *     `ensureAppAccess`) refuses a caller whose effective scopes on the
+ *     Application lack a declared `{ scope }`, with 403 `SCOPE_INSUFFICIENT`.
+ *   - `requireOperatorAuth` (`middleware/operator-auth.ts`) refuses a
+ *     personal access token that does not hold a declared `{ scope }`.
+ *   - `refuseSupportMembership` (`lib/support-membership.ts`) reads
+ *     `supportSurface`, below.
+ *
+ * `floor`, `open` and `project` gate nothing by themselves: a floor route is
+ * held by its own role preHandler, and the other two shape their result in
+ * the handler. They are declared so that every route says which it is.
+ *
+ * ## What a support membership reaches
+ *
+ * A second, separate declaration: `config.supportSurface: 'self'`. A
+ * membership of kind SUPPORT was added to help customers in the support
+ * portal, so on a browser session it reaches two things only: routes under
+ * one Application (`/api/v1/tenant/applications/:id/...`, where
+ * `lib/support-access.ts` decides action by action), and routes that carry
+ * this tag, which are the ones about the caller's own account and finding
+ * their portal. Every other route refuses it with 403 `SUPPORT_PORTAL_ONLY`,
+ * and so does one nobody has tagged yet: a new route is closed to support
+ * memberships until someone tags it AND adds it to the list pinned in
+ * `test/route-access-completeness.test.ts`. The gate is
+ * `lib/support-membership.ts`. It reads the tag and the registered route
+ * pattern, never the request URL, so it cannot disagree with the router about
+ * which route a request reached.
  */
 
 import type { FastifyInstance, HTTPMethods } from 'fastify';
@@ -42,6 +72,12 @@ export type RouteAccess =
 declare module 'fastify' {
   interface FastifyContextConfig {
     access?: RouteAccess;
+    /**
+     * `'self'` opens this route to a membership of kind SUPPORT: the caller's
+     * own account, or finding their support portal. Absent on every other
+     * route, which such a membership cannot call. See the file header.
+     */
+    supportSurface?: 'self';
   }
 }
 
@@ -49,6 +85,9 @@ export interface RouteAccessEntry {
   method: HTTPMethods | HTTPMethods[];
   url: string;
   access: RouteAccess | undefined;
+  supportSurface: 'self' | undefined;
+  /** `config.supportReason` (`lib/app-access.ts`): a support action that needs no reason. */
+  supportReason: 'exempt' | undefined;
 }
 
 /**
@@ -64,6 +103,7 @@ export const ACCESS_DECLARED_PREFIXES = [
   '/api/v1/tenant/applications',
   '/api/v1/tenant/workspace',
   '/api/v1/tenant/security-events',
+  '/api/v1/tenant/support-portal',
 ] as const;
 
 /**
@@ -75,7 +115,13 @@ export function collectRouteAccess(app: FastifyInstance): void {
   const table: RouteAccessEntry[] = [];
   app.decorate('routeAccess', table);
   app.addHook('onRoute', (route) => {
-    table.push({ method: route.method, url: route.url, access: route.config?.access });
+    table.push({
+      method: route.method,
+      url: route.url,
+      access: route.config?.access,
+      supportSurface: route.config?.supportSurface,
+      supportReason: route.config?.supportReason,
+    });
   });
 }
 

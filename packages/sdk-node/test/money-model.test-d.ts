@@ -33,6 +33,7 @@ import type {
   RoutingPreviewDto,
   SelfSubscriptionDto,
   SubscriptionWebhookData,
+  TenantPaymentDetailDto,
   TenantPaymentDto,
   UpdatePlanRequest,
   ValidateCouponResultDto,
@@ -106,7 +107,8 @@ export async function operatorSurface(): Promise<void> {
   // @ts-expect-error a coupon's start cannot be changed
   await operator.coupons.update('A', { startsAt: '2026-11-01T00:00:00.000Z' });
   expectTypeOf<TenantPaymentDto['refundedAmount']>().toEqualTypeOf<number>();
-  expectTypeOf(await operator.payments.get('pay_1')).toEqualTypeOf<TenantPaymentDto>();
+  expectTypeOf(await operator.payments.get('pay_1')).toEqualTypeOf<TenantPaymentDetailDto>();
+  expectTypeOf<TenantPaymentDetailDto['fullRefundEnds']['credits']>().toEqualTypeOf<number>();
   expectTypeOf<TenantPaymentDto['refundBlockedReason']>().toEqualTypeOf<RefundBlockedReason | null>();
   expectTypeOf<TenantPaymentDto['provider']>().toEqualTypeOf<string | null>();
 

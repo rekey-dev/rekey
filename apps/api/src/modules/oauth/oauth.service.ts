@@ -25,7 +25,10 @@ import { assertEndUserQuota } from '../../lib/tenant-limits.js';
 import { encryptJson, decryptJson } from '../../lib/secrets.js';
 import { getOAuthProvider, buildAuthUrl as buildAuthUrlVia } from './providers/index.js';
 import { redirectUriFor } from './portal-return.js';
-import type { OAuthProviderConfig } from './providers/index.js';
+import type { OAuthIdentityResult, OAuthProviderConfig } from './providers/index.js';
+import { decodeJwtPayload } from './providers/_oauth2-base.js';
+import { claimAssertionOnce, releaseAssertionClaim } from '../../lib/assertion-replay.js';
+import { recordSecurityEvent } from '../../lib/security-events.js';
 import {
   issueSessionOrMfaChallenge,
   type DeviceContext,
@@ -48,6 +51,40 @@ export interface OAuthPublicConfigEntry {
   issuerUrl?: string;
   /** The operator registered the hosted portal's sign-in page with the provider and offers it there. */
   hostedPortal?: boolean;
+  /**
+   * Who the provider issues the access tokens to that this Application will
+   * exchange for a session. Absent or empty: the exchange route is off.
+   */
+  tokenExchangeAudiences?: string[];
+  /**
+   * `oidc` only. Every address this issuer returns counts as verified when it
+   * sends no `email_verified` (an explicit `false` is still believed). For an issuer the operator runs
+   * and whose addresses it already trusts (its own website). It lets that
+   * issuer's identity link to and claim any end-user holding the same address,
+   * so it is safe only when nobody can register an address at the issuer
+   * without owning it. Dropped when the issuer URL changes.
+   */
+  trustIssuerEmails?: boolean;
+}
+
+/** How long a spent access token is remembered when it does not say when it expires. */
+const OPAQUE_TOKEN_TTL_SEC = 24 * 60 * 60;
+
+/**
+ * When to stop remembering a spent access token: its own `exp` if it is a JWT
+ * that carries one, however far off, else a day. Read unverified and used for
+ * nothing else: the issuer has already accepted the token, and a wrong value
+ * here only changes how long the replay entry lives.
+ */
+function accessTokenExpiry(token: string): number {
+  const now = Date.now() / 1000;
+  try {
+    const exp = Number(decodeJwtPayload(token)['exp']);
+    if (Number.isFinite(exp) && exp > now) return exp;
+  } catch {
+    // Opaque token.
+  }
+  return now + OPAQUE_TOKEN_TTL_SEC;
 }
 
 /**
@@ -59,6 +96,22 @@ export type OAuthSignInResult = SignInOutcome;
 function publicConfig(application: Application, providerName: string): OAuthPublicConfigEntry | null {
   const cfg = (application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry | undefined>)[providerName];
   return cfg ?? null;
+}
+
+/**
+ * The identity as this Application trusts it: an `oidc` issuer the operator
+ * marked `trustIssuerEmails` vouches for every address it returns. Applied
+ * where each identity arrives, before any sign-in, link or creation decision.
+ */
+function withIssuerTrust(
+  application: Application,
+  providerName: string,
+  identity: OAuthIdentityResult,
+): OAuthIdentityResult {
+  // Silence is trusted; an issuer that says "not verified" is believed.
+  if (identity.emailVerified || !identity.email || identity.emailVerifiedDenied) return identity;
+  if (providerName !== 'oidc' || publicConfig(application, providerName)?.trustIssuerEmails !== true) return identity;
+  return { ...identity, emailVerified: true };
 }
 
 /** Whether the operator offers `providerName` in this Application's hosted portal. */
@@ -208,6 +261,121 @@ export const oauthService = {
       config: { ...cfg, redirectUri: redirectUriFrom(args.application, args.providerName, cfg.redirectUri, args.redirectUri) },
       code: args.code,
     });
+    return this.signInWithIdentity({
+      ...args,
+      identity: withIssuerTrust(args.application, args.providerName, identity),
+    });
+  },
+
+  /**
+   * Exchange an access token the provider already issued for a Rekey session.
+   *
+   * For an app that signs its user in against the identity provider directly
+   * (its own e-mail and password form) and holds that provider's access token,
+   * with no browser redirect to run a code flow through. Off unless the
+   * operator lists who such tokens are issued to (`tokenExchangeAudiences`).
+   *
+   * The identity lands on the same `(provider, subject)` row a code sign-in
+   * writes, through the same function, so a person is one end-user whichever
+   * way they came in.
+   */
+  async exchangeAccessToken(args: {
+    application: Application;
+    providerName: string;
+    accessToken: string;
+    device?: DeviceContext;
+    authKind?: AuthKind;
+  }): Promise<OAuthSignInResult> {
+    const provider = getOAuthProvider(args.providerName);
+    if (!provider) {
+      throw new RekeyError({
+        statusCode: 404,
+        code: 'OAUTH_PROVIDER_UNKNOWN',
+        message: `OAuth provider "${args.providerName}" is not registered.`,
+        fix: 'Use a provider this Application has configured.',
+      });
+    }
+    // Refused before anything leaves this server: a route that is off must not
+    // be a way to make Rekey call the issuer.
+    const audiences = publicConfig(args.application, args.providerName)?.tokenExchangeAudiences ?? [];
+    if (audiences.length === 0 || !provider.identityFromAccessToken) {
+      throw new RekeyError({
+        statusCode: 403,
+        code: 'OAUTH_TOKEN_EXCHANGE_DISABLED',
+        message: `Access token exchange is not enabled for "${args.providerName}" on this Application.`,
+        fix: `Set \`tokenExchangeAudiences\` via PUT /api/v1/tenant/applications/${args.application.id}/oauth-config/${args.providerName}. Only the generic \`oidc\` provider supports it.`,
+      });
+    }
+    const config = buildProviderConfig(args.application, args.providerName);
+    const refused = (reason: string): void => {
+      void recordSecurityEvent({
+        type: 'user.sign_in_failed',
+        actorType: 'system',
+        tenantId: args.application.tenantId,
+        applicationId: args.application.id,
+        ip: args.device?.ip ?? null,
+        userAgent: args.device?.userAgent ?? null,
+        // The reason only. The token and the issuer's answer are never stored.
+        metadata: { via: 'oauth_token_exchange', provider: args.providerName, reason },
+      });
+    };
+    let identity: OAuthIdentityResult;
+    try {
+      identity = withIssuerTrust(
+        args.application,
+        args.providerName,
+        await provider.identityFromAccessToken({ config, accessToken: args.accessToken, audiences }),
+      );
+    } catch (e) {
+      // The issuer being unreachable is an outage, not a failed sign-in.
+      if (e instanceof RekeyError && e.code !== 'OAUTH_USERINFO_FAILED') refused(e.code);
+      throw e;
+    }
+    // One token, one session. A token copied out of the app, a log or a proxy
+    // is worth nothing once the app has spent it. Claimed only after the
+    // issuer accepted it, so a transient upstream failure does not burn it.
+    if (!(await claimAssertionOnce(args.accessToken, accessTokenExpiry(args.accessToken)))) {
+      refused('OAUTH_ACCESS_TOKEN_REUSED');
+      throw new RekeyError({
+        statusCode: 401,
+        code: 'OAUTH_ACCESS_TOKEN_REUSED',
+        message: 'This access token has already been exchanged.',
+        fix: 'Sign in with the identity provider again and exchange the new access token.',
+      });
+    }
+    try {
+      return await this.signInWithIdentity({ ...args, identity, verifiedEmailOnly: true });
+    } catch (e) {
+      // Nothing was issued for the token, so it is not spent: a refusal the
+      // client can correct (no device fingerprint, a full quota) must not also
+      // send the person back to the identity provider.
+      await releaseAssertionClaim(args.accessToken);
+      if (e instanceof RekeyError) refused(e.code);
+      throw e;
+    }
+  },
+
+  /**
+   * Turn an identity a provider vouched for into a session: find it, link it
+   * to the end-user holding its verified address, or create the end-user.
+   * Every way of obtaining an identity ends here, so bans, MFA, signup policy,
+   * device binding and quota are decided in one place.
+   */
+  async signInWithIdentity(args: {
+    application: Application;
+    providerName: string;
+    identity: OAuthIdentityResult;
+    device?: DeviceContext;
+    authKind?: AuthKind;
+    /**
+     * Only a known identity may sign in without a verified address; nothing is
+     * linked or created. For an identity that arrived as a bearer token, where
+     * creating an unverified account would also mail a verification link for
+     * an address the identity provider owns.
+     */
+    verifiedEmailOnly?: boolean;
+  }): Promise<OAuthSignInResult> {
+    const { identity } = args;
 
     // 1. Existing identity? Sign that user in.
     const existing = await prisma.oAuthIdentity.findUnique({
@@ -253,6 +421,15 @@ export const oauthService = {
       return issueSessionOrMfaChallenge(args.application, existing.endUser, { via: 'oauth' }, args.device);
     }
 
+    if (args.verifiedEmailOnly && !identity.emailVerified) {
+      throw new RekeyError({
+        statusCode: 401,
+        code: 'OAUTH_EMAIL_NOT_VERIFIED',
+        message: `${args.providerName} did not vouch for a verified email, so no account can be linked or created from this token.`,
+        fix: 'Verify the email address with the identity provider, then sign in again.',
+      });
+    }
+
     // 2. Match by email within this Application → link + sign in.
     //
     // **Auto-link is gated on `identity.emailVerified`.** A provider that
@@ -274,6 +451,31 @@ export const oauthService = {
         // Refuse before the link is written, so a banned account does not
         // gain a provider identity it will keep after the ban is lifted.
         assertEndUserNotBanned(matchedByEmail);
+        // The address is the only thing tying this subject to the account, and
+        // the account already answers to a different subject of the same
+        // provider. Two accounts at one provider that have each held the
+        // address (it was changed, or freed and registered again) are two
+        // people until an operator says otherwise; linking would hand the
+        // first one's account, devices and plan to the second.
+        //
+        // Only once the account's address is confirmed. On an unconfirmed one
+        // the first identity proved nothing, and the claim below exists to
+        // hand the account to whoever does prove the address; refusing here
+        // would let someone who never owned it keep its owner out.
+        const otherSubject = matchedByEmail.emailVerified
+          ? await prisma.oAuthIdentity.findFirst({
+              where: { endUserId: matchedByEmail.id, provider: args.providerName },
+              select: { id: true },
+            })
+          : null;
+        if (otherSubject) {
+          throw new RekeyError({
+            statusCode: 401,
+            code: 'OAUTH_EMAIL_HELD_BY_ANOTHER_IDENTITY',
+            message: `The account with this email is already linked to a different ${args.providerName} account.`,
+            fix: 'Sign in with the provider account that is linked, then link this one from the signed-in account (POST /api/v1/auth/oauth/:provider/link/start), or have an operator erase the old end-user.',
+          });
+        }
         const email = identity.email;
         // The provider vouches for the mailbox, which is the same proof a
         // sign-in link collects. On an account nobody had confirmed, the link
@@ -497,7 +699,11 @@ export const oauthService = {
       });
     }
     const cfg = buildProviderConfig(args.application, args.providerName);
-    const identity = await provider.exchange({ config: cfg, code: args.code });
+    const identity = withIssuerTrust(
+      args.application,
+      args.providerName,
+      await provider.exchange({ config: cfg, code: args.code }),
+    );
 
     if (!identity.emailVerified) {
       // Same gate as the sign-in path. An unverified email cannot prove
@@ -616,19 +822,40 @@ export const oauthService = {
   async setProviderConfig(args: {
     applicationId: string;
     providerName: string;
-    public: Omit<OAuthPublicConfigEntry, 'hostedPortal'>;
+    public: Omit<OAuthPublicConfigEntry, 'hostedPortal' | 'tokenExchangeAudiences' | 'trustIssuerEmails'>;
     /** Omitted keeps what is stored, so a secret rotation does not turn the portal offer off. */
     hostedPortal?: boolean;
+    /** Omitted keeps what is stored; an empty list turns the token exchange off. */
+    tokenExchangeAudiences?: string[];
+    /**
+     * `oidc` only. Omitted keeps what is stored. A save that changes the issuer
+     * URL always turns it off, even with `true` sent: trust was given to one
+     * issuer, and a form that still shows the box ticked must not carry it to
+     * another. It is given to the new issuer by saving again.
+     */
+    trustIssuerEmails?: boolean;
     clientSecret: string;
-  }): Promise<boolean> {
+  }): Promise<{ hostedPortal: boolean; trustIssuerEmails: boolean }> {
     const application = await prisma.application.findUniqueOrThrow({
       where: { id: args.applicationId },
     });
     const stored = (application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry>) ?? {};
-    const hostedPortal = args.hostedPortal ?? stored[args.providerName]?.hostedPortal ?? false;
+    const prev = stored[args.providerName];
+    const hostedPortal = args.hostedPortal ?? prev?.hostedPortal ?? false;
+    const tokenExchangeAudiences = args.tokenExchangeAudiences ?? prev?.tokenExchangeAudiences ?? [];
+    const issuerChanged = prev !== undefined && prev.issuerUrl !== args.public.issuerUrl;
+    const trustIssuerEmails =
+      args.providerName === 'oidc' &&
+      !issuerChanged &&
+      (args.trustIssuerEmails ?? prev?.trustIssuerEmails === true);
     const newOauthConfig: Record<string, OAuthPublicConfigEntry> = {
       ...stored,
-      [args.providerName]: { ...args.public, hostedPortal },
+      [args.providerName]: {
+        ...args.public,
+        hostedPortal,
+        ...(tokenExchangeAudiences.length > 0 && { tokenExchangeAudiences }),
+        ...(trustIssuerEmails && { trustIssuerEmails }),
+      },
     };
     const oldSecrets = decryptedSecrets(application);
     const newSecrets: Record<string, { clientSecret: string }> = {
@@ -642,7 +869,7 @@ export const oauthService = {
         oauthCredentialsCiphertext: encryptJson(newSecrets),
       },
     });
-    return hostedPortal;
+    return { hostedPortal, trustIssuerEmails };
   },
 
   async removeProviderConfig(args: {

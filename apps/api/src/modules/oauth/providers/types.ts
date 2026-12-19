@@ -76,6 +76,25 @@ export interface OAuthIdentityResult {
    * `false` (the safe default). Never default `true`.
    */
   emailVerified: boolean;
+  /**
+   * The provider said outright that the address is NOT verified
+   * (`email_verified: false`), as opposed to saying nothing. An operator's
+   * `trustIssuerEmails` covers silence, never a denial.
+   */
+  emailVerifiedDenied?: true;
+}
+
+export interface AccessTokenIdentityInput {
+  config: OAuthProviderConfig;
+  /** An access token the provider itself issued, presented by the caller. */
+  accessToken: string;
+  /**
+   * Who the token must have been issued to. The provider's answer has to name
+   * one of these (`azp`, `client_id` or `aud`), or the token is refused: an
+   * issuer answers for every token it ever minted, for any client and any
+   * purpose, and only this binds one to the Application presenting it.
+   */
+  audiences: string[];
 }
 
 export interface OAuthProvider {
@@ -83,4 +102,10 @@ export interface OAuthProvider {
   readonly name: string;
   buildAuthUrl(input: BuildAuthUrlInput): string;
   exchange(input: ExchangeInput): Promise<OAuthIdentityResult>;
+  /**
+   * Resolve an access token the provider already issued to the identity it
+   * belongs to. Optional: a provider without it cannot back the token
+   * exchange route.
+   */
+  identityFromAccessToken?(input: AccessTokenIdentityInput): Promise<OAuthIdentityResult>;
 }

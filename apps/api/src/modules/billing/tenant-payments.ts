@@ -4,9 +4,15 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { REFUND_BLOCKED_REASONS, type TenantPaymentDto } from '@rekey.dev/shared-types';
+import {
+  REFUND_BLOCKED_REASONS,
+  REFUND_OUTCOME_REASONS,
+  type TenantPaymentDetailDto,
+  type TenantPaymentDto,
+} from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { REFUND_JUDGEMENT_SELECT, configuredProviderNames, judgeRefund } from './refund-eligibility.js';
+import { fullRefundEnds } from './refund-ends-purchase.js';
 import { paymentNotFound } from './refunds.service.js';
 
 export const TENANT_PAYMENT_SELECT = {
@@ -89,6 +95,35 @@ export const TENANT_PAYMENT_JSON_SCHEMA = {
   ],
 } as const;
 
+const FULL_REFUND_ENDS_JSON_SCHEMA = {
+  type: 'object',
+  description:
+    'What a full refund of this payment would end once it settles, worked out by the code that ends it. A partial refund ends nothing.',
+  properties: {
+    ends: { type: 'boolean', description: 'Whether a settled full refund would end anything this payment bought.' },
+    reason: {
+      type: 'string',
+      enum: REFUND_OUTCOME_REASONS.filter((reason) => reason !== 'partial_refund' && reason !== 'dispute'),
+      description:
+        '`full_refund` when it would end something. Otherwise why it would end nothing: `recurring_plan` (a renewing subscription, left running), ' +
+        '`other_payment` (another payment or a grant still pays for the plan), `already_ended` (refunded in full already, or nothing left to end), ' +
+        'or a case where Rekey cannot tell what the payment ' +
+        'bought: `no_subscription`, `plan_changed`, `credits_not_traced`.',
+    },
+    planName: { type: 'string', nullable: true, description: 'The plan the payment bought, when it is linked to one.' },
+    subscriptionEnds: { type: 'boolean', description: 'Whether the customer would lose the plan at once.' },
+    licences: { type: 'integer', description: 'Licences the purchase issued that would be revoked.' },
+    credits: { type: 'integer', description: 'Credits that would be taken back, spent or not. The balance can go below zero.' },
+  },
+  required: ['ends', 'reason', 'planName', 'subscriptionEnds', 'licences', 'credits'],
+} as const;
+
+export const TENANT_PAYMENT_DETAIL_JSON_SCHEMA = {
+  ...TENANT_PAYMENT_JSON_SCHEMA,
+  properties: { ...TENANT_PAYMENT_JSON_SCHEMA.properties, fullRefundEnds: FULL_REFUND_ENDS_JSON_SCHEMA },
+  required: [...TENANT_PAYMENT_JSON_SCHEMA.required, 'fullRefundEnds'],
+} as const;
+
 /**
  * Payment rows as the operator API returns them. Two queries whatever the
  * number of rows: the payers' emails and the Application's providers.
@@ -137,11 +172,24 @@ export async function toTenantPayments(applicationId: string, rows: readonly Ten
  * const payment = await getTenantPayment(application.id, 'pay_1');
  * payment.refundable; // false
  * payment.refundBlockedReason; // 'already_refunded'
+ * payment.fullRefundEnds; // { ends: true, reason: 'full_refund', planName: 'Pro pack', subscriptionEnds: true, licences: 1, credits: 500 }
  */
-export async function getTenantPayment(applicationId: string, paymentId: string): Promise<TenantPaymentDto> {
-  const row = await prisma.payment.findFirst({ where: { id: paymentId, applicationId }, select: TENANT_PAYMENT_SELECT });
+export async function getTenantPayment(applicationId: string, paymentId: string): Promise<TenantPaymentDetailDto> {
+  const row = await prisma.payment.findFirst({
+    where: { id: paymentId, applicationId },
+    select: { ...TENANT_PAYMENT_SELECT, planPriceId: true },
+  });
   if (row === null) throw paymentNotFound(applicationId, paymentId);
   const [payment] = await toTenantPayments(applicationId, [row]);
   if (payment === undefined) throw paymentNotFound(applicationId, paymentId);
-  return payment;
+  return {
+    ...payment,
+    fullRefundEnds: await fullRefundEnds({
+      id: row.id,
+      applicationId,
+      subscriptionId: row.subscriptionId,
+      planPriceId: row.planPriceId,
+      status: row.status,
+    }),
+  };
 }

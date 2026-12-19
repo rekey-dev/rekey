@@ -35,7 +35,7 @@ import { isOneTimePlan } from './plan-kind.js';
 import { plansService } from '../plans/plans.service.js';
 
 import { getModule } from './providers/registry.js';
-import { isEntitlingStatus } from '@rekey.dev/shared-types';
+import { ENTITLING_SUBSCRIPTION_STATUSES, isEntitlingStatus } from '@rekey.dev/shared-types';
 import { enqueueSubscriptionEvent } from './webhooks/billing-events.js';
 import { kickDeliveries } from '../webhooks/webhook.service.js';
 import { WITH_DEFAULT_PRICE, withDefaultPrices, type PlanWithDefaultPrice } from '../plans/default-price.js';
@@ -123,6 +123,47 @@ function isInboundOnlyProvider(provider: string | null): boolean {
   return provider !== null && getModule(provider)?.capabilities.checkout === false;
 }
 
+/**
+ * Settle every subscription whose lease has run out to EXPIRED.
+ *
+ * Entitlement already stopped at `accessEndsAt`; this is about the row.
+ * `expireIfDue` settles it when the subscriber's own billing pages read it,
+ * and a subscriber billed by an external system never opens those. Left
+ * alone, the row stays ACTIVE for good, and every count of active
+ * subscriptions drifts upward from the truth. Run from the prune sweep.
+ *
+ * Each row goes through `expireIfDue`, the same path a read takes, rather
+ * than one bulk update: a scheduled cancellation that has also come due must
+ * win and be announced as a cancellation, and a row that lapses mid-dunning
+ * must have its case closed. Bounded per run; the next sweep takes the rest.
+ *
+ * @returns how many rows it settled.
+ */
+export async function expireLapsedLeases(): Promise<number> {
+  const lapsed = await prisma.subscription.findMany({
+    where: { status: { in: [...ENTITLING_SUBSCRIPTION_STATUSES] }, accessEndsAt: { lte: new Date() } },
+    orderBy: { accessEndsAt: 'asc' },
+    take: LAPSED_LEASES_PER_SWEEP,
+  });
+  let settled = 0;
+  let failure: unknown;
+  for (const row of lapsed) {
+    // One row that cannot be settled must not hold up the rest: rows come
+    // oldest first, so it would be first again on every later sweep.
+    try {
+      if ((await expireIfDue(row)).status !== row.status) settled += 1;
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  // Reported once the batch is done, so the sweep still logs that it failed.
+  if (failure !== undefined) throw failure;
+  return settled;
+}
+
+/** Rows one sweep settles. At a sweep every ten minutes this clears 72,000 a day. */
+const LAPSED_LEASES_PER_SWEEP = 500;
+
 async function expireIfDue(sub: Subscription): Promise<Subscription> {
   const now = new Date();
 
@@ -151,20 +192,35 @@ async function expireIfDue(sub: Subscription): Promise<Subscription> {
     // catalogue, and inventing one here would add a public surface from inside a
     // lazy read; the licence service sets EXPIRED the same way. Announcing it is
     // a separate, deliberate change.
+    //
+    // An external billing system's row is the one provider-backed exception,
+    // and only where the Application gave it a lease: `accessEndsAt` is that
+    // system's last period end plus the configured grace, and once it has
+    // passed no renewal arrived in time.
+    // The lease ends a TRIALING or PAST_DUE row as well: entitlement resolution
+    // applies it to all three, and a row that entitles nobody must not go on
+    // reading as live because its sender went quiet mid-trial or mid-dunning.
+    const leaseElapsed = isEntitlingStatus(sub.status) && sub.accessEndsAt !== null && sub.accessEndsAt <= now;
     const termElapsed =
-      sub.status === 'ACTIVE' &&
-      sub.providerSubId === null &&
-      sub.currentPeriodEnd !== null &&
-      sub.currentPeriodEnd <= now;
+      leaseElapsed ||
+      (sub.status === 'ACTIVE' &&
+        sub.providerSubId === null &&
+        sub.currentPeriodEnd !== null &&
+        sub.currentPeriodEnd <= now);
     if (termElapsed) {
       const { count } = await prisma.subscription.updateMany({
-        where: { id: sub.id, status: 'ACTIVE' },
+        where: { id: sub.id, status: leaseElapsed ? { in: [...ENTITLING_SUBSCRIPTION_STATUSES] } : 'ACTIVE' },
         data: { status: 'EXPIRED' },
       });
-      const row = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
-      if (count > 0) return row;
-      // Someone else got there first; return whatever they wrote.
-      return row;
+      // A row that lapsed while past due leaves a dunning case open. Left
+      // open, the case runs to its last day and cancels the row, which by then
+      // may be one the subscriber has renewed.
+      if (count > 0 && leaseElapsed) {
+        const { dunningService } = await import('./dunning.service.js');
+        await dunningService.closeForCanceledSubscription(sub.id);
+      }
+      // Whoever got there first, return what the row says now.
+      return prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
     }
     return sub;
   }
@@ -301,20 +357,29 @@ export const billingService = {
    * Every live subscription of the caller (or of `opts.organizationId`), in the
    * order `getCurrentSubscription` ranks them, so the first item is what the
    * singular read returns whenever a live one exists. Rows that lapse on this
-   * read are settled by the same lazy expiry and left out.
+   * read are settled by the same lazy expiry and left out. Subscriptions paused
+   * at their provider (PENDING with a provider subscription id) follow, newest
+   * first: they grant nothing, but they resume billing there, so the buyer
+   * must be able to see and cancel them.
    */
   async listLiveSubscriptions(
     application: Application,
     endUser: Pick<EndUser, 'id'>,
     opts?: { organizationId?: string },
   ): Promise<Subscription[]> {
-    const ranked = await rankedLiveSubscriptions(application, subscriptionSubject(endUser, opts?.organizationId));
+    const subject = subscriptionSubject(endUser, opts?.organizationId);
+    const ranked = await rankedLiveSubscriptions(application, subject);
     const live: Subscription[] = [];
     for (const row of ranked) {
       const read = await expireIfDue(row);
       if (isEntitlingStatus(read.status)) live.push(read);
     }
-    return live;
+    const paused = await prisma.subscription.findMany({
+      where: { applicationId: application.id, status: 'PENDING', providerSubId: { not: null }, ...subject },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: LIVE_SUBSCRIPTIONS_CAP,
+    });
+    return [...live, ...paused].slice(0, LIVE_SUBSCRIPTIONS_CAP);
   },
 
   /**

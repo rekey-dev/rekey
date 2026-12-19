@@ -1,4 +1,4 @@
-import type { TenantRole } from '@prisma/client';
+import type { TenantMembershipKind, TenantRole } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import {
@@ -8,7 +8,7 @@ import {
 } from '../../lib/tenant-invitations.js';
 import { assertOperatorVerifiedForCredential } from '../tenant-auth/operator-confirmation.js';
 import { mailInvitation } from './invitation-mail.js';
-import { assertInvitationGrants, type InvitationAppGrant } from './invitation-grants.js';
+import { assertGrantsFitInvitationKind, assertInvitationGrants, type InvitationAppGrant } from './invitation-grants.js';
 import { ensureCanManage } from './tenant-workspaces.service.js';
 
 /**
@@ -19,6 +19,12 @@ import { ensureCanManage } from './tenant-workspaces.service.js';
  * Expired invitations can be resent too; revoked and accepted ones cannot.
  * Passing `appGrants` replaces the apps a MEMBER gets on joining; leaving it
  * out keeps the ones chosen before.
+ *
+ * The kind of membership the invitation creates (`TenantInvitation.kind`) was
+ * decided when it was first sent and is not changed here, whatever the new
+ * apps are. An invitation for a support agent stays one when its apps are
+ * cleared, and refuses a level that is not a support level
+ * (`SUPPORT_MEMBERSHIP_GRANT_ROLE`).
  *
  * @example
  * ```ts
@@ -31,7 +37,14 @@ export async function resendInvitation(args: {
   actorId: string;
   actorRole: TenantRole;
   appGrants?: InvitationAppGrant[];
-}): Promise<{ rawToken: string; emailSent: boolean; expiresAt: Date; appGrants: InvitationAppGrant[] }> {
+}): Promise<{
+  rawToken: string;
+  emailSent: boolean;
+  expiresAt: Date;
+  /** As stored when the invitation was first sent. A resend never changes it. */
+  kind: TenantMembershipKind;
+  appGrants: InvitationAppGrant[];
+}> {
   const inv = await prisma.tenantInvitation.findUnique({ where: { id: args.invitationId } });
   if (!inv || inv.tenantId !== args.tenantId) {
     throw new RekeyError({
@@ -65,7 +78,10 @@ export async function resendInvitation(args: {
   }
 
   const { appGrants } = args;
-  if (appGrants) await assertInvitationGrants(args.tenantId, inv.role, appGrants);
+  if (appGrants) {
+    await assertInvitationGrants(args.tenantId, inv.role, appGrants);
+    assertGrantsFitInvitationKind(inv.kind, appGrants);
+  }
 
   const rawToken = generateInvitationToken();
   const expiresAt = defaultInvitationExpiry();
@@ -73,7 +89,8 @@ export async function resendInvitation(args: {
     const rotated = await tx.tenantInvitation.updateMany({
       where: { id: inv.id, acceptedAt: null, revokedAt: null },
       // Whoever replaces the apps is who the security log names as granting them.
-      data: { tokenHash: hashInvitationToken(rawToken), expiresAt, ...(appGrants && { invitedById: args.actorId }) },
+      // A new link needs a new mailbox proof: mailInvitation sets it when the mail goes out.
+      data: { tokenHash: hashInvitationToken(rawToken), mailboxProofHash: null, expiresAt, ...(appGrants && { invitedById: args.actorId }) },
     });
     if (rotated.count !== 1) {
       throw new RekeyError({
@@ -95,9 +112,9 @@ export async function resendInvitation(args: {
     });
   });
   const emailSent = await mailInvitation({
-    invitation: { ...inv, expiresAt },
+    invitation: { ...inv, tokenHash: hashInvitationToken(rawToken), expiresAt },
     rawToken,
     inviterId: args.actorId,
   });
-  return { rawToken, emailSent, expiresAt, appGrants: grants };
+  return { rawToken, emailSent, expiresAt, kind: inv.kind, appGrants: grants };
 }

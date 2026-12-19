@@ -23,8 +23,8 @@ export interface CustomEmailSettings {
 export function ineligibleReason(settings: Pick<CustomEmailSettings, 'eligible' | 'transport'>): string | null {
   if (settings.eligible) return null;
   return settings.transport === 'default_resend'
-    ? 'This Application sends through the shared pool, which custom templates never use. Connect your own Resend or SMTP in Settings to use custom templates.'
-    : 'This Application has no email provider yet. Connect your own Resend or SMTP in Settings to use custom templates.';
+    ? 'This product sends through the shared pool, which custom templates never use. Connect your own Resend or SMTP in Settings to use custom templates.'
+    : 'This product has no email provider yet. Connect your own Resend or SMTP in Settings to use custom templates.';
 }
 
 export function isTemplateKey(key: string): boolean {

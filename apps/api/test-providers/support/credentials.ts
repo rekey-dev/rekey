@@ -28,6 +28,7 @@ import { appendFileSync } from 'node:fs';
 import { registerSecret } from './redact.js';
 import {
   BROWSER_VAR,
+  DODO_API_KEY_VAR,
   PAYPAL_CLIENT_ID_VAR,
   PAYPAL_CLIENT_SECRET_VAR,
   PAYPAL_WEBHOOK_ID_VAR,
@@ -36,6 +37,9 @@ import {
   REQUIRE_VAR,
   SKIP_LOG_VAR,
   STRIPE_KEY_VAR,
+  TEBEX_PRIVATE_KEY_VAR,
+  TEBEX_PROJECT_ID_VAR,
+  TEBEX_PUBLIC_TOKEN_VAR,
 } from './env-vars.js';
 
 export {
@@ -48,7 +52,7 @@ export {
   STRIPE_KEY_VAR,
 } from './env-vars.js';
 
-export type ProviderId = 'stripe' | 'paypal' | 'razorpay';
+export type ProviderId = 'stripe' | 'paypal' | 'razorpay' | 'tebex' | 'dodo';
 
 function env(name: string): string | undefined {
   const raw = process.env[name];
@@ -141,8 +145,55 @@ export function razorpaySandbox(): RazorpaySandbox | { error: string } {
   return { keyId, keySecret };
 }
 
+export interface TebexTestStore {
+  projectId: string;
+  privateKey: string;
+  publicToken: string;
+}
+
+/**
+ * Tebex has no sandbox and no test key: Test Mode is a switch on a real store,
+ * and nothing in these values says whether it is on. Point them only at a
+ * store kept for testing.
+ */
+export function tebexTestStore(): TebexTestStore | { error: string } {
+  const projectId = env(TEBEX_PROJECT_ID_VAR);
+  const privateKey = env(TEBEX_PRIVATE_KEY_VAR);
+  const publicToken = env(TEBEX_PUBLIC_TOKEN_VAR);
+  if (!projectId || !privateKey || !publicToken) {
+    return {
+      error:
+        `set ${TEBEX_PROJECT_ID_VAR}, ${TEBEX_PRIVATE_KEY_VAR} and ${TEBEX_PUBLIC_TOKEN_VAR} from a Tebex store ` +
+        'kept for testing, with Test Mode on',
+    };
+  }
+  registerSecret(privateKey, TEBEX_PRIVATE_KEY_VAR);
+  return { projectId, privateKey, publicToken };
+}
+
+export interface DodoTestMode {
+  apiKey: string;
+}
+
+/**
+ * The Dodo Payments test-mode key, refusing a live one. Rekey sends a test
+ * credential to test.dodopayments.com, where a live key is refused anyway, but
+ * the harness says so before any call.
+ */
+export function dodoTestMode(): DodoTestMode | { error: string } {
+  const apiKey = env(DODO_API_KEY_VAR);
+  if (!apiKey) {
+    return { error: `set ${DODO_API_KEY_VAR} to a Dodo Payments TEST-mode API key, see docs/provider-sandbox-testing.md` };
+  }
+  if (apiKey.startsWith('dodo_live_')) {
+    return { error: `${DODO_API_KEY_VAR} holds a LIVE key. This harness creates products in the account it is pointed at; use a test-mode key.` };
+  }
+  registerSecret(apiKey, DODO_API_KEY_VAR);
+  return { apiKey };
+}
+
 /** True when the operator asked for `provider` to be a hard requirement. */
-function isRequired(provider: ProviderId): boolean {
+export function isRequired(provider: ProviderId): boolean {
   const raw = env(REQUIRE_VAR);
   if (!raw) return false;
   const wanted = raw.toLowerCase().split(',').map((s) => s.trim());

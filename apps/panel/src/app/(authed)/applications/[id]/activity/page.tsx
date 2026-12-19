@@ -7,6 +7,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { ActorCell } from '@/components/ActorCell';
@@ -115,12 +116,12 @@ export default async function ActivityPage({
     <div className="space-y-5">
       <SectionHeader
         title="Activity"
-        description="End-user events for this application: sign-ups, sign-ins, and credential changes. Newest first."
+        description="What your customers did in this product: sign-ups, sign-ins, and password or sign-in changes. Newest first."
       />
 
       <ActionForm action={applyFilters.bind(null, id)} className="flex flex-wrap items-end gap-2">
         <label className="block space-y-1">
-          <span className="block text-xs font-medium text-[var(--color-fg)]">End-user email</span>
+          <span className="block text-xs font-medium text-[var(--color-fg)]">Customer email</span>
           <input
             type="search"
             name="email"
@@ -146,33 +147,34 @@ export default async function ActivityPage({
       </ActionForm>
 
       <Banner tone="info">
-        Failed sign-ins and lockouts are listed for end-users who exist. Attempts against an address
-        that was never registered are not recorded, so credential stuffing shows in Developer,
+        Failed sign-ins and lockouts are listed for customers who exist. Attempts against an address
+        that was never registered are not recorded here. Repeated guessing like that shows in Developers,
         Requests instead. The live lock state for one person is on their Security tab.
       </Banner>
 
       {emailNotFound && (
         <Banner tone="warning">
-          No end-user in this application matches <strong>{email}</strong>.
+          No customer in this product matches <strong>{email}</strong>.
         </Banner>
       )}
 
       {scanTruncated && (
         <Banner tone="warning">
-          Searched the most recent {SCAN_LIMIT} events for this application. Older activity for this
-          person isn&apos;t included, because the API can filter events by application and actor type, but
-          not by person.
+          Searched the most recent {SCAN_LIMIT} events for this product. Older activity for this
+          person isn&apos;t included, because events can only be searched by product and by who acted, not
+          by person.
         </Banner>
       )}
 
       {events.length === 0 ? (
         <EmptyState
           variant="inline"
-          title={email !== '' ? 'No activity for this end-user' : 'No end-user activity yet'}
+          icon={<Icon name="activity" size={24} />}
+          title={email !== '' ? 'No activity for this customer' : 'No customer activity yet'}
           description={
             email !== ''
-              ? 'Nothing in the scanned window. Successful sign-ins and credential changes appear here; failed attempts are never recorded.'
-              : 'Events appear here as your users sign up and sign in.'
+              ? 'Nothing in the events searched. Sign-ins, failed sign-ins and sign-in changes for this person appear here.'
+              : 'Events appear here as your customers sign up and sign in.'
           }
         />
       ) : (
@@ -180,7 +182,7 @@ export default async function ActivityPage({
           <THead>
             <TR>
               <TH>Event</TH>
-              <TH>End-user</TH>
+              <TH>Customer</TH>
               <TH>IP</TH>
               <TH>When</TH>
             </TR>

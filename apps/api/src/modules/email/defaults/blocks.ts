@@ -19,6 +19,8 @@ export type EmailBlock =
   | { kind: 'note'; html: string }
   /** A boxed line that must not be skimmed past: "if this wasn't you". */
   | { kind: 'alert'; html: string }
+  /** A one-time code, set large in a monospace face so it reads at a glance. */
+  | { kind: 'code'; html: string }
   /** Call-to-action button whose href is the named variable, with the raw link under it. */
   | { kind: 'button'; hrefVar: string; label: string }
   /** Label and value pairs, such as a payment's amount and plan. */
@@ -68,13 +70,13 @@ function text(style: string): string {
 function button(t: Theme, hrefVar: string, label: string): string {
   const href = `{{${hrefVar}}}`;
   const vmlWidth = Math.max(160, label.length * 9 + 56);
-  return `{{#if ${hrefVar}}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px;">
+  return `{{#if ${hrefVar}}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0 28px;">
 <tr><td align="left">
-<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${href}" style="height:46px;v-text-anchor:middle;width:${vmlWidth}px;" arcsize="18%" stroke="f" fillcolor="${t.accent}"><w:anchorlock/><center style="color:${t.accentText};font-family:Arial,sans-serif;font-size:15px;font-weight:bold;">${label}</center></v:roundrect><![endif]-->
-<!--[if !mso]><!--><a class="rk-btn" href="${href}" target="_blank" style="display:inline-block;background-color:${t.accent};color:${t.accentText};${text('font-size:15px;font-weight:600;line-height:20px;text-decoration:none;padding:13px 28px;border-radius:8px;')}">${label}</a><!--<![endif]-->
+<!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${href}" style="height:46px;v-text-anchor:middle;width:${vmlWidth}px;" arcsize="16%" stroke="f" fillcolor="${t.accent}"><w:anchorlock/><center style="color:${t.accentText};font-family:Arial,sans-serif;font-size:15px;font-weight:bold;">${label}</center></v:roundrect><![endif]-->
+<!--[if !mso]><!--><a class="rk-btn" href="${href}" target="_blank" style="display:inline-block;background-color:${t.accent};color:${t.accentText};${text('font-size:15px;font-weight:600;line-height:20px;text-decoration:none;padding:13px 26px;border-radius:8px;')}">${label}</a><!--<![endif]-->
 </td></tr>
 </table>
-<p class="rk-muted" style="margin:0 0 24px;${text(`font-size:13px;line-height:20px;color:${t.light.muted};`)}">${BUTTON_FALLBACK_TEXT}<br><a class="rk-link" href="${href}" style="color:${t.link};text-decoration:underline;word-break:break-all;">${href}</a></p>{{/if}}`;
+<p class="rk-muted" style="margin:0 0 28px;${text(`font-size:12px;line-height:18px;color:${t.light.muted};`)}">${BUTTON_FALLBACK_TEXT}<br><a class="rk-muted" href="${href}" style="color:${t.light.muted};text-decoration:underline;word-break:break-all;">${href}</a></p>{{/if}}`;
 }
 
 function details(t: Theme, rows: ReadonlyArray<{ label: string; html: string; mono?: boolean }>): string {
@@ -85,7 +87,7 @@ function details(t: Theme, rows: ReadonlyArray<{ label: string; html: string; mo
       return `<tr><td class="rk-muted rk-border" style="padding:12px 16px;${rule}${text(`font-size:13px;line-height:20px;color:${t.light.muted};`)}width:40%;vertical-align:top;">${r.label}</td><td class="rk-text rk-border" style="padding:12px 16px;${rule}${valueFont}line-height:20px;color:${t.light.text};text-align:right;vertical-align:top;${r.mono ? 'word-break:break-all;' : ''}">${r.html}</td></tr>`;
     })
     .join('\n');
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="rk-panel rk-border" style="margin:8px 0 24px;background-color:${t.light.panel};border:1px solid ${t.light.border};border-radius:8px;border-collapse:separate;">
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="rk-panel rk-border" style="margin:8px 0 28px;background-color:${t.light.panel};border:1px solid ${t.light.border};border-radius:10px;border-collapse:separate;">
 ${body}
 </table>`;
 }
@@ -99,19 +101,21 @@ ${body}
 export function blockHtml(t: Theme, block: EmailBlock): string {
   switch (block.kind) {
     case 'heading':
-      return `<h1 class="rk-text" style="margin:0 0 16px;${text(`font-size:24px;line-height:32px;font-weight:700;letter-spacing:-0.3px;color:${t.light.text};`)}">${block.text}</h1>`;
+      return `<h1 class="rk-text" style="margin:0 0 16px;${text(`font-size:26px;line-height:34px;font-weight:600;letter-spacing:-0.5px;color:${t.light.text};`)}">${block.text}</h1>`;
     case 'paragraph':
       return `<p class="rk-body" style="margin:0 0 16px;${text(`font-size:16px;line-height:26px;color:${t.light.body};`)}">${block.html}</p>`;
     case 'note':
       return `<p class="rk-muted" style="margin:0 0 12px;${text(`font-size:14px;line-height:22px;color:${t.light.muted};`)}">${block.html}</p>`;
     case 'alert':
-      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:8px 0 16px;"><tr><td class="rk-panel rk-border rk-body" style="padding:14px 16px;background-color:${t.light.panel};border:1px solid ${t.light.border};border-left:3px solid ${t.accent};border-radius:6px;${text(`font-size:14px;line-height:22px;color:${t.light.body};`)}">${block.html}</td></tr></table>`;
+      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:8px 0 16px;"><tr><td class="rk-panel rk-border rk-body" style="padding:16px 18px;background-color:${t.light.panel};border:1px solid ${t.light.border};border-radius:10px;${text(`font-size:14px;line-height:22px;color:${t.light.body};`)}">${block.html}</td></tr></table>`;
+    case 'code':
+      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 24px;"><tr><td class="rk-panel rk-border rk-text" style="padding:14px 22px;background-color:${t.light.panel};border:1px solid ${t.light.border};border-radius:10px;font-family:${MONO_STACK};font-size:28px;line-height:36px;font-weight:600;letter-spacing:4px;color:${t.light.text};">${block.html}</td></tr></table>`;
     case 'button':
       return button(t, block.hrefVar, block.label);
     case 'details':
       return details(t, block.rows);
     case 'divider':
-      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:8px 0 20px;"><tr><td class="rk-border" style="border-top:1px solid ${t.light.border};font-size:0;line-height:0;height:1px;">&nbsp;</td></tr></table>`;
+      return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:16px 0 24px;"><tr><td class="rk-border" style="border-top:1px solid ${t.light.border};font-size:0;line-height:0;height:1px;">&nbsp;</td></tr></table>`;
   }
 }
 
@@ -144,7 +148,7 @@ export function header(t: Theme, brand: EmailBrand): string {
   if (brand.logoUrl !== null) {
     return `<img src="${escapeHtml(brand.logoUrl)}" alt="${name}" height="32" style="display:block;height:32px;width:auto;max-width:200px;border:0;outline:none;text-decoration:none;${text(`font-size:18px;font-weight:700;color:${t.light.text};`)}">`;
   }
-  return `<span class="rk-text" style="${text(`font-size:18px;line-height:24px;font-weight:700;letter-spacing:-0.2px;color:${t.light.text};`)}">${name}</span>`;
+  return `<span class="rk-text" style="${text(`font-size:17px;line-height:24px;font-weight:600;letter-spacing:-0.2px;color:${t.light.text};`)}">${name}</span>`;
 }
 
 /**
@@ -170,11 +174,11 @@ function supportLine(t: Theme, brand: EmailBrand): string {
  * footer(themeFor(SYSTEM_BRAND), SYSTEM_BRAND, 'you signed up.');
  */
 export function footer(t: Theme, brand: EmailBrand, reason: string): string {
-  const line = (html: string, extra = ''): string =>
-    `<p class="rk-muted" style="margin:0 0 6px;${text(`font-size:13px;line-height:20px;color:${t.light.muted};`)}${extra}">${html}</p>`;
+  const line = (html: string): string =>
+    `<p class="rk-muted" style="margin:0 0 4px;${text(`font-size:12px;line-height:18px;color:${t.light.muted};`)}">${html}</p>`;
   const support = supportLine(t, brand);
   return [
-    line(`<strong class="rk-text" style="color:${t.light.text};font-weight:600;">${escapeHtml(brand.name)}</strong>`),
+    line(`<strong style="font-weight:600;">${escapeHtml(brand.name)}</strong>`),
     line(`${FOOTER_REASON_PREFIX} ${reason}`),
     support === '' ? '' : line(support),
   ]
@@ -189,7 +193,7 @@ export function footer(t: Theme, brand: EmailBrand, reason: string): string {
  */
 function attribution(t: Theme, brand: EmailBrand): string {
   if (!brand.attribution) return '';
-  return `\n<p class="rk-muted" style="margin:14px 0 0;${text(`font-size:12px;line-height:18px;color:${t.light.muted};`)}"><a class="rk-muted" href="${ATTRIBUTION_URL}" target="_blank" style="color:${t.light.muted};text-decoration:none;">${ATTRIBUTION_TEXT}</a></p>`;
+  return `\n<p class="rk-muted" style="margin:16px 0 0;${text(`font-size:12px;line-height:18px;color:${t.light.muted};`)}"><a class="rk-muted" href="${ATTRIBUTION_URL}" target="_blank" style="color:${t.light.muted};text-decoration:none;">${ATTRIBUTION_TEXT}</a></p>`;
 }
 
 /**
@@ -223,26 +227,25 @@ body{margin:0;padding:0;width:100%;-webkit-text-size-adjust:100%;-ms-text-size-a
 table,td{mso-table-lspace:0pt;mso-table-rspace:0pt}
 img{-ms-interpolation-mode:bicubic}
 a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}
-@media (max-width:620px){.rk-outer{padding:24px 12px!important}.rk-pad{padding-left:24px!important;padding-right:24px!important}}
+@media (max-width:620px){.rk-outer{padding:20px 12px!important}.rk-pad{padding-left:24px!important;padding-right:24px!important}.rk-body-pad{padding-top:32px!important}}
 ${darkModeCss(t)}
 </style>
 </head>
 <body class="rk-canvas" style="margin:0;padding:0;width:100%;background-color:${l.canvas};">
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(spec.preheader)}${PREHEADER_PAD}</div>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" class="rk-canvas" style="background-color:${l.canvas};">
-<tr><td align="center" class="rk-outer" style="padding:40px 16px;">
+<tr><td align="center" class="rk-outer" style="padding:48px 16px;">
 <!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="${CONTENT_WIDTH}" align="center"><tr><td><![endif]-->
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:${CONTENT_WIDTH}px;margin:0 auto;">
-<tr><td class="rk-pad" style="padding:0 40px 24px;" align="left">${header(t, brand)}</td></tr>
-<tr><td class="rk-card" style="background-color:${l.card};border:1px solid ${l.border};border-radius:12px;">
+<tr><td class="rk-pad" style="padding:0 48px 20px;" align="left">${header(t, brand)}</td></tr>
+<tr><td class="rk-card" style="background-color:${l.card};border:1px solid ${l.border};border-radius:14px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
-<tr><td style="height:4px;background-color:${t.accent};border-radius:11px 11px 0 0;font-size:0;line-height:0;">&nbsp;</td></tr>
-<tr><td class="rk-pad" style="padding:36px 40px 20px;" align="left">
+<tr><td class="rk-pad rk-body-pad" style="padding:44px 48px 28px;" align="left">
 ${blocks}
 </td></tr>
 </table>
 </td></tr>
-<tr><td class="rk-pad" style="padding:24px 40px 0;" align="left">
+<tr><td class="rk-pad" style="padding:28px 48px 0;" align="left">
 ${footer(t, brand, spec.reason)}${attribution(t, brand)}
 </td></tr>
 </table>

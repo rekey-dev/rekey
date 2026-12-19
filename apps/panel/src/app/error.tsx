@@ -53,8 +53,8 @@ export default function RootError({
       <div className="w-full max-w-md rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-10 text-center space-y-3">
         <h1 className="text-xl font-semibold text-[var(--color-fg)]">Something went wrong</h1>
         <p className="text-sm text-[var(--color-muted-fg)]">
-          This page failed to load. Retrying usually fixes transient problems; if it keeps
-          happening, note what you were doing and contact support.
+          This page failed to load. Trying again usually fixes a passing problem. If it keeps
+          happening, tell whoever runs this Rekey what you were doing.
           {error.digest ? ` (ref ${error.digest})` : ''}
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-1">

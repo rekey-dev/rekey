@@ -15,7 +15,7 @@ import { ConfirmSubmit } from './confirm-submit';
 import { SubmitButton } from './submit-button';
 
 const inputCls =
-  'w-full min-h-11 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]';
+  'portal-input';
 
 function CopyLinkButton({ link, email }: { link: string; email: string }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
@@ -59,7 +59,7 @@ export function InvitationOutcome({
                 and send it to them yourself. It is shown only now.
               </Banner>
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium text-[var(--color-fg)]">Invitation link</span>
+                <span className="portal-label">Invitation link</span>
                 <input readOnly value={state.link} onFocus={(e) => e.currentTarget.select()} className={`${inputCls} font-mono`} />
               </label>
             </>
@@ -102,12 +102,12 @@ export function InviteMemberForm({
       <InvitationOutcome slug={slug} organizationId={organizationId} state={state} />
       <form action={action} className="space-y-3">
         <label className="block space-y-1.5">
-          <span className="text-sm font-medium text-[var(--color-fg)]">Email address</span>
+          <span className="portal-label">Email address</span>
           <input name="email" type="email" required autoComplete="off" className={inputCls} />
         </label>
         {roles.length > 0 && (
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">Role</span>
+            <span className="portal-label">Role</span>
             <select name="role" defaultValue="" className={inputCls}>
               <option value="">Default role</option>
               {roles.map((role) => (

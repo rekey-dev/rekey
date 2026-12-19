@@ -2,7 +2,7 @@
 
 Self-hostable, multi-tenant auth and billing for the apps you run. User auth and provider-agnostic billing share one tenant model, behind one API, in one `docker compose --profile full up`.
 
-> **Status:** 2.1.0 is the latest stable release. 2.2.0 is in release candidates, with its stable release to follow. [MIT licensed](LICENSE).
+> **Status:** 3.0.0 is the latest release: offline licence files, releases and update checks for installed software, app data, referral programs, Dodo Payments and Tebex. Upgrading from 2.5: [docs/migrating-to-3.0.md](docs/migrating-to-3.0.md). [MIT licensed](LICENSE).
 
 ## For AI agents
 
@@ -11,8 +11,8 @@ If you're an AI coding agent reading this repo, start at [AGENTS.md](AGENTS.md).
 ## Quick start
 
 **Building an app on Rekey Cloud?** You need none of the self-host setup below.
-[rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart) goes from a free
-workspace (no card) to a signed-in user in a Next.js app, with the drop-in
+[rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart) goes from a
+workspace to a signed-in user in a Next.js app, with the drop-in
 `<SignIn>` form and two environment variables. Or clone a starter:
 [Next.js](https://github.com/rekey-dev/nextjs-starter),
 [Astro](https://github.com/rekey-dev/astro-starter),
@@ -28,7 +28,7 @@ cp .env.example .env             # fill POSTGRES_PASSWORD, REDIS_PASSWORD,
                                  # then paste the datastore passwords into
                                  # DATABASE_URL/REDIS_URL — compose does not do it for you
 docker compose --profile full up # Postgres + Redis + API (:3030) + panel (:3031)
-                                 #                       + portal (:3050)
+                                 #   + portal (:3050) + support portal (:3051)
 ```
 
 Every published port binds to `127.0.0.1`, so this is a **local** stack — bringing
@@ -79,7 +79,8 @@ Apps (each runs on a fixed dev port):
 |---|---|---|---|
 | `apps/api` | `@rekey.dev/api` | 3030 | Fastify monolith — auth + billing + admin API |
 | `apps/panel` | `@rekey.dev/panel` | 3031 | Next.js admin panel (panel.rekey.dev) |
-| `apps/portal` | `@rekey.dev/portal` | 3050 | Hosted customer portal V2 (portal.rekey.dev) |
+| `apps/portal` | `@rekey.dev/portal` | 3050 | Hosted customer portal (portal.rekey.dev) |
+| `apps/support` | `@rekey.dev/support` | 3051 | Support portal, where your support team helps customers |
 
 There is no `examples/` directory: the demo apps that lived there were removed
 in #261 because they had drifted from the API they demonstrated. Working
@@ -92,15 +93,17 @@ Packages:
 
 - `packages/shared-types` — Zod schemas shared between API and SDKs
 - `packages/sdk-node` — `@rekey.dev/node`, the server SDK
-- `packages/sdk-react`, `packages/sdk-nextjs` — client SDKs
+- `packages/sdk-react`, `packages/sdk-nextjs`, `packages/sdk-astro`: client SDKs
 - `packages/cli` — the `rekey` CLI
 - `packages/mcp` — MCP server
+- `crates/rekey-client`: the Rust client core. It checks a licence file offline, activates, refreshes and reads release documents
 - `prisma/schema.prisma` — owned by `apps/api`
 
 Docs (`docs/`):
 
 | Doc | What |
 |---|---|
+| [deploy-render.md](docs/deploy-render.md) | Deploying on Render from the Blueprint in `render.yaml`: Render Postgres, Key Value and three web services |
 | [quickstart.md](docs/quickstart.md) | Self-host quickstart: fresh clone → running API → first Application → first end-user. The Cloud quickstart is [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart) |
 | [api-url.md](docs/api-url.md) | Which URL to point the SDK at — Rekey Cloud vs self-hosted |
 | [concepts.md](docs/concepts.md) | Tenant / Application / EndUser data model |
@@ -112,24 +115,29 @@ Docs (`docs/`):
 | [webhooks.md](docs/webhooks.md) | Outbound events, signature verification, retries |
 | [email-templates.md](docs/email-templates.md) | Custom transactional email: register, publish, preview, send by key from your backend |
 | [devices.md](docs/devices.md) | Device-bound sessions, the `max_devices` entitlement, licence seats |
+| [releases.md](docs/releases.md) | Installers, update checks, staged rollouts and download storage for installed software |
+| [referrals.md](docs/referrals.md) | Referral programs: partner links and codes, commission, payouts |
+| [lists.md](docs/lists.md) | Waitlists, newsletters and contact forms |
 | [external-billing.md](docs/external-billing.md) | Bring your own billing: an inbound-only provider fed by your own system's events |
 | [portal.md](docs/portal.md) | Hosted customer self-service billing portal |
+| [support-portal.md](docs/support-portal.md) · [support-mode.md](docs/support-mode.md) | A separate app for your support team, two support levels with the actions you choose, and support mode |
 | [errors.md](docs/errors.md) | Error envelope + the complete code reference |
-| [migrating-to-2.4.md](docs/migrating-to-2.4.md) · [migrating-to-2.2.md](docs/migrating-to-2.2.md) | Upgrading a deployment and its integrations to 2.4 from 2.3, and to 2.2 from 2.1 |
+| [migrating-to-3.0.md](docs/migrating-to-3.0.md) · [migrating-to-2.4.md](docs/migrating-to-2.4.md) · [migrating-to-2.2.md](docs/migrating-to-2.2.md) | Upgrading a deployment and its integrations to 3.0 from 2.5, to 2.4 from 2.3, and to 2.2 from 2.1 |
 | [jwks.md](docs/jwks.md) · [oidc-provider.md](docs/oidc-provider.md) · [tenant-auth.md](docs/tenant-auth.md) · [mcp.md](docs/mcp.md) · [data-erasure.md](docs/data-erasure.md) | Everything else |
 
 ## Billing providers
 
-Stripe, PayPal, and Razorpay ship in the box, all behind one `BillingProvider`
-interface with geographic routing (Razorpay for India, Stripe elsewhere, by
-default — configurable per Application). Need a different processor? Providers
+Stripe, PayPal, Razorpay, Dodo Payments and Tebex ship in the box, all behind
+one `BillingProvider` interface with routing per currency and country,
+configurable per Application. Dodo and Tebex are in early beta: please
+[report any issue](https://github.com/rekey-dev/rekey/issues) you come across. Need a different processor? Providers
 are self-describing modules — one directory describes checkout, webhook
 verification, and event mapping, and the registry wires up the rest. See
 [docs/billing-providers.md](docs/billing-providers.md) for the how-to.
 
 Billing is **off** on a new Application (`billingConfig.enabled` defaults to
 `false`) — every billing endpoint answers `403 BILLING_DISABLED` until an
-operator turns it on in Panel → Application → Billing.
+operator turns it on in Panel → your product → Settings → Billing setup.
 
 The core modules under `apps/api/src/modules/` (including `auth`, `billing`, `plans`, `api-keys` and `applications`) ship their own `AGENTS.md` describing what the module is for and what an agent should not do there. If a module has none, start from its `*.routes.ts` file.
 

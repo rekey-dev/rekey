@@ -53,6 +53,7 @@ describe('the plan catalogue', () => {
       'name',
       'price',
       'prices',
+      'requiresPlan',
       'slug',
       'trialDays',
     ];
@@ -124,7 +125,7 @@ describe('the plan catalogue', () => {
         price: { amount: 2000, currency: 'USD' },
       });
       expect(Object.keys(plan!).sort()).toEqual(
-        [...PLAN_KEYS, 'active', 'applicationId', 'createdAt', 'defaultPriceId', 'localPrices', 'metadata', 'registrationError', 'registrationStatus', 'updatedAt'].sort(),
+        [...PLAN_KEYS, 'active', 'applicationId', 'createdAt', 'defaultPriceId', 'ladderWarnings', 'localPrices', 'metadata', 'priority', 'registrationError', 'registrationStatus', 'updatedAt'].sort(),
       );
     });
   });

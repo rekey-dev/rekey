@@ -57,7 +57,7 @@ export function profileFieldUnsupported(key: string, allowed: string[]): RekeyEr
     message: `"${key}" is not a select or boolean profile field of this Application, so its answers cannot be charted.`,
     fix: allowed.length
       ? `Use one of: ${allowed.join(', ')}.`
-      : 'This Application has no select or boolean profile fields; add one under Users → Profile fields.',
+      : 'This Application has no select or boolean profile fields; add one under Settings → Onboarding.',
   });
 }
 

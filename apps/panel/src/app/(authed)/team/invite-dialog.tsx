@@ -7,13 +7,14 @@ import { ApiErrorText } from '@/components/api-error';
 import { Field, fieldInputCls } from '@/components/Field';
 import { APP_GRANT_LABEL, APP_GRANT_ROLES, ROLE_LABEL, ROLE_SUMMARY, assignableRoles } from '@/lib/workspace-roles';
 import { invite } from './actions';
+import { SupportAccountNotice } from './support-account-notice';
 
 const ERR: Record<string, string> = {
   missing: 'Enter the email address of the person you want to invite.',
   TENANT_ROLE_INSUFFICIENT: 'Admins can invite members only. Ask an owner to invite an admin or owner.',
-  INVITE_TARGET_ALREADY_MEMBER: 'That person is already in this workspace.',
+  INVITE_TARGET_ALREADY_MEMBER: 'That person is already in this workspace. Change what they can do on the Product access tab.',
   EMAIL_NOT_VERIFIED: 'Confirm your own email address first (check your inbox), then invite people.',
-  APPLICATION_NOT_FOUND: 'One of those apps no longer exists. Pick the apps again.',
+  APPLICATION_NOT_FOUND: 'One of those products no longer exists. Pick the products again.',
 };
 
 /**
@@ -28,6 +29,7 @@ export function InviteDialog({
   error,
   errorDetail,
   errorFix,
+  signupClosed = false,
 }: {
   actorRole: string;
   workspaceName: string;
@@ -35,13 +37,15 @@ export function InviteDialog({
   error: string | undefined;
   errorDetail?: string | undefined;
   errorFix?: string | undefined;
+  /** The installation creates no accounts, so only people who already have one can accept. */
+  signupClosed?: boolean;
 }): React.JSX.Element {
   const roles = assignableRoles(actorRole);
   return (
     <Modal
       trigger="Invite people"
       title={`Invite someone to ${workspaceName}`}
-      description="They get an email with a link to join. If they are new, they create their account from that link."
+      description="They get a join link that works for 7 days, by email when email is set up here. Someone new creates their account from that link."
       modalKey="newInvite"
     >
       <RevealActionForm action={invite} clearParams={['newInvite']} className="group space-y-5">
@@ -94,10 +98,10 @@ export function InviteDialog({
         </fieldset>
         {/* Shown only while Member is picked: owners and admins reach every app. */}
         <fieldset className="hidden space-y-2 group-has-[[name=role][value=MEMBER]:checked]:block">
-          <legend className="mb-2 text-sm font-medium">Which apps can they use?</legend>
+          <legend className="mb-2 text-sm font-medium">Which products can they use?</legend>
           {applications.length === 0 ? (
             <p className="text-xs text-[var(--color-muted-fg)]">
-              This workspace has no apps yet. Once you create one, give them access on the App access tab.
+              This workspace has no products yet. Once you create one, give them access on the Product access tab.
             </p>
           ) : (
             applications.map((a) => (
@@ -133,6 +137,14 @@ export function InviteDialog({
             ))
           )}
         </fieldset>
+        <SupportAccountNotice />
+        {signupClosed && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">
+            This installation is not creating new accounts (OPERATOR_SIGNUP_MODE is closed), so the invitation
+            works only for someone who already has an account here. To let invited people create one, the
+            administrator sets OPERATOR_SIGNUP_MODE=invite and restarts the API.
+          </p>
+        )}
         <div className="flex justify-end">
           <SubmitButton
             pendingLabel="Sending…"

@@ -37,9 +37,8 @@ export default async function AccountActivityPage({
       <div>
         <h2 className="text-lg font-semibold">My requests</h2>
         <p className="text-sm text-neutral-600 dark:text-neutral-500 mt-1">
-          Recent requests made to the Rekey API under your operator session, which the panel issues
-          these on your behalf as you navigate. Newest first. Captured best-effort and capped to
-          your most recent requests.
+          Your recent requests to the Rekey API, newest first. Most come from the panel itself as you
+          move between pages. Recording is best-effort and keeps only your most recent requests.
         </p>
       </div>
 

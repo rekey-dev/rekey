@@ -114,7 +114,7 @@ export async function tenantEndUserBanRoutes(app: FastifyInstance): Promise<void
   app.post(
     '/:id/end-users/:euid/ban',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'ban', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],
@@ -174,7 +174,7 @@ export async function tenantEndUserBanRoutes(app: FastifyInstance): Promise<void
   app.post(
     '/:id/end-users/:euid/unban',
     {
-      config: { access: { scope: 'end-users:write' } },
+      config: { supportAction: 'unban', access: { scope: 'end-users:write' } },
       schema: {
         tags: ['Tenant · End-users'],
         security: [{ tenantSession: [] }],

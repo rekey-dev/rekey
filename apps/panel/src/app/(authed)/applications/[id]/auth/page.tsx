@@ -12,12 +12,13 @@ import { PRIMARY_METHODS } from './methods';
 import { JumpList } from '@/components/JumpList';
 import { BlockedDomainsInput } from '@/components/BlockedDomainsInput';
 import { savedStateKey } from '@/lib/saved-state-key';
+import { MoreOptions } from '@/components/MoreOptions';
 
 
 
 
 const ERR: Record<string, string> = {
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can change auth settings.',
+  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins, or members with Full access to this product, can change sign-in settings.',
 };
 
 export default async function AuthMethodsPage({
@@ -88,10 +89,10 @@ export default async function AuthMethodsPage({
     <div className="space-y-6">
       <PageHeader
         level={2}
-        title="Methods"
+        title="Sign-in methods"
         description={
           <>
-            How end-users sign up and sign in to this application, and the rules their accounts
+            How customers sign up and sign in to this product, and the rules their accounts
             follow. Acting as an OpenID Connect provider is set up under{' '}
             <Link href={`/applications/${id}/oauth-clients#oidc-provider`} className="underline underline-offset-2">
               OAuth clients
@@ -106,8 +107,8 @@ export default async function AuthMethodsPage({
           { href: '#sign-in', label: 'Sign-in methods' },
           { href: '#sign-up', label: 'Sign-up & access' },
           { href: '#email-rules', label: 'Email rules' },
-          { href: '#app-urls', label: 'Your application' },
-          { href: '#passwords', label: 'Passwords & 2FA' },
+          { href: '#app-urls', label: 'Your product' },
+          { href: '#passwords', label: 'Passwords & two-factor' },
           { href: '#sessions', label: 'Verification & sessions' },
         ]}
       />
@@ -131,7 +132,7 @@ export default async function AuthMethodsPage({
         <section id="sign-in" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
           <SectionHeader
             title="Sign-in methods"
-            description="What end-users can authenticate with. OAuth providers are managed on their own tab. A provider counts as on once it's configured."
+            description="How customers can prove who they are. Social sign-in (Google, GitHub and others) is set up under Sign-in providers, and a provider is on once it is configured."
           />
           <Card padded={false} className="divide-y divide-[var(--color-border)]">
             {PRIMARY_METHODS.map((m) => (
@@ -167,18 +168,18 @@ export default async function AuthMethodsPage({
         <section id="sign-up" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
           <SectionHeader
             title="Sign-up & access"
-            description="Who can create accounts, and whether end-users can form multi-user teams."
+            description="Who can create accounts, and whether customers can form multi-user teams."
           />
           <Card padded={false} className="divide-y divide-[var(--color-border)]">
             <div className="px-5 py-4">
               <Field
-                label="End-user sign-up"
+                label="Customer sign-up"
                 hint={
                   <>
                     Controls who can create new accounts, whatever the sign-up method (password,
                     magic link, or OAuth). <strong>Secret-key only</strong> means only your own
-                    server can create accounts. Use it when you provision users yourself.{' '}
-                    <strong>Invite only</strong> blocks all new sign-ups. Existing users can always
+                    server can create accounts. Use it when you add customers yourself.{' '}
+                    <strong>Invite only</strong> blocks all new sign-ups. Existing customers can always
                     sign in. Blocked attempts return a clear error code (e.g.{' '}
                     <code className="text-xs">SIGNUP_DISABLED</code>) your app can handle.
                   </>
@@ -189,68 +190,76 @@ export default async function AuthMethodsPage({
                   defaultValue={signupMode}
                   className={`${inputCls} w-full sm:w-80`}
                 >
-                  <option value="public">Public: any key may create users</option>
-                  <option value="secret_only">Secret-key only: server-side sign-up</option>
-                  <option value="invite_only">Invite only: no public sign-up</option>
-                </select>
-              </Field>
-            </div>
-            <ToggleRow
-              name="sendVerificationEmailOnSignUp"
-              label="Send a verification email on sign-up"
-              defaultChecked={sendVerificationEmailOnSignUp}
-              hint={
-                <>
-                  Emails new password sign-ups a confirmation link, in addition to the welcome
-                  email, so you don&apos;t have to call{' '}
-                  <code className="text-xs">auth.sendVerificationEmail()</code> yourself. Sent
-                  through this app&apos;s email transport (Email tab); with none configured nothing
-                  goes out and sign-up still succeeds. Magic-link and OAuth sign-ups skip it: those
-                  addresses are already proven. Ignored while{' '}
-                  <strong>Require a verified email</strong> is on: the link is then the only way
-                  into a new account, so it always goes out.
-                </>
-              }
-            />
-            <div className="px-5 py-4">
-              <Field
-                label="Welcome email"
-                hint={
-                  <>
-                    When a new account gets the welcome email. <strong>On sign-up</strong> sends it
-                    as the account is created, except that while <strong>Require a verified
-                    email</strong> is on, an unverified address gets it once it is confirmed.{' '}
-                    <strong>After verification</strong> always waits for a confirmed address.
-                    Magic-link sign-ups, and OAuth sign-ups whose provider vouches for the address,
-                    get it straight away in both. Users you create or import never get one. The
-                    Email tab can still switch the welcome email off.
-                  </>
-                }
-              >
-                <select
-                  name="welcomeEmail"
-                  defaultValue={welcomeEmail}
-                  className={`${inputCls} w-full sm:w-80`}
-                >
-                  <option value="on_signup">On sign-up</option>
-                  <option value="on_verified">After email verification</option>
-                  <option value="off">Never</option>
+                  <option value="public">Public: anyone can sign up from your app</option>
+                  <option value="secret_only">Secret-key only: only your server signs people up</option>
+                  <option value="invite_only">Invite only: you add every customer</option>
                 </select>
               </Field>
             </div>
             <ToggleRow
               name="organizationsEnabled"
-              label="Organizations (teams)"
+              label="Team accounts"
               defaultChecked={organizationsEnabled}
               hint={
                 <>
-                  Lets end-users create shared team accounts and invite teammates. Enable this if
+                  Lets customers create shared team accounts and invite members. Turn this on if
                   your product has team workspaces; leave it off for purely individual accounts.
-                  View existing orgs on the Organizations tab. While off, organization API calls
+                  View existing team accounts on the Team accounts tab. While off, team account API calls
                   return <code className="text-xs">ORGANIZATIONS_NOT_ENABLED</code>.
                 </>
               }
             />
+            <div className="px-5 py-4">
+              <MoreOptions
+                form="auth-sign-up-edit"
+                summary="Verification and welcome emails"
+                mustOpen={!sendVerificationEmailOnSignUp || welcomeEmail !== 'on_signup'}
+              >
+                <ToggleRow
+                  padded={false}
+                  name="sendVerificationEmailOnSignUp"
+                  label="Send a verification email on sign-up"
+                  defaultChecked={sendVerificationEmailOnSignUp}
+                  hint={
+                    <>
+                      Emails new password sign-ups a confirmation link, in addition to the welcome
+                      email, so you don&apos;t have to call{' '}
+                      <code className="text-xs">auth.sendVerificationEmail()</code> yourself. Sent through this product&apos;s email sender (Settings, Email sending); with none configured nothing
+                      goes out and sign-up still succeeds. Magic-link and OAuth sign-ups skip it: those
+                      addresses are already proven. Ignored while{' '}
+                      <strong>Require a verified email</strong> is on: the link is then the only way
+                      into a new account, so it always goes out.
+                    </>
+                  }
+                />
+                <div>
+                  <Field
+                    label="Welcome email"
+                    hint={
+                      <>
+                        When a new account gets the welcome email. <strong>On sign-up</strong> sends it
+                        as the account is created, except that while <strong>Require a verified
+                        email</strong> is on, an unverified address gets it once it is confirmed.{' '}
+                        <strong>After verification</strong> always waits for a confirmed address.
+                        Magic-link sign-ups, and OAuth sign-ups whose provider vouches for the address,
+                        get it straight away in both. Customers you create or import never get one.
+                        Settings, Email sending can still switch the welcome email off.
+                      </>
+                    }
+                  >
+                    <select
+                      name="welcomeEmail"
+                      defaultValue={welcomeEmail}
+                      className={`${inputCls} w-full sm:w-80`}
+                    >
+                      <option value="on_signup">On sign-up</option>
+                      <option value="on_verified">After email verification</option>
+                      <option value="off">Never</option>
+                    </select>
+                  </Field>
+                </div>
+              </MoreOptions>
+            </div>
           </Card>
         </section>
 
@@ -258,7 +267,7 @@ export default async function AuthMethodsPage({
         <section id="email-rules" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
           <SectionHeader
             title="Sign-up email rules"
-            description="Which email addresses may create an account. Existing users always sign in, and users you create or import here are never checked."
+            description="Which email addresses may create an account. Existing customers always sign in, and customers you create or import here are never checked."
           />
           <Card className="space-y-5">
             <Field
@@ -319,12 +328,12 @@ export default async function AuthMethodsPage({
         {/* 3, Where the application lives: email links and allowed redirects. */}
         <section id="app-urls" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
           <SectionHeader
-            title="Your application"
-            description="Where this application lives on the web: the address emails link back to, and where sign-in may send users afterwards."
+            title="Your product"
+            description="Where this product lives on the web: the address emails link back to, and where sign-in may send customers afterwards."
           />
           <Card>
             <Field
-              label="Application URL"
+              label="Product URL"
               hint={
                 <>
                   The base address of your own app, e.g.{' '}
@@ -366,9 +375,9 @@ export default async function AuthMethodsPage({
               label="Redirect URLs"
               hint={
                 <>
-                  Where users can be sent back to after signing in. One URL per line, for example{' '}
+                  Where customers can be sent back to after signing in. One URL per line, for example{' '}
                   <code className="text-xs">https://yourapp.com/callback</code>. Sign-in flows may
-                  only redirect to addresses on this list, which stops attackers bouncing users to
+                  only redirect to addresses on this list, which stops attackers sending customers to
                   look-alike sites. Invalid URLs are rejected on save.
                 </>
               }
@@ -388,7 +397,7 @@ export default async function AuthMethodsPage({
         <section id="passwords" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
           <SectionHeader
             title="Passwords & two-factor"
-            description="Rules every end-user password meets, and whether a second sign-in step is offered or required."
+            description="Rules every customer password meets, and whether a second sign-in step is offered or required."
           />
           <Card className="space-y-5">
             <ToggleRow
@@ -398,8 +407,7 @@ export default async function AuthMethodsPage({
               defaultChecked={breachCheckEnabled}
               hint={
                 <>
-                  Refuses a password that has appeared in a known data breach, checked whenever a
-                  user sets or changes one. Recommended on. The password never leaves your server:
+                  Refuses a password that has appeared in a known data breach, checked whenever a customer sets or changes one. Recommended on. The password never leaves your server:
                   only an anonymous fragment of its fingerprint is compared against the public
                   breach list (
                   <a
@@ -415,36 +423,42 @@ export default async function AuthMethodsPage({
               }
             />
             <Field
-              label="Minimum password length"
-              hint="Enforced server-side on sign-up; 8 minimum."
-            >
-              <input
-                type="number"
-                name="passwordMinLength"
-                defaultValue={app.authConfig.passwordMinLength ?? 8}
-                min={8}
-                max={128}
-                className={`${inputCls} w-32 font-mono`}
-              />
-            </Field>
-            <Field
               label="Two-factor authentication (TOTP)"
               hint={
                 <>
                   Adds a second sign-in step using an authenticator app (with backup codes).{' '}
-                  <strong>Optional</strong> lets each user decide; <strong>required</strong>{' '}
-                  enforces it for everyone: users who haven&apos;t set it up can sign in but can
+                  <strong>Optional</strong> lets each customer decide; <strong>required</strong>{' '}
+                  enforces it for everyone: customers who haven&apos;t set it up can sign in but can
                   do nothing else until they do (your app sees{' '}
                   <code className="text-xs">mfaEnrollmentRequired</code> and routes them to setup).
                 </>
               }
             >
               <select name="mfa" defaultValue={mfaPolicy} className={`${inputCls} w-full sm:w-72`}>
-                <option value="off">Off: end-users cannot enable 2FA</option>
-                <option value="optional">Optional: end-users may enable 2FA</option>
-                <option value="required">Required: force enrollment at sign-in</option>
+                <option value="off">Off: customers cannot turn on two-factor</option>
+                <option value="optional">Optional: customers may turn on two-factor</option>
+                <option value="required">Required: customers must set it up after signing in</option>
               </select>
             </Field>
+            <MoreOptions
+              form="auth-passwords-edit"
+              summary="Minimum password length"
+              mustOpen={(app.authConfig.passwordMinLength ?? 8) !== 8}
+            >
+              <Field
+                label="Minimum password length"
+                hint="Checked by the server whenever a customer sets or changes a password. At least 8."
+              >
+                <input
+                  type="number"
+                  name="passwordMinLength"
+                  defaultValue={app.authConfig.passwordMinLength ?? 8}
+                  min={8}
+                  max={128}
+                  className={`${inputCls} w-32 font-mono`}
+                />
+              </Field>
+            </MoreOptions>
           </Card>
         </section>
 
@@ -455,9 +469,9 @@ export default async function AuthMethodsPage({
             description={
               <>
                 Whether an unverified address gets a session, how sessions are tied to devices, and
-                how access tokens are signed. To sign every end-user out at once, use{' '}
+                how access tokens are signed. To sign every customer out at once, use{' '}
                 <Link href={`/applications/${id}/settings#force-logout`} className="underline">
-                  Sign out all end-users
+                  Sign out all customers
                 </Link>{' '}
                 in Settings.
               </>
@@ -472,10 +486,11 @@ export default async function AuthMethodsPage({
               defaultChecked={requireEmailVerification}
               hint={
                 <>
-                  No session until the user clicks their verification link: sign-up, sign-in and
+                  No session until the customer clicks their verification link: sign-up, sign-in and
                   refresh answer <code className="text-xs">EMAIL_NOT_VERIFIED</code> (403) instead.{' '}
                   <strong>Applies to existing accounts the moment you save</strong>: anyone who
-                  never confirmed is signed out within 15 minutes, so check the verification email
+                  never confirmed is signed out when their current access token expires (15 minutes
+                  by default), so check the verification email
                   is going out first, and give your sign-in screen a &ldquo;send it again&rdquo;
                   button wired to{' '}
                   <code className="text-xs">POST /api/v1/auth/resend-verification</code>. A
@@ -493,112 +508,148 @@ export default async function AuthMethodsPage({
               }
             />
 
-            <Field
-              label="End-user token signing"
-              hint={
-                <>
-                  <strong>HS256</strong> signs with this deployment&apos;s shared secret, so checking
-                  a token needs that secret: fine when only your own backend checks them. <strong>RS256</strong> signs with a key pair
-                  and publishes the public half at{' '}
-                  <code className="text-xs">/.well-known/jwks.json</code>, so anyone can check a
-                  token without being able to make one. OpenID Connect ID tokens always use RS256.
-                  Changing this invalidates access tokens signed the old way, so expect a round
-                  of refreshes and sign-ins.
-                </>
+            <MoreOptions
+              form="auth-sessions-edit"
+              summary="Token signing, devices, account deletion"
+              mustOpen={
+                tokenAlg !== 'HS256' ||
+                (app.authConfig.deviceBinding ?? 'optional') !== 'optional' ||
+                (app.authConfig.deviceRelease ?? 'self_service') !== 'self_service' ||
+                (app.authConfig.deviceOverLimit ?? 'keep') !== 'keep' ||
+                (app.authConfig.accountDeletion ?? 'self_service') !== 'self_service'
               }
             >
-              <select
-                name="tokenAlg"
-                defaultValue={tokenAlg}
-                className="w-full max-w-xs rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+              <Field
+                label="Customer token signing"
+                hint={
+                  <>
+                    <strong>HS256</strong> signs with this deployment&apos;s shared secret, so checking
+                    a token needs that secret: fine when only your own backend checks them. <strong>RS256</strong> signs with a key pair
+                    and publishes the public half at{' '}
+                    <code className="text-xs">/.well-known/jwks.json</code>, so anyone can check a
+                    token without being able to make one. OpenID Connect ID tokens always use RS256.
+                    Rekey keeps accepting tokens signed the old way until they expire. If your own
+                    backend checks tokens, let it accept both kinds until then.
+                  </>
+                }
               >
-                <option value="HS256">HS256: shared secret (default)</option>
-                <option value="RS256">RS256: public keypair, third parties can verify</option>
-              </select>
-            </Field>
+                <select
+                  name="tokenAlg"
+                  defaultValue={tokenAlg}
+                  className="w-full max-w-xs rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+                >
+                  <option value="HS256">HS256: shared secret (default)</option>
+                  <option value="RS256">RS256: public keypair, third parties can verify</option>
+                </select>
+              </Field>
 
 
 
-            {/* This setting exists on the schema, on the PATCH body, in the
-                published OpenAPI and in the operator MCP tool, and had no
-                control here, so device binding could only ever be switched on
-                over the API or by an agent, and a deployment driven from the
-                panel could not use the feature at all. The parity test that
-                keeps those four surfaces in step compares API artifacts only,
-                which is why the omission was silent. */}
-            <Field
-              label="Device binding"
-              hint={
-                <>
-                  Binds each session to the machine it was created on. The client sends an opaque
-                  fingerprint at sign-in; Rekey records a device, enforces the{' '}
-                  <code className="text-xs">max_devices</code> feature entitlement against it, and
-                  puts the device id in the token as the <code className="text-xs">dev</code> claim.{' '}
-                  <strong>Required</strong> refuses a sign-in that carries no fingerprint, so turn
-                  it on only once your clients send one. Otherwise every sign-in fails. Devices
-                  are listed and released per end-user under End-users.
-                </>
-              }
-            >
-              <select
-                name="deviceBinding"
-                defaultValue={app.authConfig.deviceBinding ?? 'optional'}
-                className={`${inputCls} w-full sm:w-72`}
+              {/* This setting exists on the schema, on the PATCH body, in the
+                  published OpenAPI and in the operator MCP tool, and had no
+                  control here, so device binding could only ever be switched on
+                  over the API or by an agent, and a deployment driven from the
+                  panel could not use the feature at all. The parity test that
+                  keeps those four surfaces in step compares API artifacts only,
+                  which is why the omission was silent. */}
+              <Field
+                label="Device binding"
+                hint={
+                  <>
+                    Binds each session to the device it was created on. The client sends an opaque
+                    fingerprint at sign-in; Rekey records a device, enforces the plan&apos;s{' '}
+                    <code className="text-xs">max_devices</code> limit (set under What is included), and
+                    puts the device id in the token as the <code className="text-xs">dev</code> claim.{' '}
+                    <strong>Required</strong> refuses a sign-in that carries no fingerprint, so turn
+                    it on only once your clients send one. Otherwise every sign-in fails. Devices
+                    are listed and released per customer under Customers.
+                  </>
+                }
               >
-                <option value="optional">Optional: bind when a fingerprint is sent</option>
-                <option value="required">Required: refuse sign-in without a fingerprint</option>
-              </select>
-            </Field>
+                <select
+                  name="deviceBinding"
+                  defaultValue={app.authConfig.deviceBinding ?? 'optional'}
+                  className={`${inputCls} w-full sm:w-72`}
+                >
+                  <option value="optional">Optional: bind when a fingerprint is sent</option>
+                  <option value="required">Required: refuse sign-in without a fingerprint</option>
+                </select>
+              </Field>
 
-            <Field
-              label="Device release"
-              hint={
-                <>
-                  Who may free a device slot. <strong>End-users</strong> can release their own
-                  devices from your app. <strong>Operators only</strong> refuses that from the
-                  browser, so a user at the limit asks your support team, who release it here
-                  under End-users (or your backend does, with a secret key). A release button
-                  your own backend offers keeps working; remove it if release should go through
-                  support. It only holds when device binding is <strong>Required</strong>;
-                  otherwise a user at the limit signs in without a fingerprint and is not held
-                  by it.
-                </>
-              }
-            >
-              <select
-                name="deviceRelease"
-                defaultValue={app.authConfig.deviceRelease ?? 'self_service'}
-                className={`${inputCls} w-full sm:w-72`}
+              <Field
+                label="Device release"
+                hint={
+                  <>
+                    Who may free a device slot. <strong>Customers</strong> can release their own
+                    devices from your app. <strong>Operators only</strong> refuses that from the
+                    browser, so a customer at the limit asks your support team, who release it here
+                    under Customers (or your backend does, with a secret key). A release button
+                    your own backend offers keeps working; remove it if release should go through
+                    support. It only holds when device binding is <strong>Required</strong>;
+                    otherwise a customer at the limit signs in without a fingerprint and is not held
+                    by it.
+                  </>
+                }
               >
-                <option value="self_service">End-users release their own devices</option>
-                <option value="server_only">Operators only: release through support</option>
-              </select>
-            </Field>
+                <select
+                  name="deviceRelease"
+                  defaultValue={app.authConfig.deviceRelease ?? 'self_service'}
+                  className={`${inputCls} w-full sm:w-72`}
+                >
+                  <option value="self_service">Customers release their own devices</option>
+                  <option value="server_only">Operators only: release through support</option>
+                </select>
+              </Field>
 
-            <Field
-              label="Account deletion"
-              hint={
-                <>
-                  Who may delete an account through <code>DELETE /users/me</code>.{' '}
-                  <strong>End-users</strong> can delete their own from your app after confirming
-                  with their password or authenticator code, and your backend can too.{' '}
-                  <strong>Your backend only</strong> refuses the browser, so your server decides and
-                  confirms in its own way. <strong>Off</strong> refuses it everywhere; accounts are
-                  then removed only by an erasure here under End-users.
-                </>
-              }
-            >
-              <select
-                name="accountDeletion"
-                defaultValue={app.authConfig.accountDeletion ?? 'self_service'}
-                className={`${inputCls} w-full sm:w-72`}
+              <Field
+                label="Devices over the limit"
+                hint={
+                  <>
+                    What happens when a customer&rsquo;s device limit drops below the number of devices
+                    they have, after a downgrade or when a subscription ends. <strong>Keep</strong>{' '}
+                    leaves every device signed in and only refuses new ones.{' '}
+                    <strong>Release the oldest</strong> or <strong>the newest</strong> signs out the
+                    extra devices, counted by when each was first used, the next time any of the
+                    customer&rsquo;s devices signs in or refreshes its session. Like the limit itself, it
+                    only holds when device binding is <strong>Required</strong>.
+                  </>
+                }
               >
-                <option value="self_service">End-users delete their own account</option>
-                <option value="server_only">Your backend only (secret key)</option>
-                <option value="off">Off: operators erase accounts</option>
-              </select>
-            </Field>
+                <select
+                  name="deviceOverLimit"
+                  defaultValue={app.authConfig.deviceOverLimit ?? 'keep'}
+                  className={`${inputCls} w-full sm:w-72`}
+                >
+                  <option value="keep">Keep them all signed in</option>
+                  <option value="release_oldest">Release the oldest devices</option>
+                  <option value="release_newest">Release the newest devices</option>
+                </select>
+              </Field>
 
+              <Field
+                label="Account deletion"
+                hint={
+                  <>
+                    Who may delete an account through <code>DELETE /users/me</code>.{' '}
+                    <strong>Customers</strong> can delete their own from your app after confirming
+                    with their password or authenticator code, and your backend can too.{' '}
+                    <strong>Your backend only</strong> refuses the browser, so your server decides and
+                    confirms in its own way. <strong>Off</strong> refuses it everywhere; accounts are
+                    then removed only by an erasure here under Customers.
+                  </>
+                }
+              >
+                <select
+                  name="accountDeletion"
+                  defaultValue={app.authConfig.accountDeletion ?? 'self_service'}
+                  className={`${inputCls} w-full sm:w-72`}
+                >
+                  <option value="self_service">Customers delete their own account</option>
+                  <option value="server_only">Your backend only (secret key)</option>
+                  <option value="off">Off: operators erase accounts</option>
+                </select>
+              </Field>
+            </MoreOptions>
           </Card>
         </section>
 

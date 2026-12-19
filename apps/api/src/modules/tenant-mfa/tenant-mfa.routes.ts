@@ -85,9 +85,13 @@ async function stepUpIfEnrolled(
 export async function tenantMfaRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireTenantSession);
 
+  // Every route here is `supportSurface: 'self'`: an Application may require
+  // a second factor of its support agents, so they must be able to enrol one.
+
   app.get(
     '/status',
     {
+      config: { supportSurface: 'self' },
       schema: {
         tags: ['Tenant · MFA'],
         security: [{ tenantSession: [] }],
@@ -120,7 +124,7 @@ export async function tenantMfaRoutes(app: FastifyInstance): Promise<void> {
     {
       bodyLimit: CREDENTIAL_BODY_LIMIT,
       // Code-guessing surface once a factor is enrolled, same cap as confirm.
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       // `code`/`password` are optional (first-time setup sends neither), so a
       // caller may POST no body at all. Fastify validates a missing body
       // against `{type:'object'}` and answers 400 "body must be object", the
@@ -195,7 +199,7 @@ export async function tenantMfaRoutes(app: FastifyInstance): Promise<void> {
     {
       bodyLimit: CREDENTIAL_BODY_LIMIT,
       // Code-guessing surface, tight per-route HTTP cap.
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       schema: {
         tags: ['Tenant · MFA'],
         security: [{ tenantSession: [] }],
@@ -235,7 +239,7 @@ export async function tenantMfaRoutes(app: FastifyInstance): Promise<void> {
     '/disable',
     {
       bodyLimit: CREDENTIAL_BODY_LIMIT,
-      config: { rateLimit: authRateLimit(10) },
+      config: { supportSurface: 'self', rateLimit: authRateLimit(10) },
       preValidation: async (req) => {
         if (req.body === undefined || req.body === null) req.body = {};
       },

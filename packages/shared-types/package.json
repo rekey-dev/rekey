@@ -1,6 +1,6 @@
 {
   "name": "@rekey.dev/shared-types",
-  "version": "2.4.0",
+  "version": "3.0.0",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
@@ -24,6 +24,11 @@
       "types": "./dist/transport.d.ts",
       "import": "./dist/transport.js",
       "default": "./dist/transport.js"
+    },
+    "./page-response": {
+      "types": "./dist/page-response.d.ts",
+      "import": "./dist/page-response.js",
+      "default": "./dist/page-response.js"
     },
     "./checkout": {
       "types": "./dist/checkout.d.ts",

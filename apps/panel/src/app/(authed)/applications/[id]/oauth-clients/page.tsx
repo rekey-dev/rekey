@@ -83,7 +83,7 @@ const FLAGS: Record<string, { tone: 'success' | 'info'; text: string }> = {
 };
 
 const OIDC_ERR: Record<string, string> = {
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can change OpenID Connect settings.',
+  TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins, or members with Full access to this product, can change OpenID Connect settings.',
 };
 
 const inputCls =
@@ -140,10 +140,10 @@ export default async function OAuthClientsPage({
         title="OAuth clients"
         description={
           <>
-            Software that signs users in <strong>using</strong> this Application: MCP clients,
+            Software that signs people in <strong>using</strong> this product: MCP clients,
             and any relying party that treats it as an OpenID Connect provider. This is the
             opposite of <strong>Sign-in providers</strong>, which is where you configure the
-            providers your users sign in <em>with</em>.
+            providers your customers sign in <em>with</em>.
           </>
         }
       />
@@ -153,7 +153,7 @@ export default async function OAuthClientsPage({
       <section id="oidc-provider" className="scroll-mt-28 md:scroll-mt-20 rounded-lg border border-[var(--color-border)] p-5">
         <h2 className="text-sm font-semibold">OpenID Connect provider</h2>
         <p className="mt-1 max-w-2xl text-sm text-[var(--color-muted-fg)]">
-          Lets other products offer &ldquo;Sign in with {app.name}&rdquo;, so your end-users&apos;
+          Lets other products offer &ldquo;Sign in with {app.name}&rdquo;, so your customers&apos;
           accounts here become their accounts there. Leave it off unless you want to be an
           identity provider.
         </p>
@@ -188,7 +188,7 @@ export default async function OAuthClientsPage({
                 while open registration (below) is on, so close it once yours are connected. This is
                 separate from the MCP switch; either one turns on the shared sign-in endpoints.{' '}
                 {emailVerified ? (
-                  'Email addresses are shared, because this application requires a verified email.'
+                  'Email addresses are shared, because this product requires a verified email.'
                 ) : (
                   <>
                     Email addresses are not shared until{' '}
@@ -212,15 +212,15 @@ export default async function OAuthClientsPage({
               className={inputCls}
             />
             <span className="block max-w-2xl text-xs text-[var(--color-muted-fg)]">
-              Blank, Rekey shows its own sign-in page, which asks for an email and password. If
-              your users sign in with Google or GitHub they have no password, so point this at your
-              own login page and Rekey forwards the request there unchanged. Your page must still
+              Leave blank to use Rekey&apos;s own sign-in page, which asks for an email and password. If
+              your customers sign in with Google or GitHub they have no password, so point this at your
+              own sign-in page and Rekey forwards the request there unchanged. Your page must still
               ask for consent: show what{' '}
               <code className="font-mono text-xs">POST /api/v1/mcp/{app.slug}/oauth/authorize/preview</code>{' '}
               returns, and only on Allow call{' '}
               <code className="font-mono text-xs">POST /api/v1/mcp/{app.slug}/oauth/authorize/grant</code>{' '}
               with your secret key (it needs <code className="font-mono text-xs">auth:write</code>)
-              and the user&apos;s access token, then redirect with the code it returns.
+              and the customer&apos;s access token, then redirect with the code it returns.
             </span>
           </label>
 
@@ -239,7 +239,7 @@ export default async function OAuthClientsPage({
                   <code className="text-xs">POST /oauth/register</code>, with no credential needed.
                   MCP clients rely on this to connect themselves. Turn it
                   off once your relying parties are registered: on a public issuer it lets anyone
-                  put a sign-in prompt on this Application&apos;s origin.
+                  put a sign-in prompt on this product&apos;s origin.
                 </>
               ) : (
                 <>

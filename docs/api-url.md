@@ -50,8 +50,8 @@ everyone else, and the secret is the only thing that has to stay secret.
 
 ## Which key goes with it
 
-`REKEY_URL` is only half the pair. Both come from **Panel → Application → API
-Keys**:
+`REKEY_URL` is only half the pair. Both come from **Panel → your product → Developers →
+API keys**:
 
 | Variable | Value | Where it may run |
 | --- | --- | --- |
@@ -108,4 +108,4 @@ and cannot resolve it.
 
 You find out you needed it at the point of use rather than at boot: registering
 a webhook against a non-public base answers `BILLING_WEBHOOK_BASE_NOT_PUBLIC`,
-which Panel → Application → Billing → Setup → Providers surfaces when you click Auto-configure.
+which Panel → your product → Settings → Billing setup → Providers surfaces when you click Auto-configure.

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Modal } from '@/components/Modal';
 import { CopyLinkButton } from '@/components/CopyLinkButton';
+import { Icon } from '@/components/Icon';
 import {
   CREATED_VIA_OPTIONS,
   ONBOARDING_STATES,
@@ -105,13 +106,11 @@ export function FilterBar({
         </form>
 
         <Modal
-          title="Filter users"
-          description="Platform, country and sign-in method describe each user's most recent values. Onboarding, email, MFA and billing filters, or two of the others together, read live data and cover at most 63 days."
+          title="Filter customers"
+          description="Platform, country and sign-in method describe each customer's most recent values. Onboarding, email, two-step sign-in and billing filters, or two of the others together, read live data and cover at most 63 days."
           trigger={
             <span className="inline-flex items-center gap-1.5">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M3 5h18M6 12h12M10 19h4" />
-              </svg>
+              <Icon name="list-filter" size={14} />
               {count > 0 ? `Filters (${count})` : 'Add filter'}
             </span>
           }
@@ -179,13 +178,13 @@ export function FilterBar({
                 <option value="true">Verified</option>
                 <option value="false">Not verified</option>
               </SelectField>
-              <SelectField label="MFA" name="mfa" value={boolValue(filters.mfa)}>
+              <SelectField label="Two-step sign-in" name="mfa" value={boolValue(filters.mfa)}>
                 <option value="true">On</option>
                 <option value="false">Off</option>
               </SelectField>
               {canFilterPlan && (
                 <SelectField label="Billing" name="paying" value={filters.paying ? 'true' : undefined}>
-                  <option value="true">Paying users only</option>
+                  <option value="true">Paying customers only</option>
                 </SelectField>
               )}
               <SelectField label="Compare with" name="compare" value={filters.compare} anyLabel={null}>
@@ -197,7 +196,7 @@ export function FilterBar({
               <p className="text-xs text-[var(--color-muted-fg)]">
                 {filters.plan && canFilterPlan && <input type="hidden" name="plan" value={filters.plan} />}
                 {filters.org && canFilterOrg && <input type="hidden" name="org" value={filters.org} />}
-                Plan and organization filters are kept. Remove them from the chips on the page.
+                Plan and team account filters are kept. Remove them from the chips on the page.
               </p>
             )}
             <div className="flex items-center justify-end gap-3 border-t border-[var(--color-border)] pt-3">
@@ -228,9 +227,7 @@ export function FilterBar({
               className="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-primary)] bg-[color-mix(in_srgb,var(--color-primary)_8%,transparent)] px-2 py-0.5 text-xs text-[var(--color-fg)] hover:bg-[color-mix(in_srgb,var(--color-primary)_14%,transparent)]"
             >
               {c.label}
-              <span aria-hidden="true" className="text-[var(--color-muted-fg)]">
-                ×
-              </span>
+              <Icon name="x" size={14} className="text-[var(--color-muted-fg)]" />
               <span className="sr-only">(remove)</span>
             </a>
           ))}

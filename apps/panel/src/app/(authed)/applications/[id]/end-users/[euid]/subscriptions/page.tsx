@@ -44,12 +44,13 @@ import { formatDate, formatDateTime } from '@/lib/date';
 import { formatMoney } from '@/lib/format';
 import { subscriptionPriceLabel } from '@/lib/subscription-price';
 import { SectionHeader } from '@/components/Card';
-import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
+import { Table, THead, TBody, TR, TH, TD, RowLink } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { StatusPill } from '@/components/StatusPill';
 import { EmptyState } from '@/components/EmptyState';
 import { Banner } from '@/components/Banner';
 import { Modal } from '@/components/Modal';
+import { MoreOptions } from '@/components/MoreOptions';
 import { Field } from '@/components/Field';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
@@ -79,35 +80,35 @@ const CANCELLABLE = new Set(['ACTIVE', 'PAST_DUE', 'TRIALING', 'PENDING']);
 const GRANT_ERR: Record<string, string> = {
   PLAN_REQUIRED: 'Pick a plan.',
   NOTE_REQUIRED: 'Say why this is being granted. It goes in the audit trail.',
-  PLAN_NOT_FOUND: 'That plan no longer exists in this Application.',
+  PLAN_NOT_FOUND: 'That plan no longer exists in this product.',
   BILLING_ORGANIZATION_REQUIRED:
-    'This Application bills per organization, so a grant has to name one. Granting to an individual is not possible while the billing subject is “org”.',
+    'This product bills per team account, so a grant has to name one. Granting to one person is not possible while it bills team accounts.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can grant a subscription.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
+  APP_ACCESS_DENIED: 'Your access to this product does not allow billing changes.',
   TENANT_SUBSCRIPTION_GRANTS_DISABLED:
-    'Operator grants are switched off on this deployment (TENANT_SUBSCRIPTION_GRANTS).',
-  ORGANIZATION_NOT_FOUND: 'That organization does not belong to this Application.',
+    'Granting subscriptions from the panel is switched off on this server. Whoever runs it controls this with the TENANT_SUBSCRIPTION_GRANTS setting.',
+  ORGANIZATION_NOT_FOUND: 'That team account does not belong to this product.',
   END_USER_ERASED:
-    'This end-user was erased. Nothing can be granted to a tombstone, and an erasure cannot be undone.',
+    'This customer was erased. Nothing can be granted to an erased account, and an erasure cannot be undone.',
   SUBSCRIPTION_PERIOD_END_IN_PAST: 'The period end has to be in the future.',
   BILLING_PLAN_CURRENCY_UNAVAILABLE:
     'That plan has no price in the currency you picked. Its prices may have changed since this page loaded. Pick the plan again and choose one of the currencies it lists.',
   BILLING_SUBSCRIPTION_PRICE_UNSETTLED:
-    'This end-user has a subscription to that plan which a checkout opened and nobody has paid yet. Its price is settled by that checkout, so a grant cannot name a currency for it. Nothing was changed. Grant again at the plan default, or wait for the checkout to be paid or to expire.',
+    'This customer has a subscription to that plan which a checkout opened and nobody has paid yet. Its price is settled by that checkout, so a grant cannot name a currency for it. Nothing was changed. Grant again at the plan default, or wait for the checkout to be paid or to expire.',
   BILLING_SUBSCRIPTION_CURRENCY_KEPT:
-    'This end-user already has a live subscription to that plan in another currency, and a subscriber keeps their currency for the life of the subscription. Nothing was changed. To bill them in a different currency, cancel that subscription and grant again.',
+    'This customer already has a live subscription to that plan in another currency, and a subscriber keeps their currency for the life of the subscription. Nothing was changed. To bill them in a different currency, cancel that subscription and grant again.',
 };
 
 // Codes with panel copy: the panel's own checks and the access refusals. An
 // API refusal of the override itself renders the API's message and fix from
 // the error flash instead, since one code covers a dozen distinct causes.
 const OVERRIDE_ERR: Record<string, string> = {
-  OVERRIDE_EMPTY: 'Add at least one entitlement row.',
+  OVERRIDE_EMPTY: 'Add at least one row.',
   OVERRIDE_KEY_INVALID:
     'Pick a kind, and give the key as up to 64 letters, digits, dots, colons, dashes or underscores.',
-  SUBSCRIPTION_NOT_FOUND: 'That subscription no longer exists for this end-user.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
-  SCOPE_INSUFFICIENT: 'Your scopes on this workspace do not include billing writes.',
+  SUBSCRIPTION_NOT_FOUND: 'That subscription no longer exists for this customer.',
+  APP_ACCESS_DENIED: 'Your access to this product does not allow billing changes.',
+  SCOPE_INSUFFICIENT: 'Your access to this workspace does not include changing billing.',
   // ENTITLEMENT_OVERRIDE_INVALID and SUBSCRIPTION_NOT_ENTITLING are deliberately
   // NOT mapped: ApiErrorText shows the API's own message and fix only for a
   // code with no panel copy, and for these two the API's words are the ones
@@ -115,13 +116,13 @@ const OVERRIDE_ERR: Record<string, string> = {
 };
 
 const CANCEL_ERR: Record<string, string> = {
-  SUBSCRIPTION_NOT_FOUND: 'That subscription no longer exists for this end-user.',
+  SUBSCRIPTION_NOT_FOUND: 'That subscription no longer exists for this customer.',
   SUBSCRIPTION_MANAGED_EXTERNALLY:
-    'This subscription is owned by your own billing system. Cancel it there; Rekey will mirror the event.',
+    'This subscription is run by your own billing system. Cancel it there; Rekey updates it here when your system reports the change.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can cancel a subscription.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
+  APP_ACCESS_DENIED: 'Your access to this product does not allow billing changes.',
   PROVIDER_CANCEL_FAILED:
-    'The payment provider refused the cancellation. Check the provider dashboard and the Activity log.',
+    'The payment provider refused the cancellation. Check your account with that provider, and the Activity page.',
 };
 
 export default async function EndUserSubscriptionsPage({
@@ -190,8 +191,8 @@ export default async function EndUserSubscriptionsPage({
       <div className="space-y-4">
         <SectionHeader title="Subscriptions" />
         <Banner tone="error">
-          Billing could not be read for this end-user. Either the request failed, or your grant on this
-          Application does not cover billing. This is <strong>not</strong> an empty billing history.
+          Billing could not be read for this customer. Either the request failed, or your access to this
+          product does not cover billing. This is <strong>not</strong> an empty billing history.
           Reload; if it persists, check the API and your access.
         </Banner>
       </div>
@@ -238,7 +239,7 @@ export default async function EndUserSubscriptionsPage({
         )}
         {granted === 'already' && (
           <Banner tone="info">
-            Nothing to do: this end-user already has that plan. Granting again does not
+            Nothing to do: this customer already has that plan. Granting again does not
             extend a live period; to move it to a new term, cancel it and grant again.
           </Banner>
         )}
@@ -257,24 +258,23 @@ export default async function EndUserSubscriptionsPage({
         {cancelError && <Banner tone="error">{errorMessage(CANCEL_ERR, cancelError)}</Banner>}
         {overridesApplied !== null && !Number.isNaN(overridesApplied) && overridesChanged && (
           <Banner tone="success">
-            {overridesApplied === 1 ? 'One entitlement' : `${overridesApplied} entitlements`} adjusted for
-            this subscription. Feature and usage values apply on the next resolve; a credit allowance
-            applies at the next renewal, and an already-issued licence keeps its seat count.
+            {overridesApplied === 1 ? 'One item' : `${overridesApplied} items`} of what is included adjusted for
+            this subscription. Feature and usage values apply the next time your app checks them; a credit
+            allowance applies at the next renewal, and an already-issued licence keeps its seat count.
           </Banner>
         )}
         {overridesApplied !== null && !Number.isNaN(overridesApplied) && !overridesChanged && (
           <Banner tone="info">
-            Nothing changed. The values sent match what this subscription already resolves, or removed
-            overrides that were not set.
+            Nothing changed. The values sent match what this subscription already gets, or you removed
+            changes that were not set.
           </Banner>
         )}
         {/* `overrideError` renders inside the row's dialog, which reopens on it. */}
 
         {hasExternal && (
           <Banner tone="info">
-            One or more of these is carried by an inbound-only provider: your billing system owns it
-            and posts events here. Rekey mirrors the status and refuses to cancel it locally.
-            Cancel it where it lives.
+            One or more of these is run by your own billing system, which reports changes to Rekey.
+            Rekey shows its status here but cannot cancel it. Cancel it in your billing system.
           </Banner>
         )}
 
@@ -284,8 +284,8 @@ export default async function EndUserSubscriptionsPage({
             title="No subscriptions"
             description={
               defaultPlanSlug
-                ? `This user still resolves entitlements from the application's default plan (${defaultPlanSlug}). A default plan is read-time only, so there is no row here for it.`
-                : 'This user has no subscription, and the application has no default plan, so they resolve no plan entitlements.'
+                ? `This customer still gets what is included in the product's default plan (${defaultPlanSlug}). A default plan has no subscription, so there is no row here for it.`
+                : 'This customer has no subscription, and the product has no default plan, so no plan applies to them.'
             }
           />
         ) : (
@@ -335,6 +335,9 @@ export default async function EndUserSubscriptionsPage({
                       : s.currentPeriodEnd
                         ? formatDate(s.currentPeriodEnd)
                         : '—'}
+                    {s.accessEndsAt != null && (
+                      <div className="text-[11px]">access ends {formatDate(s.accessEndsAt)}</div>
+                    )}
                     {s.cancelReason !== null && (
                       <div className="text-[11px]" title={s.cancelFeedback ?? undefined}>
                         Reason: {s.cancelReason.replaceAll('_', ' ')}
@@ -381,7 +384,7 @@ export default async function EndUserSubscriptionsPage({
         <SectionHeader
           title="Payments"
           count={`(${billing.payments.length})`}
-          description="Most recent 50, newest first. Open one for its refunds and its history."
+          description="Most recent 50, newest first. Open one to refund it or see its history."
         />
         {billing.payments.length === 0 ? (
           <EmptyState variant="inline" title="No payments recorded" />
@@ -398,14 +401,11 @@ export default async function EndUserSubscriptionsPage({
             </THead>
             <TBody>
               {billing.payments.map((p) => (
-                <TR key={p.id} hover>
-                  <TD muted className="whitespace-nowrap text-xs">
-                    <Link
-                      href={`/applications/${id}/payments/${encodeURIComponent(p.id)}`}
-                      className="underline decoration-[var(--color-border)] underline-offset-2 hover:text-[var(--color-fg)]"
-                    >
+                <TR key={p.id} hover className="relative cursor-pointer">
+                  <TD className="whitespace-nowrap text-xs">
+                    <RowLink href={`/applications/${id}/payments/${encodeURIComponent(p.id)}`} wholeRow>
                       {formatDateTime(p.createdAt)}
-                    </Link>
+                    </RowLink>
                   </TD>
                   <TD align="right" mono className="tabular-nums">
                     {formatMoney(p.amount, p.currency)}
@@ -430,22 +430,22 @@ export default async function EndUserSubscriptionsPage({
 
       <section className="space-y-3">
         <SectionHeader
-          title="Licenses"
+          title="Licences"
           count={`(${billing.licenses.length})`}
-          description="Keys issued to this end-user. Their per-machine activations are a separate capacity pool from devices."
+          description="Licence keys issued to this customer. The computers using them are on the Devices tab."
           action={
             billing.licenses.length > 0 ? (
               <Link
-                href={`/applications/${id}/licenses`}
+                href={`/applications/${id}/licenses?customer=${encodeURIComponent(euid)}`}
                 className="text-xs text-[var(--color-muted-fg)] underline underline-offset-2 hover:text-[var(--color-fg)]"
               >
-                Activations →
+                Open in Licences →
               </Link>
             ) : undefined
           }
         />
         {billing.licenses.length === 0 ? (
-          <EmptyState variant="inline" title="No licenses issued" />
+          <EmptyState variant="inline" title="No licences issued" />
         ) : (
           <Table minWidth="min-w-[48rem]">
             <THead>
@@ -538,7 +538,7 @@ function GrantForm({
     <Modal
       modalKey="grant"
       title="Grant a subscription"
-      description="Activates a subscription against a plan with no payment provider behind it: an invoiced sale, a bank transfer, a comped account, a migration off a previous billing system. No money is collected and nothing is charged."
+      description="Starts a subscription to a plan with no payment provider behind it: an invoiced sale, a bank transfer, a free account you give away, or a move from another billing system. No money is collected and nothing is charged."
       trigger="Grant subscription"
     >
       <ActionForm
@@ -551,7 +551,7 @@ function GrantForm({
         <Field
           label="Reason"
           required
-          hint="Recorded on the subscription and in the security log. Required here even though the API allows it to be omitted: a comped subscription with no stated reason is unauditable six months later."
+          hint="Recorded on the subscription and in the security log. Required here, because a free subscription with no reason is hard to explain six months later."
         >
           <input
             type="text"
@@ -562,9 +562,14 @@ function GrantForm({
             className={inputCls}
           />
         </Field>
+        <MoreOptions
+          form="customer-subscription-grant"
+          summary="End date"
+          mustOpen={Boolean(keptPeriodEnd) || error === 'SUBSCRIPTION_PERIOD_END_IN_PAST'}
+        >
         <Field
           label="Period ends"
-          hint="Optional, and open-ended if you leave it blank. A grant does not renew and nothing expires it, so “comp this account” means comped until somebody cancels. Set a date to time-box it. Note that cancelling an open-ended grant takes effect immediately, because there is no paid period left to run out."
+          hint="Optional. Leave it blank and the grant has no end. A grant does not renew and nothing expires it, so a free account stays free until somebody cancels it. Set a date to make it end then. Cancelling a grant with no end date takes effect immediately, because there is no paid period left to run out."
         >
           <input
             type="date"
@@ -574,6 +579,7 @@ function GrantForm({
             className={inputCls}
           />
         </Field>
+        </MoreOptions>
         <SubmitButton pendingLabel="Granting…">Grant subscription</SubmitButton>
       </ActionForm>
     </Modal>
@@ -625,8 +631,8 @@ function OverridesForm({
     <Modal
       modalKey="sub"
       modalValue={subscription.id}
-      title="Adjust entitlements"
-      description="Deviate from the plan for this one subscription. Each row names an entitlement the plan already defines and the value this customer gets instead; leave the value empty to remove an override. Feature and usage values apply immediately; a credit allowance applies at the next renewal; an issued licence keeps its seat count."
+      title="Adjust what is included"
+      description="Change what the plan gives for this one subscription. Each row names something the plan already includes and the value this customer gets instead; leave the value empty to remove a change. Feature and usage values apply immediately; a credit allowance applies at the next renewal; an issued licence keeps its seat count."
       trigger="Adjust"
     >
       <ActionForm action={setEntitlementOverrides.bind(null, applicationId, euid, subscription.id)} className="space-y-3">
@@ -637,7 +643,7 @@ function OverridesForm({
         )}
         {existing.length > 0 && (
           <div className="text-xs text-[var(--color-muted-fg)]">
-            Currently overridden:{' '}
+            Changed for this subscription:{' '}
             {existing.map(([k, v]) => (
               <code key={k} className="mr-1.5 font-mono">
                 {k}={String(v)}
@@ -648,20 +654,20 @@ function OverridesForm({
         {Array.from({ length: OVERRIDE_ROWS }).map((_, i) => (
           <div key={i} className="grid grid-cols-[7rem_1fr_1fr] gap-2">
             <select name="kind" defaultValue={i === 0 ? 'FEATURE' : ''} className={inputCls} aria-label="Kind">
-              <option value="">kind…</option>
-              <option value="FEATURE">FEATURE</option>
-              <option value="CREDIT">CREDIT</option>
-              <option value="LICENSE">LICENSE</option>
-              <option value="USAGE">USAGE</option>
+              <option value="">Choose a kind…</option>
+              <option value="FEATURE">Feature</option>
+              <option value="CREDIT">Credits</option>
+              <option value="LICENSE">Licence</option>
+              <option value="USAGE">Usage</option>
             </select>
-            <input type="text" name="key" placeholder="max_devices" className={inputCls} aria-label="Entitlement key" />
+            <input type="text" name="key" placeholder="max_devices" className={inputCls} aria-label="Item key, as written under What is included on the plan" />
             <input type="text" name="value" placeholder="value, or empty to remove" className={inputCls} aria-label="Value" />
           </div>
         ))}
         <p className="text-[11px] text-[var(--color-muted-fg)]">
           Values: a number, <code className="font-mono">true</code>/<code className="font-mono">false</code>, or text; the literal words true, false and null cannot be stored as text. Keys may contain colons. Rows with no key are ignored.
         </p>
-        <SubmitButton pendingLabel="Applying…">Apply overrides</SubmitButton>
+        <SubmitButton pendingLabel="Applying…">Apply changes</SubmitButton>
       </ActionForm>
     </Modal>
   );
@@ -690,7 +696,7 @@ function CancelAction({
     return (
       <span
         className="text-xs text-[var(--color-muted-fg)]"
-        title="Your billing system owns this subscription. Cancel it there and Rekey will mirror the event."
+        title="Your own billing system runs this subscription. Cancel it there and Rekey updates it here when your system reports the change."
       >
         managed externally
       </span>
@@ -707,10 +713,10 @@ function CancelAction({
   const effect = cancelEffect(subscription);
   const timing =
     effect === 'period-end'
-      ? `It keeps entitling until ${
+      ? `They keep what the plan includes until ${
           subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : 'the end of the paid period'
-        }, which is what the end-user's own self-service cancel does to the same row.`
-      : 'There is no paid period left to run out, so access stops immediately. Entitlements are revoked the moment you confirm.';
+        }, which is what happens when the customer cancels it themselves.`
+      : 'There is no paid period left to run out, so access stops immediately. What the plan includes is taken away the moment you confirm.';
   const where =
     subscription.provider === null
       ? 'No payment provider is behind this subscription, so it ends locally.'

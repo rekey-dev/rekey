@@ -6,7 +6,7 @@ For a scheduled nudge you can cancel, such as an onboarding sequence, follow the
 
 ## Built-in account emails
 
-The built-in emails (password reset, email verification, magic link, organization invitation, welcome, two-factor enabled, password changed, payment failed) carry your Application's name and look, not Rekey's. They read the branding set in **Panel → Application → Billing → Portal**:
+The built-in emails (password reset, email verification, magic link, organization invitation, welcome, two-factor enabled, password changed, payment failed) carry your Application's name and look, not Rekey's. They read the branding set in **Panel → your product → Settings → Portal**:
 
 | Branding field | Used for |
 |---|---|
@@ -15,11 +15,11 @@ The built-in emails (password reset, email verification, magic link, organizatio
 | `primaryColor` | The button, the accent bar and links. Only a hex colour (`#abc` or `#aabbcc`) is used; otherwise a neutral near-black. The button label switches between white and dark to stay readable. |
 | `supportEmail`, `supportUrl` | The "Need help?" line in the footer. The sender identity's `supportEmail` (see [Sender identity](#sender-identity)) takes precedence over this one. Omitted when no support address or URL is set. |
 
-Each email has an HTML part that works in dark mode and Outlook, and a plain-text part. To change one, open it in **Panel → Application → Email → Templates**: the editor opens on the default with your branding applied, and saving stores your own copy. A saved copy is sent exactly as saved, so later changes to the defaults or to your branding do not reach it. **Revert to default** deletes your copy.
+Each email has an HTML part that works in dark mode and Outlook, and a plain-text part. To change one, open it in **Panel → your product → Emails → Templates**: the editor opens on the default with your branding applied, and saving stores your own copy. A saved copy is sent exactly as saved, so later changes to the defaults or to your branding do not reach it. **Revert to default** deletes your copy.
 
 Workspace invitations, unapplied-payment notices and operator sign-in emails come from Rekey itself and carry Rekey's name.
 
-On Rekey Cloud's Free plan the built-in emails end with a small "Secured by Rekey" line linking to rekey.dev. Paid workspaces and self-hosted installs never show it, and it is never added to a template you saved.
+On Rekey Cloud workspaces still on the old Free plan the built-in emails end with a small "Secured by Rekey" line linking to rekey.dev. Paid workspaces and self-hosted installs never show it, and it is never added to a template you saved.
 
 ### Variables in built-in emails
 
@@ -66,7 +66,7 @@ Three built-in emails carry an email address change (`POST /api/v1/users/me/emai
 The default `email_verification` copy carries a boxed line telling the reader to confirm only if they signed up themselves, because confirming keeps the password chosen at sign-up. If you saved your own copy of that email before 2.2.0, it does not have the line; consider adding it.
 ## Sender identity
 
-Every email an Application sends, built-in or custom, introduces itself with three settings, set in **Panel → Application → Email → Sender** or with `PATCH /api/v1/tenant/applications/:id/email-sender`:
+Every email an Application sends, built-in or custom, introduces itself with three settings, set in **Panel → your product → Settings → Email sending** or with `PATCH /api/v1/tenant/applications/:id/email-sender`:
 
 ```json
 { "fromName": "Acme Support", "replyTo": "help@acme.com", "supportEmail": "support@acme.com" }
@@ -84,13 +84,13 @@ A custom template's own `fromName` (below) replaces the Application's for that t
 
 ## Requirement: your own mail provider
 
-Custom templates only go out through the Application's own Resend API key or SMTP server, set in **Panel → Application → Email → Settings**. They never use the shared pool, and there is no fallback to it. On an Application without its own provider you can still write drafts, but publish, test send and send all answer `403 EMAIL_TRANSPORT_NOT_CUSTOM`.
+Custom templates only go out through the Application's own Resend API key or SMTP server, set in **Panel → your product → Settings → Email sending**. They never use the shared pool, and there is no fallback to it. On an Application without its own provider you can still write drafts, but publish, test send and send all answer `403 EMAIL_TRANSPORT_NOT_CUSTOM`.
 
 The Application also needs a From address. Each published version remembers the domain of the From address it was published for; if that domain changes later, sends of that version answer `409 EMAIL_SENDER_DOMAIN_MISMATCH` until you publish again.
 
 ## Register a template
 
-In **Panel → Application → Email → Custom templates**, create a template. You can also use the operator API: `POST /api/v1/tenant/applications/:id/custom-email-templates`.
+In **Panel → your product → Emails → Custom templates**, create a template. You can also use the operator API: `POST /api/v1/tenant/applications/:id/custom-email-templates`.
 
 | Field | What it is |
 |---|---|
@@ -138,7 +138,7 @@ The template page shows a preview of the draft rendered with each variable's `sa
 
 ## Send from your backend
 
-Mint a secret key with the elevated **`email:send`** scope: in **Panel → Application → API Keys**, tick it under **Elevated scopes**. `*` does not include it, so a full-access key without it gets `403 API_KEY_SCOPE_INSUFFICIENT`. See [api-keys.md](api-keys.md#elevated-scopes-and-why--does-not-include-them).
+Mint a secret key with the elevated **`email:send`** scope: in **Panel → your product → Developers → API keys**, tick it under **Elevated scopes**. `*` does not include it, so a full-access key without it gets `403 API_KEY_SCOPE_INSUFFICIENT`. See [api-keys.md](api-keys.md#elevated-scopes-and-why--does-not-include-them).
 
 With [`@rekey.dev/node`](../packages/sdk-node/README.md):
 
@@ -158,7 +158,7 @@ const { id, status } = await rekey.email.send({
 
 Over HTTP this is `POST /api/v1/email/send` with the same body. It answers `202` with `status: "sent"` (and the provider's `messageId` when it returned one) or `status: "suppressed"`. The body is strict: a subject, HTML body or From address in the call is refused.
 
-The Application setting **Only send to end users** (on the Custom templates page) makes a send to an address that is not one of the Application's end users fail with `403 EMAIL_RECIPIENT_NOT_END_USER`.
+The Application setting **Only send to customers** (on the Custom templates page) makes a send to an address that is not one of the Application's end users fail with `403 EMAIL_RECIPIENT_NOT_END_USER`.
 
 ### Send to an end user by id
 

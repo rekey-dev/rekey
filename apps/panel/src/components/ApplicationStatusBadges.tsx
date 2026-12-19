@@ -81,7 +81,7 @@ export function ApplicationStatusBadges({
   if (app.disabledAt) {
     return (
       <Badge tone="warning" dot title={app.disabledReason ?? undefined}>
-        Disabled
+        Turned off
       </Badge>
     );
   }

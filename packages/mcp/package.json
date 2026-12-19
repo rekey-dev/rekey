@@ -1,11 +1,11 @@
 {
   "name": "@rekey.dev/mcp",
-  "version": "2.4.0",
+  "version": "3.0.0",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
   },
-  "description": "Model Context Protocol server for Rekey \u2014 lets Claude Desktop / Cursor / Claude Code introspect a deployment.",
+  "description": "Model Context Protocol server for Rekey — lets Claude Desktop / Cursor / Claude Code introspect a deployment.",
   "type": "module",
   "bin": {
     "rekey-mcp": "./dist/index.js"

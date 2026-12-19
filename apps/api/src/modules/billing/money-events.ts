@@ -247,7 +247,7 @@ export async function logSubscriptionActivated(
 export async function logSubscriptionCanceled(
   tx: Db,
   subscriptionId: string,
-  how: { atPeriodEnd: boolean; cause: 'operator' | 'end_user' | 'provider' | 'dunning' | 'system' },
+  how: { atPeriodEnd: boolean; cause: 'operator' | 'end_user' | 'provider' | 'dunning' | 'system' | 'refund' },
   origin: Origin,
 ): Promise<void> {
   const sub = await subscriptionForLog(tx, subscriptionId);

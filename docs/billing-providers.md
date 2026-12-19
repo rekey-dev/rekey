@@ -1,6 +1,6 @@
 # Adding a billing provider
 
-Rekey ships with Stripe, PayPal, and Razorpay, plus an inbound-only module
+Rekey ships with Stripe, PayPal, Razorpay, Tebex and Dodo Payments, plus an inbound-only module
 for a billing system of your own (see [Bring your own billing](external-billing.md)).
 If your processor isn't one of those, you add it as a **provider module**: one directory in the API that
 describes everything Rekey needs — how to create checkouts, how to verify the
@@ -10,14 +10,58 @@ handling, and the panel's configuration form.
 
 > **Status**: fully landed — the module interface, shared webhook pipeline,
 > generic credentials service, and discovery-driven panel/SDK labels are all
-> merged. All three built-in providers (Stripe, PayPal, Razorpay) run through
-> this system in production.
+> merged. Every built-in provider (Stripe, PayPal, Razorpay, Tebex, Dodo Payments) runs through
+> this system.
 
 > **Before you ship one**: the ordinary test suite replaces every provider with
 > a fake, so a module that passes it has only been checked against our own
 > reading of the processor's semantics. Add a suite under
 > `apps/api/test-providers/` that drives your processor's real sandbox, and see
 > [Testing against a real payment provider](./provider-sandbox-testing.md).
+
+## What Tebex and Dodo Payments support
+
+Rekey's billing surface is the same for every provider: one-time and
+subscription checkout, renewals, cancellation now or at the period end,
+refunds, chargebacks, failed payments and dunning. Rekey has no plan-change,
+pause or customer-portal call for any provider, Stripe included. Where a
+processor cannot do something Rekey asks of it, Rekey refuses with the error
+below and nothing is sent.
+
+| | Tebex | Dodo Payments |
+| --- | --- | --- |
+| One-time checkout | Yes. A plan mapped to a package (`metadata.tebex.packageId`) uses the Headless API; any other uses the Checkout API, which needs Tebex's approval (`TEBEX_CHECKOUT_API_REFUSED`). | Yes |
+| Subscription checkout | Checkout API only. A mapped subscription plan is refused (`TEBEX_MAPPED_SUBSCRIPTION_UNSUPPORTED`): the Headless API does not report a package's period. | Yes, one product per Rekey price |
+| Free trial | Refused (`BILLING_TRIAL_UNSUPPORTED`): Tebex documents none. | Refused (`BILLING_TRIAL_UNSUPPORTED`): a trial would convert with no first payment to hold to the price. |
+| Coupon on a Rekey checkout | Refused. A Tebex coupon or gift card used by the buyer grants nothing. | Refused. Dodo discount codes and currency selection are turned off on the checkout. |
+| Renewal | `recurring-payment.renewed` | `payment.succeeded` with `charge_type: renewal`, and `subscription.renewed` |
+| Cancel | `DELETE /recurring-payments/{reference}`. Tebex does not document when it takes effect, so a period-end cancel keeps its date in Rekey. | At period end (`cancel_at_next_billing_date`) or now (`status: cancelled`) |
+| Pause by the buyer | Not exposed by Tebex to buyers. | From Dodo's customer portal: the subscription is `PENDING` (no access) until Dodo reports it active again. A new checkout of that plan is refused (`BILLING_SUBSCRIPTION_PAUSED`), and the paused subscription still binds the buyer to Dodo. Your app hears `subscription.activated` on resume, and no outbound event on the pause itself: Rekey has no `subscription.paused` event yet, so read the status from the subscription if you need it. |
+| Plan change made at the provider | Not offered. | A later charge for a product Rekey did not register for the plan grants nothing and opens an unapplied case. |
+| Refund | Whole payment only. A partial amount is refused (`BILLING_REFUND_PARTIAL_UNSUPPORTED`). | Full or partial, in the currency the buyer paid, within Dodo's 30-day window |
+| Chargeback | `payment.dispute.lost`, or `payment.refunded` with status Chargeback; recorded once | `dispute.lost` or `dispute.accepted` |
+| Failed renewal | `payment.declined` on a recurring payment moves it to past due | `payment.failed`, and `subscription.on_hold` or `past_due` |
+| Currency | One per store. A price in another currency is refused (`TEBEX_CURRENCY_NOT_STORE_CURRENCY`). | The price's own. Adaptive currency selection is off; a charge in another currency grants nothing. |
+| Webhook signature | `X-Signature`: HMAC-SHA256 of the hex SHA-256 of the body, plus Tebex's two sender addresses when Rekey can see the sender | Standard Webhooks, five-minute timestamp tolerance |
+| Replay | The event id is recorded and a repeat is acknowledged without applying it. Tebex signs no timestamp, so this lasts as long as the receipts are kept. | The signed `webhook-id` is recorded; a stale timestamp is refused |
+| Secret rotation | One secret. Change it in Tebex and in Rekey together. | The previous secret is accepted for 24 hours after it is saved |
+
+### How a Tebex payment is tied to its checkout
+
+Anyone holding a store's public token can open a Headless basket and write
+any `custom` data into it, so Rekey's checkout id in a payment proves nothing
+by itself. Each checkout's package therefore carries a second value,
+`rekey_proof`: an HMAC of the checkout id keyed with the store's private key.
+A payment without the right proof is recorded as unapplied and grants
+nothing. Changing the private key while a checkout is open leaves that
+checkout's payment unapplied, for the operator to resolve.
+
+A plan mapped to a package is also held to that one package, because the
+buyer can edit a Headless basket.
+
+> **Tebex is in early beta.** If a paid Tebex order is filed as unapplied
+> instead of granting the plan, please [report it](https://github.com/rekey-dev/rekey/issues). The sandbox suite
+> checks this path: see [provider-sandbox-testing.md](provider-sandbox-testing.md#tebex-tebex_test_project_id-tebex_test_private_key-tebex_test_public_token).
 
 ## The shape of a module
 

@@ -52,7 +52,7 @@ export function redirectUriFor(
       message: `"${provider.name}" is not offered in this Application's hosted portal.`,
       fix:
         `First add ${allowed.join(' and ')} as an authorized redirect URI in the ${provider.name} developer console. ` +
-        `Then tick "Offer in the hosted portal" on ${provider.name} under Panel → Application → Authentication → ` +
+        `Then tick "Offer in the hosted portal" on ${provider.name} under Panel → your product → Developers → ` +
         `Sign-in providers, or PUT /api/v1/tenant/applications/:id/oauth-config/${provider.name} with ` +
         "the provider's `clientId`, `clientSecret` and `redirectUri` plus `hostedPortal: true`.",
     });
@@ -67,7 +67,8 @@ export function redirectUriFor(
     fix:
       allowed.length === 0
         ? 'Leave `redirectUri` out to use the redirect URI configured for this provider, or turn the hosted portal ' +
-          'on for this Application (Panel → Application → Billing → Portal) and pass its sign-in page.'
+          'on for this Application (Panel → your product → Settings → Portal; that page is hidden while billing is off, ' +
+          'so turn billing on first (Settings → Billing setup → Status)) and pass its sign-in page.'
         : 'Leave `redirectUri` out to use the redirect URI configured for this provider, or pass one of the URLs ' +
           'this message lists, exactly as written.',
   });

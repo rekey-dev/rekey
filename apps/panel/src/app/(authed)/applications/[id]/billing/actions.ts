@@ -116,7 +116,7 @@ async function patchConfig(
 
 /**
  * Master billing switch. Off gates the whole public billing surface on the
- * API and hides the Billing tab group.
+ * API and hides the billing tabs.
  */
 export async function setBillingEnabled(applicationId: string, enabled: boolean): Promise<void> {
   await patchConfig(applicationId, { enabled }, '', 'billing');
@@ -149,6 +149,24 @@ export async function setLocalPrices(applicationId: string, localPrices: 'truste
  */
 export async function setOnUnavailableCurrency(applicationId: string, onUnavailableCurrency: 'fallback' | 'refuse'): Promise<void> {
   await patchConfig(applicationId, { onUnavailableCurrency }, 'settings', 'unavailableCurrency');
+}
+
+/**
+ * How long an externally billed subscription keeps access after the period end
+ * its billing system last sent. Empty clears it: such a subscription then
+ * never lapses on its own.
+ */
+export async function setExternalExpiryGrace(applicationId: string, formData: FormData): Promise<void> {
+  const text = String(formData.get('externalExpiryGraceDays') ?? '').trim();
+  if (text !== '' && (!/^\d{1,3}$/.test(text) || Number(text) > 365)) {
+    redirect(`${tab(applicationId, 'settings')}?error=externalExpiryGraceDays`);
+  }
+  await patchConfig(
+    applicationId,
+    { externalExpiryGraceDays: text === '' ? null : Number(text) },
+    'settings',
+    'externalExpiryGrace',
+  );
 }
 
 /**

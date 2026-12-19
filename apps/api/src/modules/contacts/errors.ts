@@ -12,8 +12,8 @@ export function listNotFound(key: string, available?: readonly string[]): RekeyE
     message: `No list "${key}" in this Application.`,
     fix:
       available && available.length > 0
-        ? `Use one of the keys in details.available, or create the list in Panel, Lists (POST /api/v1/tenant/applications/:id/lists).`
-        : 'Create the list in Panel, Lists, or with POST /api/v1/tenant/applications/:id/lists, then use its key.',
+        ? `Use one of the keys in details.available, or create the list in Panel → your product → Emails → Lists (POST /api/v1/tenant/applications/:id/lists).`
+        : 'Create the list in Panel → your product → Emails → Lists, or with POST /api/v1/tenant/applications/:id/lists, then use its key.',
     ...(available ? { details: { available: [...available] } } : {}),
   });
 }
@@ -43,8 +43,8 @@ export function listNotOpen(key: string): RekeyError {
     code: 'LIST_NOT_FOUND',
     message: `No list "${key}" open to browsers in this Application.`,
     fix:
-      'Check the key, then turn on Public capture for the list in Panel, Lists, Settings. ' +
-      'Public capture needs at least one browser origin in Panel, Access. Or subscribe from your ' +
+      'Check the key, then turn on Public capture for the list in Panel → your product → Emails → Lists → your list → Settings. ' +
+      'Public capture needs at least one browser origin in Panel → your product → Settings → Allowed origins & IPs. Or subscribe from your ' +
       'server with a secret key holding contacts:write.',
   });
 }
@@ -55,7 +55,7 @@ export function captureUnprotected(): RekeyError {
     code: 'LIST_CAPTURE_UNPROTECTED',
     message: 'Public capture needs at least one browser origin on this Application.',
     fix:
-      'Add the site that hosts the form in Panel, Access (corsOrigins), then turn Public capture on. ' +
+      'Add the site that hosts the form in Panel → your product → Settings → Allowed origins & IPs (corsOrigins), then turn Public capture on. ' +
       'An origin stops other websites from using your publishable key; it does not stop scripts, ' +
       'which the rate limits and daily cap hold instead.',
   });

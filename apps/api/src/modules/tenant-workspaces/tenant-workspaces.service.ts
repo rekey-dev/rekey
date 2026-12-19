@@ -20,12 +20,18 @@
 
 import { ALL_SCOPES, invalidScopes } from '../../lib/operator-scopes.js';
 import type {
+  ApplicationGrant,
   ApplicationGrantRole,
   TenantInvitation,
   TenantMembership,
+  TenantMembershipKind,
   TenantRole,
 } from '@prisma/client';
+import { SUPPORT_GRANT_ROLES, isSupportGrantRole } from '@rekey.dev/shared-types';
 import { invalidateMembershipAuth } from '../../lib/operator-auth-cache.js';
+import { lockMembership } from './membership-lock.js';
+import { supportPortalOnly } from '../../lib/support-membership.js';
+import { holdsSecondFactor } from '../../lib/support-access.js';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import {
@@ -42,7 +48,12 @@ import { resolveNewTenantLimits } from '../../lib/tenant-limits.js';
 import { env } from '../../config/env.js';
 import { withSavepoint } from '../../lib/savepoint.js';
 import { mailInvitation } from './invitation-mail.js';
-import { applyInvitationGrants, assertInvitationGrants, type InvitationAppGrant } from './invitation-grants.js';
+import {
+  applyInvitationGrants,
+  assertInvitationGrants,
+  membershipKindFor,
+  type InvitationAppGrant,
+} from './invitation-grants.js';
 import { assertOperatorVerifiedForCredential } from '../tenant-auth/operator-confirmation.js';
 
 /**
@@ -85,6 +96,26 @@ export function assertWorkspaceCreationAllowed(): void {
   });
 }
 
+/**
+ * Throw when the account is a support agent and nothing else: it has
+ * memberships, and every one of them is of kind SUPPORT. Such an account was
+ * added to help customers in a support portal, and a workspace of its own
+ * would be a way round that with the same sign-in.
+ *
+ * Beside the `WORKSPACE_CREATION` gate, in the service, for the same reason
+ * that one is: it holds for any caller, not only the one HTTP route. The
+ * session middleware already refuses the route for a session whose ACTIVE
+ * membership is SUPPORT; this also covers an account that is a support agent
+ * in every workspace it belongs to, whichever one is active.
+ */
+export async function assertNotSupportOnlyAccount(tenantUserId: string): Promise<void> {
+  const memberships = await prisma.tenantMembership.findMany({
+    where: { tenantUserId },
+    select: { kind: true },
+  });
+  if (memberships.length > 0 && memberships.every((m) => m.kind === 'SUPPORT')) throw supportPortalOnly();
+}
+
 export interface MemberGrantRow {
   applicationId: string;
   applicationName: string;
@@ -99,6 +130,13 @@ export interface MemberRow {
   email: string;
   name: string | null;
   role: TenantRole;
+  /**
+   * STANDARD: a member of the workspace, who uses the operator panel and API.
+   * SUPPORT: added for the support portal only. Always a MEMBER holding
+   * support-level grants and nothing else, and refused on every operator
+   * route outside its own account and its Applications.
+   */
+  kind: TenantMembershipKind;
   joinedAt: Date;
   /**
    * Per-application grants (roadmap #8). Only meaningful for MEMBER roles,
@@ -121,12 +159,25 @@ export interface MemberRow {
    * yet". Setting any grant on the membership clears it permanently.
    */
   legacyWorkspaceRead: boolean;
+  /**
+   * The account has an authenticator app or a passkey, which is what an
+   * Application's `requireMfa` support rule asks for (`holdsSecondFactor`).
+   * Like the grants, sent to owners and admins only.
+   */
+  hasSecondFactor: boolean;
 }
 
 export interface InvitationRow {
   id: string;
   email: string;
   role: TenantRole;
+  /**
+   * The kind of membership it creates for someone not yet in the workspace,
+   * decided when the invitation was sent and unchanged by a resend. SUPPORT
+   * invites a support agent. Someone already in the workspace when they
+   * accept keeps the kind they have.
+   */
+  kind: TenantMembershipKind;
   expiresAt: Date;
   createdAt: Date;
   invitedById: string;
@@ -152,12 +203,77 @@ function shapeInvitation(inv: InvitationWithGrants): InvitationRow {
     id: inv.id,
     email: inv.email,
     role: inv.role,
+    kind: inv.kind,
     expiresAt: inv.expiresAt,
     createdAt: inv.createdAt,
     invitedById: inv.invitedById,
     status: deriveStatus(inv),
     appGrants: inv.appGrants.map((g) => ({ applicationId: g.applicationId, role: g.role })),
   };
+}
+
+/** What a membership is read with to build its `MemberRow`. */
+const memberRowInclude = {
+  tenantUser: {
+    select: {
+      email: true,
+      name: true,
+      mfaCredential: { select: { enrolledAt: true } },
+      _count: { select: { webauthnCredentials: true } },
+    },
+  },
+  applicationGrants: {
+    include: { application: { select: { id: true, name: true, slug: true } } },
+    orderBy: { createdAt: 'asc' },
+  },
+} as const;
+
+type MembershipForRow = TenantMembership & {
+  tenantUser: {
+    email: string;
+    name: string | null;
+    mfaCredential: { enrolledAt: Date | null } | null;
+    _count: { webauthnCredentials: number };
+  };
+  applicationGrants: Array<ApplicationGrant & { application: { id: string; name: string; slug: string } }>;
+};
+
+function shapeMember(r: MembershipForRow): MemberRow {
+  return {
+    membershipId: r.id,
+    tenantUserId: r.tenantUserId,
+    email: r.tenantUser.email,
+    name: r.tenantUser.name,
+    role: r.role,
+    kind: r.kind,
+    joinedAt: r.createdAt,
+    legacyWorkspaceRead: r.legacyWorkspaceRead,
+    hasSecondFactor: holdsSecondFactor(
+      r.tenantUser.mfaCredential?.enrolledAt ?? null,
+      r.tenantUser._count.webauthnCredentials,
+    ),
+    // Scopes narrow a MEMBER only; mirror /me so a row promoted before
+    // promotion cleared scopes does not show a restriction nothing enforces.
+    scopes: r.role === 'MEMBER' && r.scopesRestricted ? r.scopes : null,
+    // Grants survive role changes but are only consulted while the role is
+    // MEMBER, promoting to ADMIN leaves them inert, demoting re-arms them.
+    grants: r.applicationGrants.map((g) => ({
+      applicationId: g.application.id,
+      applicationName: g.application.name,
+      applicationSlug: g.application.slug,
+      role: g.role,
+      createdAt: g.createdAt,
+    })),
+  };
+}
+
+function membershipNotFound(): RekeyError {
+  return new RekeyError({
+    statusCode: 404,
+    code: 'MEMBERSHIP_NOT_FOUND',
+    message: 'Membership not found in this workspace.',
+    fix: 'List members to see what exists.',
+  });
 }
 
 /** Permission helper. Throws if `actor` cannot manage `target` role. */
@@ -179,36 +295,12 @@ export const tenantWorkspacesService = {
   ): Promise<MemberRow[]> {
     const rows = await prisma.tenantMembership.findMany({
       where: { tenantId },
-      include: {
-        tenantUser: { select: { email: true, name: true } },
-        applicationGrants: {
-          include: { application: { select: { id: true, name: true, slug: true } } },
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      include: memberRowInclude,
       orderBy: { createdAt: 'asc' },
       ...(opts.take !== undefined && { take: opts.take }),
       ...(opts.skip !== undefined && { skip: opts.skip }),
     });
-    return rows.map((r) => ({
-      membershipId: r.id,
-      tenantUserId: r.tenantUserId,
-      email: r.tenantUser.email,
-      name: r.tenantUser.name,
-      role: r.role,
-      joinedAt: r.createdAt,
-      legacyWorkspaceRead: r.legacyWorkspaceRead,
-      // Scopes narrow a MEMBER only; mirror /me so a row promoted before
-      // promotion cleared scopes does not show a restriction nothing enforces.
-      scopes: r.role === 'MEMBER' && r.scopesRestricted ? r.scopes : null,
-      grants: r.applicationGrants.map((g) => ({
-        applicationId: g.application.id,
-        applicationName: g.application.name,
-        applicationSlug: g.application.slug,
-        role: g.role,
-        createdAt: g.createdAt,
-      })),
-    }));
+    return rows.map(shapeMember);
   },
 
   /** Total memberships in the workspace, ignoring take/skip. */
@@ -227,14 +319,7 @@ export const tenantWorkspacesService = {
     const membership = await prisma.tenantMembership.findUnique({
       where: { id: membershipId },
     });
-    if (!membership || membership.tenantId !== tenantId) {
-      throw new RekeyError({
-        statusCode: 404,
-        code: 'MEMBERSHIP_NOT_FOUND',
-        message: 'Membership not found in this workspace.',
-        fix: 'List members to see what exists.',
-      });
-    }
+    if (!membership || membership.tenantId !== tenantId) throw membershipNotFound();
     return membership;
   },
 
@@ -275,29 +360,45 @@ export const tenantWorkspacesService = {
     applicationId: string;
     role: ApplicationGrantRole;
   }): Promise<MemberGrantRow> {
-    const membership = await this.loadMembershipOrThrow(args.tenantId, args.membershipId);
-    if (membership.role !== 'MEMBER') {
-      throw new RekeyError({
-        statusCode: 400,
-        code: 'APP_GRANT_MEMBER_ONLY',
-        message: `Per-application grants only apply to MEMBER roles. This membership is ${membership.role} and already has full access to every Application.`,
-        fix: 'Change the member role to MEMBER first (PATCH /api/v1/tenant/workspace/members/:id), then add grants.',
+    const { membership, app, grant } = await prisma.$transaction(async (tx) => {
+      // Locked first, and the role and kind read under the lock: a role change
+      // or a conversion to support agent on the same membership waits for
+      // this, or this waits for it and sees what it wrote.
+      const membership = await lockMembership(tx, args.membershipId);
+      if (!membership || membership.tenantId !== args.tenantId) throw membershipNotFound();
+      if (membership.role !== 'MEMBER') {
+        throw new RekeyError({
+          statusCode: 400,
+          code: 'APP_GRANT_MEMBER_ONLY',
+          message: `Per-application grants only apply to MEMBER roles. This membership is ${membership.role} and already has full access to every Application.`,
+          fix: 'Change the member role to MEMBER first (PATCH /api/v1/tenant/workspace/members/:id), then add grants.',
+        });
+      }
+      // A support membership holds support levels only. Any other level would
+      // give it the Application's configuration through the very routes the
+      // kind lets it reach. The reverse stays allowed: a workspace member may
+      // also hold a support level and help in the portal.
+      if (membership.kind === 'SUPPORT' && !isSupportGrantRole(args.role)) {
+        throw new RekeyError({
+          statusCode: 409,
+          code: 'SUPPORT_MEMBERSHIP_GRANT_ROLE',
+          message: `This member's panel access is support portal only, so they can hold only the Support and Senior support levels (${SUPPORT_GRANT_ROLES.join(', ')}), not ${args.role}.`,
+          fix: 'Make them a workspace member first (PUT /api/v1/tenant/workspace/members/:id/kind with { "kind": "STANDARD" }), then set this level.',
+        });
+      }
+      const app = await tx.application.findUnique({
+        where: { id: args.applicationId },
+        select: { id: true, tenantId: true, name: true, slug: true },
       });
-    }
-    const app = await prisma.application.findUnique({
-      where: { id: args.applicationId },
-      select: { id: true, tenantId: true, name: true, slug: true },
-    });
-    if (!app || app.tenantId !== args.tenantId) {
-      throw new RekeyError({
-        statusCode: 404,
-        code: 'APPLICATION_NOT_FOUND',
-        message: `Application "${args.applicationId}" not found in this workspace.`,
-        fix: 'List applications via GET /api/v1/tenant/applications.',
-      });
-    }
-    const [grant] = await prisma.$transaction([
-      prisma.applicationGrant.upsert({
+      if (!app || app.tenantId !== args.tenantId) {
+        throw new RekeyError({
+          statusCode: 404,
+          code: 'APPLICATION_NOT_FOUND',
+          message: `Application "${args.applicationId}" not found in this workspace.`,
+          fix: 'List applications via GET /api/v1/tenant/applications.',
+        });
+      }
+      const grant = await tx.applicationGrant.upsert({
         where: {
           tenantMembershipId_applicationId: {
             tenantMembershipId: args.membershipId,
@@ -310,7 +411,7 @@ export const tenantWorkspacesService = {
           role: args.role,
         },
         update: { role: args.role },
-      }),
+      });
       // Setting a grant is the documented one-way door out of the
       // grandfathered pre-grants blanket read. It used to be implicit
       // ("grants.length > 0 wins"), which meant REMOVING the last grant put
@@ -318,11 +419,12 @@ export const tenantWorkspacesService = {
       // widened access. Now the flag is cleared for good on the way in, so
       // removing the last grant leaves the member with nothing, which is what
       // the operator was asking for.
-      prisma.tenantMembership.update({
+      await tx.tenantMembership.update({
         where: { id: args.membershipId },
         data: { legacyWorkspaceRead: false },
-      }),
-    ]);
+      });
+      return { membership, app, grant };
+    });
     invalidateMembershipAuth({ operatorId: membership.tenantUserId, membershipId: membership.id });
     return {
       applicationId: app.id,
@@ -421,6 +523,10 @@ export const tenantWorkspacesService = {
         invitedById: input.invitedById,
         email,
         role: input.role,
+        // Decided here, once, and stored: what the invitation's grants look
+        // like later (a resend, a deleted Application) does not change who
+        // was invited.
+        kind: membershipKindFor(input.role, appGrants),
         tokenHash,
         expiresAt: defaultInvitationExpiry(),
         appGrants: { create: appGrants.map((g) => ({ applicationId: g.applicationId, role: g.role })) },
@@ -486,12 +592,19 @@ export const tenantWorkspacesService = {
     tenantId: string;
     tenantName: string;
     role: TenantRole;
+    /** SUPPORT: the invitee joins as a support agent, for the support portal only. */
+    kind: TenantMembershipKind;
+    /** The Applications the invitation gives a level on, with that level. */
+    applications: Array<{ name: string; slug: string; level: string }>;
     invitedEmail: string;
     expiresAt: Date;
   }> {
     const inv = await prisma.tenantInvitation.findUnique({
       where: { tokenHash: hashInvitationToken(rawToken) },
-      include: { tenant: { select: { name: true } } },
+      include: {
+        tenant: { select: { name: true } },
+        appGrants: { select: { role: true, application: { select: { name: true, slug: true, disabledAt: true } } } },
+      },
     });
     if (!inv) {
       throw new RekeyError({
@@ -529,6 +642,11 @@ export const tenantWorkspacesService = {
       tenantId: inv.tenantId,
       tenantName: inv.tenant.name,
       role: inv.role,
+      kind: inv.kind,
+      applications: inv.appGrants
+        .filter((g) => g.application.disabledAt === null)
+        .map((g) => ({ name: g.application.name, slug: g.application.slug, level: g.role }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
       invitedEmail: inv.email,
       expiresAt: inv.expiresAt,
     };
@@ -614,6 +732,9 @@ export const tenantWorkspacesService = {
                 tenantUserId: args.tenantUserId,
                 tenantId: inv.tenantId,
                 role: inv.role,
+                // The kind the invitation was sent as. A membership that
+                // already exists keeps the role and kind it has.
+                kind: inv.kind,
               },
             }),
           );
@@ -662,7 +783,9 @@ export const tenantWorkspacesService = {
         { sessionsInvalidBefore: args.sessionStamp, refusal: operatorSessionEndedMeanwhile },
         tx,
       );
-      const access = issueTenantAccessToken(args.tenantUserId, inv.tenantId, inv.role, {
+      // The role the membership has, which is not the invitation's when the
+      // membership was already there: accepting does not change a role.
+      const access = issueTenantAccessToken(args.tenantUserId, inv.tenantId, membership.role, {
         sessionId: refresh.record.sessionId,
       });
       return {
@@ -714,7 +837,18 @@ export const tenantWorkspacesService = {
         });
       }
     }
-    await prisma.tenantMembership.delete({ where: { id: target.id } });
+    // Tokens and MCP grants are keyed on (operator, workspace), not on the
+    // membership row, so they would come back to life with a later
+    // membership: re-invited as a support agent and then made a member, the
+    // tokens minted before the removal would work again unannounced.
+    const theirsHere = { tenantUserId: target.tenantUserId, tenantId: target.tenantId };
+    const now = new Date();
+    await prisma.$transaction([
+      prisma.tenantApiToken.updateMany({ where: { ...theirsHere, revokedAt: null }, data: { revokedAt: now } }),
+      prisma.tenantMcpRefreshToken.updateMany({ where: { ...theirsHere, revokedAt: null }, data: { revokedAt: now } }),
+      prisma.tenantOAuthAuthCode.deleteMany({ where: { ...theirsHere, consumedAt: null } }),
+      prisma.tenantMembership.delete({ where: { id: target.id } }),
+    ]);
     invalidateMembershipAuth({ operatorId: target.tenantUserId, membershipId: target.id });
   },
 
@@ -724,74 +858,155 @@ export const tenantWorkspacesService = {
     actorRole: TenantRole;
     newRole: TenantRole;
   }): Promise<MemberRow> {
-    const target = await prisma.tenantMembership.findUnique({
-      where: { id: args.membershipId },
-      include: { tenantUser: { select: { email: true, name: true } } },
-    });
-    if (!target || target.tenantId !== args.tenantId) {
-      throw new RekeyError({
-        statusCode: 404,
-        code: 'MEMBERSHIP_NOT_FOUND',
-        message: 'Membership not found in this workspace.',
-        fix: 'List members to see what exists.',
-      });
-    }
-    // Actor must be allowed to manage both the OLD role (downgrade) and the NEW role (promote).
-    ensureCanManage(args.actorRole, target.role);
-    ensureCanManage(args.actorRole, args.newRole);
+    const updated = await prisma.$transaction(async (tx) => {
+      // Locked first, so the kind read below is the kind this write lands on:
+      // a conversion to support agent on the same membership waits for this,
+      // or this waits for it and then refuses.
+      const target = await lockMembership(tx, args.membershipId);
+      if (!target || target.tenantId !== args.tenantId) throw membershipNotFound();
+      // Actor must be allowed to manage both the OLD role (downgrade) and the NEW role (promote).
+      ensureCanManage(args.actorRole, target.role);
+      ensureCanManage(args.actorRole, args.newRole);
 
-    if (target.role === 'OWNER' && args.newRole !== 'OWNER') {
-      const owners = await prisma.tenantMembership.count({
-        where: { tenantId: args.tenantId, role: 'OWNER' },
-      });
-      if (owners <= 1) {
+      // A support membership is always a MEMBER. Promoting one would put an
+      // owner or admin behind a kind that refuses the panel.
+      if (target.kind === 'SUPPORT' && args.newRole !== 'MEMBER') {
         throw new RekeyError({
-          statusCode: 400,
-          code: 'CANNOT_REMOVE_LAST_OWNER',
-          message: 'Cannot demote the last OWNER of a workspace.',
-          fix: 'Promote another member to OWNER first.',
+          statusCode: 409,
+          code: 'SUPPORT_MEMBERSHIP_ROLE',
+          message: `This member's panel access is support portal only, and such an account is always a MEMBER. Their role cannot become ${args.newRole}.`,
+          fix: 'Make them a workspace member first (PUT /api/v1/tenant/workspace/members/:id/kind with { "kind": "STANDARD" }), then change the role.',
         });
       }
-    }
 
-    // Scopes narrow a MEMBER only. Leaving them on a promoted row would be
-    // a stale restriction nothing reads today and something might tomorrow,
-    // and the editor refuses non-members, so it could not be cleared. A
-    // later demotion starts unrestricted; the admin restricts again.
-    const updated = await prisma.tenantMembership.update({
-      where: { id: target.id },
-      data:
-        args.newRole === 'MEMBER'
-          ? { role: args.newRole }
-          : { role: args.newRole, scopesRestricted: false, scopes: [] },
-      include: {
-        tenantUser: { select: { email: true, name: true } },
-        applicationGrants: {
-          include: { application: { select: { id: true, name: true, slug: true } } },
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      if (target.role === 'OWNER' && args.newRole !== 'OWNER') {
+        const owners = await tx.tenantMembership.count({
+          where: { tenantId: args.tenantId, role: 'OWNER' },
+        });
+        if (owners <= 1) {
+          throw new RekeyError({
+            statusCode: 400,
+            code: 'CANNOT_REMOVE_LAST_OWNER',
+            message: 'Cannot demote the last OWNER of a workspace.',
+            fix: 'Promote another member to OWNER first.',
+          });
+        }
+      }
+
+      // Scopes narrow a MEMBER only. Leaving them on a promoted row would be
+      // a stale restriction nothing reads today and something might tomorrow,
+      // and the editor refuses non-members, so it could not be cleared. A
+      // later demotion starts unrestricted; the admin restricts again.
+      return tx.tenantMembership.update({
+        where: { id: target.id },
+        data:
+          args.newRole === 'MEMBER'
+            ? { role: args.newRole }
+            : { role: args.newRole, scopesRestricted: false, scopes: [] },
+        include: memberRowInclude,
+      });
     });
     invalidateMembershipAuth({ operatorId: updated.tenantUserId, membershipId: updated.id });
-    return {
-      membershipId: updated.id,
-      tenantUserId: updated.tenantUserId,
-      email: updated.tenantUser.email,
-      name: updated.tenantUser.name,
-      role: updated.role,
-      joinedAt: updated.createdAt,
-      legacyWorkspaceRead: updated.legacyWorkspaceRead,
-      scopes: updated.scopesRestricted ? updated.scopes : null,
-      // Grants survive role changes but are only consulted while the role is
-      // MEMBER, promoting to ADMIN leaves them inert, demoting re-arms them.
-      grants: updated.applicationGrants.map((g) => ({
-        applicationId: g.application.id,
-        applicationName: g.application.name,
-        applicationSlug: g.application.slug,
-        role: g.role,
-        createdAt: g.createdAt,
-      })),
-    };
+    return shapeMember(updated);
+  },
+
+  /**
+   * Convert a membership between a workspace member (STANDARD) and a support
+   * agent (SUPPORT).
+   *
+   * To SUPPORT closes the operator panel and API to the member, so the row
+   * must already look like an agent's: role MEMBER, and no grant other than
+   * the support levels. It also ends the grandfathered workspace-wide read,
+   * which a support agent must not keep. To STANDARD is always allowed: it
+   * gives back what any MEMBER has, and the grants stay as they are.
+   *
+   * To SUPPORT also revokes the member's credentials for this workspace that
+   * are not a browser session: their personal access tokens, and every MCP
+   * client they connected (its refresh tokens, and any consent not yet
+   * exchanged). A support agent can use neither, so leaving them in place
+   * would leave credentials that do nothing today and start working again,
+   * unannounced, the day the member is converted back. They are gone for
+   * good instead, and a member converted back makes new ones. Tokens and MCP
+   * clients for the person's other workspaces are not touched. An MCP access
+   * token already issued cannot be recalled (it is a signed token valid for
+   * minutes), and is refused on use by `refuseSupportMembership`.
+   *
+   * The row is locked first and everything is checked under the lock, so a
+   * role change or a grant set at the same moment cannot land between the
+   * checks and the write. The database also refuses a SUPPORT row that is not
+   * a MEMBER (CHECK `tenant_memberships_support_is_member`).
+   *
+   * `ensureCanManage` applies as it does to a role change, so an ADMIN
+   * converts members and only an OWNER touches an ADMIN or an OWNER. Nobody
+   * can convert themselves into an agent: the caller is an OWNER or ADMIN,
+   * and neither role can be SUPPORT.
+   */
+  async setMemberKind(args: {
+    tenantId: string;
+    membershipId: string;
+    actorRole: TenantRole;
+    kind: TenantMembershipKind;
+  }): Promise<{
+    member: MemberRow;
+    previousKind: TenantMembershipKind;
+    /** What a conversion to SUPPORT revoked. Both 0 otherwise. */
+    revoked: { apiTokens: number; mcpGrants: number };
+  }> {
+    const result = await prisma.$transaction(async (tx) => {
+      const target = await lockMembership(tx, args.membershipId);
+      if (!target || target.tenantId !== args.tenantId) throw membershipNotFound();
+      ensureCanManage(args.actorRole, target.role);
+      const revoked = { apiTokens: 0, mcpGrants: 0 };
+      if (args.kind === 'SUPPORT') {
+        if (target.role !== 'MEMBER') {
+          throw new RekeyError({
+            statusCode: 409,
+            code: 'SUPPORT_MEMBERSHIP_ROLE',
+            message: `A support portal only account is always a MEMBER. This membership is ${target.role}.`,
+            fix: 'Change the role to MEMBER first (PATCH /api/v1/tenant/workspace/members/:id), then convert.',
+          });
+        }
+        const others = await tx.applicationGrant.findMany({
+          where: { tenantMembershipId: target.id, role: { notIn: [...SUPPORT_GRANT_ROLES] } },
+          select: { application: { select: { name: true } } },
+        });
+        if (others.length > 0) {
+          throw new RekeyError({
+            statusCode: 409,
+            code: 'SUPPORT_MEMBERSHIP_HAS_OTHER_GRANTS',
+            message: `This member holds a level other than Support or Senior support on: ${others.map((g) => g.application.name).join(', ')}. A support portal only account can hold only those two levels.`,
+            fix: `Remove those grants, or change each to ${SUPPORT_GRANT_ROLES.join(' or ')} (PUT /api/v1/tenant/workspace/members/:id/grants), then convert.`,
+          });
+        }
+        // Only on the way in: a repeat on someone who is already an agent has
+        // nothing to revoke, and reports nothing.
+        if (target.kind !== 'SUPPORT') {
+          const theirsHere = { tenantUserId: target.tenantUserId, tenantId: target.tenantId };
+          const now = new Date();
+          const tokens = await tx.tenantApiToken.updateMany({
+            where: { ...theirsHere, revokedAt: null },
+            data: { revokedAt: now },
+          });
+          // Counted per connected client, which is what the member sees as
+          // one grant; a client holds one live refresh token at a time.
+          const mcp = await tx.tenantMcpRefreshToken.updateMany({
+            where: { ...theirsHere, revokedAt: null },
+            data: { revokedAt: now },
+          });
+          await tx.tenantOAuthAuthCode.deleteMany({ where: { ...theirsHere, consumedAt: null } });
+          revoked.apiTokens = tokens.count;
+          revoked.mcpGrants = mcp.count;
+        }
+      }
+      const updated = await tx.tenantMembership.update({
+        where: { id: target.id },
+        data: args.kind === 'SUPPORT' ? { kind: 'SUPPORT', legacyWorkspaceRead: false } : { kind: 'STANDARD' },
+        include: memberRowInclude,
+      });
+      return { updated, previousKind: target.kind, revoked };
+    });
+    invalidateMembershipAuth({ operatorId: result.updated.tenantUserId, membershipId: result.updated.id });
+    return { member: shapeMember(result.updated), previousKind: result.previousKind, revoked: result.revoked };
   },
 
   /**
@@ -841,32 +1056,10 @@ export const tenantWorkspacesService = {
         scopesRestricted: args.scopes !== null,
         scopes: args.scopes === null ? [] : [...new Set(args.scopes)],
       },
-      include: {
-        tenantUser: { select: { email: true, name: true } },
-        applicationGrants: {
-          include: { application: { select: { id: true, name: true, slug: true } } },
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      include: memberRowInclude,
     });
     invalidateMembershipAuth({ operatorId: updated.tenantUserId, membershipId: updated.id });
-    return {
-      membershipId: updated.id,
-      tenantUserId: updated.tenantUserId,
-      email: updated.tenantUser.email,
-      name: updated.tenantUser.name,
-      role: updated.role,
-      joinedAt: updated.createdAt,
-      legacyWorkspaceRead: updated.legacyWorkspaceRead,
-      scopes: updated.scopesRestricted ? updated.scopes : null,
-      grants: updated.applicationGrants.map((g) => ({
-        applicationId: g.application.id,
-        applicationName: g.application.name,
-        applicationSlug: g.application.slug,
-        role: g.role,
-        createdAt: g.createdAt,
-      })),
-    };
+    return shapeMember(updated);
   },
 
   /**
@@ -927,7 +1120,8 @@ export const tenantWorkspacesService = {
    *
    * Gated by `WORKSPACE_CREATION`. The gate lives here rather than in the route
    * so it holds for any future caller (the MCP write surface, a CLI) rather
-   * than only for the one HTTP verb it was written against.
+   * than only for the one HTTP verb it was written against. So does the
+   * refusal of an account that is a support agent and nothing else.
    */
   async createWorkspaceForUser(args: {
     tenantUserId: string;
@@ -935,6 +1129,7 @@ export const tenantWorkspacesService = {
     actorEmail: string;
   }): Promise<{ id: string; name: string }> {
     assertWorkspaceCreationAllowed();
+    await assertNotSupportOnlyAccount(args.tenantUserId);
     // Every operator has the workspace they signed up into. Another one is
     // another place to hold keys and members, which waits for a confirmed address.
     await assertOperatorVerifiedForCredential(args.tenantUserId, 'create another workspace');

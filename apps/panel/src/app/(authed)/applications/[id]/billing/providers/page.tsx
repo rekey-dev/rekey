@@ -107,7 +107,7 @@ export default async function BillingProvidersPage({
               Configure any of {checkoutProviders.map((d) => d.label).join(', ')}. Buyers pick one at
               checkout, or Rekey picks by their country and your priority order. After payment the
               buyer goes to the <code className="text-xs">successUrl</code> or{' '}
-              <code className="text-xs">cancelUrl</code> your app sends with each checkout, so use
+              <code className="text-xs">cancelUrl</code> your code sends with each checkout, so use
               production URLs there.
               {inboundProviders.length > 0 && (
                 <>
@@ -195,7 +195,7 @@ function ProviderRow({
         ) : row.enabled ? (
           <Badge tone="success" dot>active</Badge>
         ) : (
-          <Badge tone="neutral" dot>disabled</Badge>
+          <Badge tone="neutral" dot>off</Badge>
         )}
       </TD>
       <TD className="text-xs">
@@ -275,10 +275,10 @@ function ProviderRow({
             <>
               <ActionForm action={toggleProviderEnabled.bind(null, applicationId, d.name, !row.enabled)} className="inline">
                 <SubmitButton
-                  pendingLabel={row.enabled ? 'Disabling…' : 'Enabling…'}
+                  pendingLabel={row.enabled ? 'Turning off…' : 'Turning on…'}
                   className={`${linkButtonCls} font-normal text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] hover:underline`}
                 >
-                  {row.enabled ? 'Disable' : 'Enable'}
+                  {row.enabled ? 'Turn off' : 'Turn on'}
                 </SubmitButton>
               </ActionForm>
               <ActionForm action={removeProvider.bind(null, applicationId, d.name)} className="inline">
@@ -288,7 +288,7 @@ function ProviderRow({
                   description={
                     inbound
                       ? 'Existing subscriptions keep running, but events from your billing system are refused (503) until a signing secret is saved again.'
-                      : `Existing subscriptions keep running but no new checkouts can use ${d.label}. You'll need to re-paste the API keys from the ${d.label} dashboard to restore.`
+                      : `Nothing is cancelled at ${d.label}: its subscribers keep being charged there. But no new checkout can use ${d.label}, and Rekey refuses its webhooks until credentials are saved again, so renewals, failed payments and cancellations there are not recorded here. To undo this, paste the API keys from the ${d.label} dashboard again.`
                   }
                   triggerLabel="Remove"
                   confirmLabel={`Remove ${d.label}`}

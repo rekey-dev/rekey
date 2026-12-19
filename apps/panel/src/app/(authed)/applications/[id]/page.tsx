@@ -12,11 +12,14 @@ import {
 import { type Page } from '@/lib/paginate';
 import { hasScope, type Scope } from '@/lib/operator-scopes';
 import { SavedBanner } from '@/components/SavedBanner';
-import { keyPrefixFor } from '@/components/EnvironmentBadge';
 import { StatTile } from '@/components/StatTile';
 import { Sparkline } from '@/components/charts/Sparkline';
 import { Card, SectionHeader } from '@/components/Card';
 import { EmptyState } from '@/components/EmptyState';
+import { OnboardingChecklist } from '@/components/OnboardingChecklist';
+import { setupChecklist, setupFacts, type SetupProgress } from '@/lib/setup-checklist';
+import { productTemplate } from '@/lib/product-templates';
+import { cookies } from 'next/headers';
 
 const NOT_VISIBLE = 'not visible to your role';
 
@@ -25,15 +28,16 @@ type Transport = 'byo_resend' | 'byo_smtp' | 'default_resend' | 'none';
 const TRANSPORT_LABEL: Record<Transport, string> = {
   byo_resend: 'your Resend account',
   byo_smtp: 'your SMTP server',
-  default_resend: 'shared default sender',
-  none: 'no transport',
+  default_resend: 'shared sending pool',
+  none: 'not set up',
 };
 
 /**
  * Application overview: is this application healthy, and where do I go next.
- * Four health tiles, then the configuration checklist. Every row and tile is
- * gated on the caller's scopes, so a member sees "not visible to your role"
- * instead of a zero that claims something about the account.
+ * The setup checklist for what the product sells, four health tiles, then the
+ * configuration rows. Every row and tile is gated on the caller's scopes, so a
+ * member sees "not visible to your role" instead of a zero that claims
+ * something about the account.
  */
 export default async function ApplicationOverviewPage({
   params,
@@ -59,8 +63,9 @@ export default async function ApplicationOverviewPage({
         )
       : Promise.resolve(null);
 
-  const [stats, keys, webhooks, email, providers, planPage] = await Promise.all([
+  const [stats, progress, keys, webhooks, email, providers, planPage] = await Promise.all([
     read<ApplicationStatsRow>('/stats', can('overview:read')),
+    read<SetupProgress>('/setup-progress', can('overview:read')),
     read<ApiKeyRow[]>('/api-keys', can('developer:read')),
     read<Page<{ id: string; enabled: boolean }>>('/webhooks', can('developer:read')),
     read<{ transport: Transport }>('/email-config', can('developer:read')),
@@ -72,13 +77,26 @@ export default async function ApplicationOverviewPage({
     can(scope) ? `/applications/${id}${seg ? `/${seg}` : ''}` : null;
 
   const activeKeys = keys?.filter((k) => !k.revokedAt).length ?? null;
-  const quickStartDone = activeKeys !== null && activeKeys > 0 && (stats?.users.total ?? 0) > 0;
-  const showQuickStart = can('developer:read') && !quickStartDone;
-  const accountsCreated = stats?.users.signupTrend.reduce((sum, d) => sum + d.count, 0) ?? 0;
+  const steps = setupChecklist(
+    id,
+    app.productTemplate,
+    setupFacts({
+      app,
+      canReadBilling: can('billing:read'),
+      canReadPortal: can('auth-config:read'),
+      keys,
+      providers,
+      plans: planPage?.items ?? null,
+      progress,
+    }),
+  );
+  const stepsLeftOut = productTemplate(app.productTemplate).steps.length - steps.length;
+  const dismissCookie = `rekey.setup.dismissed.${id}`;
+  const accountsCreated =stats?.users.signupTrend.reduce((sum, d) => sum + d.count, 0) ?? 0;
 
   return (
     <div className="space-y-6">
-      {created && <SavedBanner message="Application created." />}
+      {created && <SavedBanner message="Product created." />}
       <SectionHeader
         title="Overview"
         description={
@@ -89,17 +107,30 @@ export default async function ApplicationOverviewPage({
         }
       />
 
+      {steps.some((s) => !s.done) && (
+        <OnboardingChecklist
+          steps={steps}
+          storageKey={dismissCookie}
+          dismissedOnServer={(await cookies()).get(dismissCookie)?.value === '1'}
+          title="Set up your product"
+          description={`Each step ticks itself once it is really done. This list goes away when every step is ticked.${
+            stepsLeftOut > 0 ? ' Steps your role cannot see are left out.' : ''
+          }`}
+          restoreLabel="Show the setup checklist"
+        />
+      )}
+
       {stats ? (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatTile
-            title="End-users"
+            title="Customers"
             value={stats.users.total.toLocaleString()}
             href={tab('end-users', 'end-users:read')}
             footer={`${stats.users.newLast7d.toLocaleString()} new this week · ${stats.users.verified.toLocaleString()} verified`}
             chart={<Sparkline data={stats.users.signupTrend.map((d) => d.count)} />}
           />
           <StatTile
-            title="Active users (30d)"
+            title="Active customers (30 days)"
             value={stats.activeUsers ? stats.activeUsers.d30.toLocaleString() : '—'}
             href={tab('end-users?sort=lastSignedInAt&order=desc', 'end-users:read')}
             footer={
@@ -139,8 +170,8 @@ export default async function ApplicationOverviewPage({
           title={can('overview:read') ? 'Numbers could not be read' : 'Numbers are not visible to your role'}
           description={
             can('overview:read')
-              ? 'The stats request failed. Reload the page to try again.'
-              : 'Your access to this application does not include the Overview scope. The configuration below is still yours to read.'
+              ? 'The numbers could not be loaded. Reload the page to try again.'
+              : 'Your access to this product does not include its numbers. You can still read the setup below.'
           }
         />
       )}
@@ -160,135 +191,87 @@ export default async function ApplicationOverviewPage({
         </Card>
       )}
 
-      <div className={`grid gap-4 ${showQuickStart ? 'lg:grid-cols-2' : ''}`}>
-        <Card as="section">
-          <h3 className="mb-3 text-sm font-medium text-[var(--color-fg)]">Configuration</h3>
-          <div
-            className={`grid gap-x-8 [&>*+*]:border-t [&>*]:border-[var(--color-border)] ${
-              showQuickStart ? '' : 'md:grid-cols-2 md:[&>*:nth-child(2)]:border-t-0'
-            }`}
-          >
-            <ConfigRow
-              label="Auth methods"
-              href={tab('auth', 'auth-config:read')}
-              {...(can('auth-config:read')
-                ? { value: (app.authConfig.methods ?? ['password']).join(', '), status: 'ok' as const }
-                : hidden())}
-            />
-            <ConfigRow
-              label="Sign-in providers"
-              href={tab('oauth', 'auth-config:read')}
-              {...(can('auth-config:read') ? oauthRow(Object.keys(app.oauthConfig ?? {})) : hidden())}
-            />
-            <ConfigRow
-              label="Organizations"
-              href={tab('organizations', 'organizations:read')}
-              {...(can('organizations:read')
-                ? {
-                    value: app.authConfig.organizationsEnabled ? 'on' : 'off',
-                    status: app.authConfig.organizationsEnabled ? ('ok' as const) : ('idle' as const),
-                  }
-                : hidden())}
-            />
-            <ConfigRow
-              label="API keys"
-              href={tab('api-keys', 'developer:read')}
-              {...(!can('developer:read')
-                ? hidden()
-                : activeKeys === null
+      <Card as="section">
+        <h3 className="mb-3 text-sm font-medium text-[var(--color-fg)]">Configuration</h3>
+        <div className="grid gap-x-8 [&>*+*]:border-t [&>*]:border-[var(--color-border)] md:grid-cols-2 md:[&>*:nth-child(2)]:border-t-0">
+          <ConfigRow
+            label="Sign-in methods"
+            href={tab('auth', 'auth-config:read')}
+            {...(can('auth-config:read')
+              ? { value: (app.authConfig.methods ?? ['password']).join(', '), status: 'ok' as const }
+              : hidden())}
+          />
+          <ConfigRow
+            label="Sign-in providers"
+            href={tab('oauth', 'auth-config:read')}
+            {...(can('auth-config:read') ? oauthRow(Object.keys(app.oauthConfig ?? {})) : hidden())}
+          />
+          <ConfigRow
+            label="Team accounts"
+            href={tab('organizations', 'organizations:read')}
+            {...(can('organizations:read')
+              ? {
+                  value: app.authConfig.organizationsEnabled ? 'on' : 'off',
+                  status: app.authConfig.organizationsEnabled ? ('ok' as const) : ('idle' as const),
+                }
+              : hidden())}
+          />
+          <ConfigRow
+            label="API keys"
+            href={tab('api-keys', 'developer:read')}
+            {...(!can('developer:read')
+              ? hidden()
+              : activeKeys === null
+                ? unreadable()
+                : { value: `${activeKeys} active`, status: activeKeys > 0 ? ('ok' as const) : ('warn' as const) })}
+          />
+          <ConfigRow
+            label="Webhooks"
+            href={tab('webhooks', 'developer:read')}
+            {...(!can('developer:read') ? hidden() : webhooks === null ? unreadable() : webhookRow(webhooks.items))}
+          />
+          <ConfigRow
+            label="Email"
+            href={tab('email', 'developer:read')}
+            {...(!can('developer:read')
+              ? hidden()
+              : email === null
+                ? unreadable()
+                : {
+                    value: TRANSPORT_LABEL[email.transport] ?? email.transport,
+                    status:
+                      email.transport === 'none'
+                        ? ('warn' as const)
+                        : email.transport === 'default_resend'
+                          ? ('idle' as const)
+                          : ('ok' as const),
+                  })}
+          />
+          <ConfigRow
+            label="Billing"
+            href={tab('billing', 'billing:read')}
+            {...(!can('billing:read')
+              ? hidden()
+              : !billingOn
+                ? { value: 'off', status: 'idle' as const }
+                : providers === null
                   ? unreadable()
-                  : { value: `${activeKeys} active`, status: activeKeys > 0 ? ('ok' as const) : ('warn' as const) })}
-            />
-            <ConfigRow
-              label="Webhooks"
-              href={tab('webhooks', 'developer:read')}
-              {...(!can('developer:read') ? hidden() : webhooks === null ? unreadable() : webhookRow(webhooks.items))}
-            />
-            <ConfigRow
-              label="Email"
-              href={tab('email', 'developer:read')}
-              {...(!can('developer:read')
-                ? hidden()
-                : email === null
+                  : providerRow(providers))}
+          />
+          <ConfigRow
+            label="Plans"
+            href={tab('plans', 'billing:read')}
+            {...(!can('billing:read')
+              ? hidden()
+              : !billingOn
+                ? { value: 'billing is off', status: 'idle' as const }
+                : planPage === null
                   ? unreadable()
-                  : {
-                      value: TRANSPORT_LABEL[email.transport] ?? email.transport,
-                      status:
-                        email.transport === 'none'
-                          ? ('warn' as const)
-                          : email.transport === 'default_resend'
-                            ? ('idle' as const)
-                            : ('ok' as const),
-                    })}
-            />
-            <ConfigRow
-              label="Billing"
-              href={tab('billing', 'billing:read')}
-              {...(!can('billing:read')
-                ? hidden()
-                : !billingOn
-                  ? { value: 'off', status: 'idle' as const }
-                  : providers === null
-                    ? unreadable()
-                    : providerRow(providers))}
-            />
-            <ConfigRow
-              label="Plans"
-              href={tab('plans', 'billing:read')}
-              {...(!can('billing:read')
-                ? hidden()
-                : !billingOn
-                  ? { value: 'billing is off', status: 'idle' as const }
-                  : planPage === null
-                    ? unreadable()
-                    : planRow(planPage.items))}
-            />
-          </div>
-        </Card>
-
-        {showQuickStart && (
-          <Card as="section" className="space-y-3">
-            <h3 className="text-sm font-medium text-[var(--color-fg)]">Quick start</h3>
-            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-[var(--color-muted-fg)]">
-              <li>
-                <Link href={`/applications/${id}/api-keys`} className="text-[var(--color-fg)] hover:underline">
-                  Mint an API key
-                </Link>{' '}
-                and put it in your server&apos;s environment:{' '}
-                <code className="font-mono text-xs">REKEY_SECRET={keyPrefixFor(app.environment)}…</code>
-              </li>
-              <li>
-                Add <code className="font-mono text-xs">@rekey.dev/node</code> to your backend, or one of the React
-                and Next.js SDKs to your frontend.
-              </li>
-              <li>
-                Optional:{' '}
-                <TabLink href={tab('oauth', 'auth-config:read')}>add sign-in providers</TabLink>{' '}
-                so people can sign in with Google, Microsoft and others.
-              </li>
-              <li>
-                Optional:{' '}
-                <TabLink href={tab('billing', 'billing:read')}>turn on billing</TabLink>{' '}
-                (Stripe, PayPal or Razorpay) when you are ready to charge.
-              </li>
-            </ol>
-            <p className="text-xs text-[var(--color-faint-fg)]">
-              This card goes away once the application has an active key and its first user.
-            </p>
-          </Card>
-        )}
-      </div>
+                  : planRow(planPage.items))}
+          />
+        </div>
+      </Card>
     </div>
-  );
-}
-
-function TabLink({ href, children }: { href: string | null; children: React.ReactNode }): React.JSX.Element {
-  return href ? (
-    <Link href={href} className="text-[var(--color-fg)] hover:underline">
-      {children}
-    </Link>
-  ) : (
-    <span className="text-[var(--color-fg)]">{children}</span>
   );
 }
 
@@ -311,7 +294,7 @@ function oauthRow(configured: string[]): RowState {
 function webhookRow(endpoints: Array<{ enabled: boolean }>): RowState {
   const on = endpoints.filter((e) => e.enabled).length;
   if (endpoints.length === 0) return { value: 'none', status: 'idle' };
-  return { value: `${on} of ${endpoints.length} enabled`, status: on > 0 ? 'ok' : 'warn' };
+  return { value: `${on} of ${endpoints.length} on`, status: on > 0 ? 'ok' : 'warn' };
 }
 
 function providerRow(providers: BillingCredentialRow[]): RowState {

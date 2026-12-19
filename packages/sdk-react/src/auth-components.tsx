@@ -244,17 +244,17 @@ function SignInBody(props: SignInProps): React.JSX.Element {
 
       {(magicLinkAction || magicLinkUrl) && (
         <>
-          <div className={cx('rekey-divider', 'divider')}>or use a magic link</div>
+          <div className={cx('rekey-divider', 'divider')}>or get a sign-in link by email</div>
           <form {...formProps(magicLinkAction, magicLinkUrl)} className="rekey-row">
             <input
-              name="email" type="email" required autoComplete="email" aria-label="Email for magic link"
+              name="email" type="email" required autoComplete="email" aria-label="Email for a sign-in link"
               placeholder="you@example.com" className={cx('rekey-input', 'input')}
             />
             <button
               type="submit" className={cx('rekey-btn rekey-btn-secondary', 'buttonSecondary')}
               style={{ flexShrink: 0 }}
             >
-              Email link
+              Email me a link
             </button>
           </form>
         </>

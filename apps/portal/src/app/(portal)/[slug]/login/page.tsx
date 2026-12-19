@@ -25,12 +25,12 @@ import {
 } from '@/lib/auth-error-copy';
 
 const inputCls =
-  'w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm';
+  'portal-input';
 
 function EmailField({ autoFocus, defaultValue }: { autoFocus: boolean; defaultValue: string | undefined }): React.JSX.Element {
   return (
     <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-[var(--color-fg)]">Email</span>
+      <span className="portal-label">Email</span>
       <input
         name="email"
         type="email"
@@ -42,6 +42,16 @@ function EmailField({ autoFocus, defaultValue }: { autoFocus: boolean; defaultVa
         className={inputCls}
       />
     </label>
+  );
+}
+
+function OrDivider(): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-3 text-xs text-[var(--color-muted-fg)]" aria-hidden>
+      <span className="h-px flex-1 bg-[var(--color-border)]" />
+      or
+      <span className="h-px flex-1 bg-[var(--color-border)]" />
+    </div>
   );
 }
 
@@ -73,15 +83,15 @@ export default async function LoginPage({
   if (mfaStep) {
     if (!(await getMfaChallenge())) redirect(`/${slug}/login?reason=mfa_expired`);
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Two-factor authentication</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Two-factor</h1>
         <p className="text-sm text-[var(--color-muted-fg)]">
-          Enter the 6-digit code from your authenticator app, or a saved backup code.
+          Enter the 6-digit code from your authenticator app, or a backup code.
         </p>
         {error && <Banner tone="error">{mfaErrorCopy(error, retryAfterSeconds)}</Banner>}
         <form action={mfaVerifyAction.bind(null, slug)} className="space-y-3">
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">Code</span>
+            <span className="portal-label">Code</span>
             <input
               name="code"
               type="text"
@@ -98,7 +108,7 @@ export default async function LoginPage({
           </SubmitButton>
         </form>
         <p className="text-sm text-[var(--color-muted-fg)]">
-          <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+          <Link href={`/${slug}/login`} className="portal-link">
             Back to sign in
           </Link>
         </p>
@@ -108,8 +118,8 @@ export default async function LoginPage({
 
   if (linkWaiting) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Sign in</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Sign in</h1>
         <p className="text-sm text-[var(--color-muted-fg)]">Finish signing in with the link from your email.</p>
         <form action={signInWithLinkAction.bind(null, slug)}>
           <SubmitButton pendingLabel="Signing in…" className="w-full">
@@ -123,14 +133,14 @@ export default async function LoginPage({
   const resendError = typeof sp.resend_error === 'string' ? sp.resend_error : undefined;
   if (error === 'EMAIL_NOT_VERIFIED' || resendError) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Sign in</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Sign in</h1>
         <Banner tone="error">
           {resendError ? verificationResendErrorCopy(resendError, retryAfterSeconds) : signInErrorCopy('EMAIL_NOT_VERIFIED')}
         </Banner>
         <ResendVerificationForm slug={slug} from="login" email={lastEmail} />
         <p className="text-sm text-[var(--color-muted-fg)]">
-          <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+          <Link href={`/${slug}/login`} className="portal-link">
             Back to sign in
           </Link>
         </p>
@@ -145,8 +155,8 @@ export default async function LoginPage({
   const socialError = typeof sp.social_error === 'string' ? sp.social_error : undefined;
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Sign in</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Sign in</h1>
       {reason === 'expired' && <Banner tone="info">Your session expired. Sign in again.</Banner>}
       {reason === 'mfa_expired' && <Banner tone="info">{MFA_EXPIRED_COPY}</Banner>}
       {reason === 'password_off' && <Banner tone="info">{PASSWORD_OFF_COPY}</Banner>}
@@ -172,7 +182,7 @@ export default async function LoginPage({
           {returnField}
           <EmailField autoFocus defaultValue={lastEmail} />
           <label className="block space-y-1.5">
-            <span className="text-sm font-medium text-[var(--color-fg)]">Password</span>
+            <span className="portal-label">Password</span>
             <input
               name="password"
               type="password"
@@ -191,24 +201,20 @@ export default async function LoginPage({
         <p className="text-sm text-[var(--color-muted-fg)]">
           <Link
             href={`/${slug}/forgot-password`}
-            className="underline hover:text-[var(--color-fg)]"
+            className="portal-link"
           >
             Forgot password?
           </Link>
         </p>
       )}
+      {magicLink && password && <OrDivider />}
       {magicLink && (
-        <form
-          action={requestSignInLinkAction.bind(null, slug)}
-          className={password ? 'space-y-3 border-t border-[var(--color-border)] pt-5' : 'space-y-3'}
-        >
+        <form action={requestSignInLinkAction.bind(null, slug)} className="space-y-3">
           {returnField}
           {(password || signup) && (
             <p className="text-sm text-[var(--color-muted-fg)]">
-              {password && 'Or sign in without a password. '}
-              {signup
-                ? 'We email you a link that signs you in, and creates your account if you are new.'
-                : 'We email you a link.'}
+              {password ? 'Get a sign-in link by email instead.' : 'We email you a sign-in link.'}
+              {signup && ' It creates your account if you are new.'}
             </p>
           )}
           <EmailField autoFocus={!password} defaultValue={lastEmail} />
@@ -223,7 +229,7 @@ export default async function LoginPage({
           New here?{' '}
           <Link
             href={`/${slug}/sign-up${returnTo ? `?return=${encodeURIComponent(returnTo)}` : ''}`}
-            className="underline hover:text-[var(--color-fg)]"
+            className="portal-link"
           >
             Create an account
           </Link>
@@ -234,7 +240,7 @@ export default async function LoginPage({
           <p>Sign-in for this account happens in {appName} itself. Open {appName} and sign in there.</p>
           {support && (
             <p>
-              <a href={support} className="underline hover:text-[var(--color-fg)]">
+              <a href={support} className="portal-link">
                 Contact support
               </a>
             </p>

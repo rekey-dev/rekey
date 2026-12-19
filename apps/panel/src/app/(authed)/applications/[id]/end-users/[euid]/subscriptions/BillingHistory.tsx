@@ -28,7 +28,7 @@ async function Trail({
       <EmptyState
         variant="inline"
         title="The billing history could not be read"
-        description="The request failed, or your access to this Application does not cover billing. This is not an empty history. Reload to try again."
+        description="The request failed, or your access to this product does not cover billing. This is not an empty history. Reload to try again."
       />
     );
   }
@@ -63,7 +63,7 @@ export function BillingHistory({ applicationId, endUserId }: { applicationId: st
     <section className="space-y-3">
       <SectionHeader
         title="Billing history"
-        description="What happened to this end-user's money and why: checkouts, the price they were given, payments, refunds, coupons and subscription changes. Newest first."
+        description="What happened to this customer's money and why: checkouts, the price they were given, payments, refunds, coupons and subscription changes. Newest first."
         action={
           <Link href={fullHref} className="text-xs text-[var(--color-muted-fg)] underline underline-offset-2 hover:text-[var(--color-fg)]">
             Open in the billing log
@@ -73,7 +73,7 @@ export function BillingHistory({ applicationId, endUserId }: { applicationId: st
       <Trail
         applicationId={applicationId}
         of={{ endUserId }}
-        caption="Billing history of this end-user, newest first"
+        caption="Billing history of this customer, newest first"
         fullHref={fullHref}
         showCustomer={false}
       />

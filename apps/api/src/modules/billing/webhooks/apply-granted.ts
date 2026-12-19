@@ -11,6 +11,7 @@ import { dunningService } from '../dunning.service.js';
 import { kickDeliveries } from '../../webhooks/webhook.service.js';
 import { subscriptionGrantsService } from '../grant.service.js';
 import { subscriberService } from '../subscriber.service.js';
+import { getModule } from '../providers/registry.js';
 import { plansService } from '../../plans/plans.service.js';
 import { enqueueSubscriptionEvent } from './billing-events.js';
 import type { SubscriptionGrantedEvent } from '../providers/module-types.js';
@@ -92,6 +93,10 @@ export async function applySubscriptionGranted(
       },
       'subscription.granted names a period that has already ended, ignored',
     );
+    ctx.ignore?.(
+      `The period it names ended at ${ev.currentPeriodEnd.toISOString()}, before it was received. ` +
+        'Post the current period, or subscription.canceled if access has ended.',
+    );
     return;
   }
 
@@ -113,7 +118,7 @@ export async function applySubscriptionGranted(
     ctx.note?.(
       `Plan "${plan.slug}" has no price in ${ev.currency!.toUpperCase()} (it is priced in ${named.sold.join(', ')}), so this ` +
         `subscription was activated at the plan's default price. Add the price in ` +
-        'Panel → Application → Plans → Edit and post the activation again to correct it.',
+        'Panel → your product → Products and pricing → Plans → Edit and post the activation again to correct it.',
     );
   }
   const namedPrice = named?.price ?? null;
@@ -179,6 +184,7 @@ export async function applySubscriptionGranted(
       'subscription.granted names a subscription id that belongs to another provider, ignored',
     );
     await recordRefusedGrant(holder, ev, now);
+    ctx.ignore?.(`Subscription id "${ev.providerSubscriptionId}" belongs to a subscription another provider created.`);
     return;
   }
   const key = { applicationId: application.id, endUserId: subscriber.id, planId: plan.id };
@@ -200,7 +206,7 @@ export async function applySubscriptionGranted(
       'subscription.granted names a subscriber whose live subscription to this plan is billed to another subject; refused',
     );
     await recordRefusedGrant(existing, ev, now);
-    ctx.note?.(
+    ctx.ignore?.(
       `BILLING_SUBSCRIPTION_SUBJECT_CONFLICT: this subscriber already holds a live "${plan.slug}" ` +
         `subscription billed to ${existing.beneficiaryOrgId === null ? 'their personal account' : 'a different organization'}, ` +
         'and a subscription to one plan is stored once per subscriber. Nothing was applied. Post ' +
@@ -218,7 +224,7 @@ export async function applySubscriptionGranted(
       },
       'subscription.granted occurred before the cancellation already applied to it; ignored',
     );
-    ctx.note?.(
+    ctx.ignore?.(
       `Stale activation: it occurred at ${ev.occurredAt!.toISOString()}, at or before this subscription was ` +
         `cancelled (${existing.canceledAt!.toISOString()}), so it does not reopen it.`,
     );
@@ -270,6 +276,7 @@ export async function applySubscriptionGranted(
       },
       'subscription.granted, activated',
     );
+    await stampAccessEnd(application, ev);
     return;
   }
 
@@ -294,6 +301,7 @@ export async function applySubscriptionGranted(
       'subscription.granted names a subscriber whose live subscription belongs to another provider, not rebound',
     );
     await recordRefusedGrant(existing, ev, now);
+    ctx.ignore?.(`This subscriber's live "${plan.slug}" subscription belongs to ${existing.provider}; it was not rebound.`);
     return;
   }
   const periodAdvanced =
@@ -328,6 +336,7 @@ export async function applySubscriptionGranted(
     existing.cancelAt !== null &&
     ev.currentPeriodEnd > existing.cancelAt;
 
+  const lease = leaseFrom(application, ev);
   const deliveryIds = await prisma.$transaction(async (tx) => {
     // Conditional on the row STILL being entitled: a cancellation applied
     // between the read above and this write must win.
@@ -343,6 +352,10 @@ export async function applySubscriptionGranted(
         ...(periodAdvanced && { currentPeriodEnd: ev.currentPeriodEnd }),
         ...(mirrorsTrialDate && { trialEndsAt: ev.trialEndsAt }),
         ...(clearsCancellation && clearedOnReactivation),
+        // In this write, not after it: a row whose old lease has already
+        // lapsed is otherwise open to being expired between the renewal
+        // landing and its new lease being recorded.
+        ...(lease !== undefined && { accessEndsAt: lease }),
       },
     });
     if (count === 0) return [];
@@ -399,4 +412,55 @@ export async function applySubscriptionGranted(
     },
     'subscription.granted, already entitled',
   );
+}
+
+/**
+ * Record when this subscription stops entitling if nothing renews it: the
+ * period end the sender just named, plus the Application's grace.
+ *
+ * Only for a provider Rekey cannot ask (an external billing system). A hosted
+ * provider says when its own subscriptions end, and a late renewal webhook
+ * from one must not cost a paying customer their access.
+ *
+ * Taken from the EVENT, not the row. The row's `currentPeriodEnd` only ever
+ * moves forward, so a subscription that became open-ended, or was replaced by
+ * a shorter one on the same plan, would otherwise keep the old date and be
+ * ended on it. The sender is the authority on how long access lasts.
+ *
+ * An activation that says nothing about the period (the key is absent) leaves
+ * the lease alone; only an explicit null removes it.
+ *
+ * Known limit: the last activation applied wins, with no ordering check, so a
+ * delayed older event can shorten the lease until the next one arrives. A
+ * sender that builds each event from current state never sends one; compare
+ * `occurredAt` against a stored last-applied time if one that replays history
+ * needs supporting.
+ */
+/**
+ * The lease an activation asks for: a date, null for none, or undefined when
+ * the event leaves whatever the row has alone.
+ */
+function leaseFrom(
+  application: { billingConfig: unknown },
+  ev: SubscriptionGrantedEvent,
+): Date | null | undefined {
+  if (getModule(ev.provider)?.capabilities.checkout !== false) return undefined;
+  if (ev.currentPeriodEnd === undefined) return undefined;
+  const graceDays = BillingConfigSchema.parse(application.billingConfig).externalExpiryGraceDays;
+  return graceDays !== null && ev.currentPeriodEnd instanceof Date
+    ? new Date(ev.currentPeriodEnd.getTime() + graceDays * 24 * 60 * 60 * 1000)
+    : null;
+}
+
+/** Record the lease on a row a grant has just created or reopened. */
+async function stampAccessEnd(
+  application: { id: string; billingConfig: unknown },
+  ev: SubscriptionGrantedEvent,
+): Promise<void> {
+  const accessEndsAt = leaseFrom(application, ev);
+  if (accessEndsAt === undefined) return;
+  await prisma.subscription.updateMany({
+    where: { applicationId: application.id, provider: ev.provider, providerSubId: ev.providerSubscriptionId },
+    data: { accessEndsAt },
+  });
 }

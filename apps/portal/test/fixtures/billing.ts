@@ -37,6 +37,7 @@ function planBase(id: string, slug: string, name: string) {
     licenseDurationDays: null,
     meterSlug: null,
     creditsAmount: null,
+    requiresPlan: null,
     prices: [USD_PRICE, INR_PRICE],
     checkout: { ready: true },
   };
@@ -140,6 +141,7 @@ export const COUPON_QUOTE: ValidateCouponResultDto = ValidateCouponResultDtoSche
   discountAmount: 285,
   amountAfterDiscount: 1615,
   formatted: { discount: '$2.85', total: '$16.15' },
+  requirement: null,
 });
 
 /** The same quote for a buyer whose rupee price cannot be charged. */

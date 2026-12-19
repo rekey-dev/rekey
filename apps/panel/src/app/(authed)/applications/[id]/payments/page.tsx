@@ -1,5 +1,6 @@
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { api, type PaymentRow, getApplication } from '@/lib/api';
 import { BillingDisabledState } from '@/components/BillingDisabledState';
 import { formatMoney } from '@/lib/format';
@@ -7,7 +8,7 @@ import { formatDateTime } from '@/lib/date';
 import { Pager, readPageSize, DEFAULT_PAGE_SIZE } from '@/components/Pager';
 import type { Page } from '@/lib/paginate';
 import { SectionHeader } from '@/components/Card';
-import { Table, THead, TBody, TR, TH, TD, readSort, sortToggleHref } from '@/components/Table';
+import { Table, THead, TBody, TR, TH, TD, RowLink, readSort, sortToggleHref } from '@/components/Table';
 import { StatusPill, statusLabel } from '@/components/StatusPill';
 import { EmptyState } from '@/components/EmptyState';
 import { BillingModeBanner } from '@/components/BillingModeBanner';
@@ -33,6 +34,7 @@ export default async function PaymentsPage({
       : undefined;
   const from = typeof sp.from === 'string' && sp.from ? sp.from : undefined; // yyyy-mm-dd
   const to = typeof sp.to === 'string' && sp.to ? sp.to : undefined;
+  const email = typeof sp.email === 'string' && sp.email.trim() ? sp.email.trim() : undefined;
   const PAGE_SIZE = readPageSize(sp);
   const offset = typeof sp.offset === 'string' ? Math.max(0, parseInt(sp.offset, 10) || 0) : 0;
   const sorted = readSort(sp, ['createdAt', 'amount', 'status'] as const);
@@ -54,6 +56,7 @@ export default async function PaymentsPage({
   const qs = new URLSearchParams({ limit: String(PAGE_SIZE) });
   if (offset) qs.set('offset', String(offset));
   if (status) qs.set('status', status);
+  if (email) qs.set('email', email);
   // Date inputs are day-granular; make the window inclusive of both ends.
   if (from) qs.set('from', `${from}T00:00:00.000Z`);
   if (to) qs.set('to', `${to}T23:59:59.999Z`);
@@ -67,9 +70,10 @@ export default async function PaymentsPage({
     path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/payments?${qs.toString()}`,
   });
 
-  const filtered = Boolean(status || from || to);
+  const filtered = Boolean(status || from || to || email);
   const filterParams: Record<string, string> = {};
   if (status) filterParams.status = status;
+  if (email) filterParams.email = email;
   if (from) filterParams.from = from;
   if (to) filterParams.to = to;
   // Pager links must preserve the active sort; sort links must preserve the
@@ -97,10 +101,14 @@ export default async function PaymentsPage({
       <SectionHeader
         title="Payments"
         count={`(${payments.length === 0 ? 0 : `${offset + 1}–${offset + payments.length}`})`}
-        description="Every payment recorded for this application: subscription invoices and one-time charges, newest first. Amounts are what the provider settled, after any coupon discount, each in its own currency. Open a payment for whether it was verified, its refunds, its history, and to refund it."
+        description="Every payment recorded for this product: subscription invoices and one-time charges, newest first. Amounts are what the provider settled, after any coupon discount, each in its own currency. Open a payment for whether it was verified, its refunds, its history, and to refund it."
       />
 
       <form className="flex flex-wrap items-end gap-2">
+        <label className="block space-y-1">
+          <span className="block text-xs font-medium text-[var(--color-fg)]">Customer email</span>
+          <input type="search" name="email" defaultValue={email ?? ''} placeholder="Any part of the email" className={inputCls} />
+        </label>
         <label className="block space-y-1">
           <span className="block text-xs font-medium text-[var(--color-fg)]">Status</span>
           <select name="status" defaultValue={status ?? ''} className={inputCls}>
@@ -131,43 +139,40 @@ export default async function PaymentsPage({
             href={`/applications/${id}/payments`}
             className="px-1 py-2 text-sm text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]"
           >
-            filtered (clear)
+            Clear filters
           </a>
         )}
       </form>
 
       {payments.length === 0 ? (
         <EmptyState
+          icon={<Icon name="credit-card" size={24} />}
           title={filtered ? 'No payments match these filters' : 'No payments yet'}
           description={
             filtered
-              ? 'Try widening the date range or clearing the status filter.'
+              ? 'Try widening the date range, or clearing the status or the email.'
               : 'Payments appear here once a provider webhook confirms money moved (checkout completed, invoice paid).'
           }
         />
       ) : (
-        <Table minWidth="min-w-[62rem]">
+        <Table minWidth="min-w-[56rem]">
           <THead>
             <TR>
               <TH sort={sortTH('createdAt')}>When</TH>
-              <TH>End-user</TH>
+              <TH>Customer</TH>
               <TH align="right" sort={sortTH('amount')}>Amount</TH>
               <TH align="right">Refunded</TH>
               <TH sort={sortTH('status')}>Status</TH>
               <TH>Description</TH>
-              <TH align="right"> </TH>
             </TR>
           </THead>
           <TBody>
             {payments.map((p) => (
               <TR key={p.id} hover>
-                <TD muted className="whitespace-nowrap text-xs">
-                  <Link
-                    href={`/applications/${id}/payments/${encodeURIComponent(p.id)}`}
-                    className="underline decoration-[var(--color-border)] underline-offset-2 hover:text-[var(--color-fg)]"
-                  >
+                <TD className="whitespace-nowrap text-xs">
+                  <RowLink href={`/applications/${id}/payments/${encodeURIComponent(p.id)}`}>
                     {formatDateTime(p.createdAt)}
-                  </Link>
+                  </RowLink>
                 </TD>
                 <TD>
                   {p.endUserId && p.endUserEmail ? (
@@ -192,14 +197,6 @@ export default async function PaymentsPage({
                 </TD>
                 <TD muted className="max-w-[16rem] truncate text-xs" title={p.description ?? undefined}>
                   {p.description ?? '—'}
-                </TD>
-                <TD align="right">
-                  <Link
-                    href={`/applications/${id}/payments/${encodeURIComponent(p.id)}`}
-                    className="text-xs font-medium text-[var(--color-fg)] hover:underline"
-                  >
-                    View
-                  </Link>
                 </TD>
               </TR>
             ))}

@@ -8,7 +8,7 @@ import { Field, fieldInputCls } from '@/components/Field';
 import { formatMoney } from '@/lib/format';
 import { minorToMajorText } from '@/lib/money-input';
 import { amountRule } from '@/lib/price-currencies';
-import { readRefundAmount } from '@/lib/refunds';
+import { PARTIAL_REFUND_ENDS_NOTHING, readRefundAmount } from '@/lib/refunds';
 
 /**
  * The operator refund form. A client component for what it says while the
@@ -20,6 +20,7 @@ export function RefundForm({
   currency,
   remaining,
   providerNote,
+  fullRefundEnds,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   currency: string;
@@ -27,6 +28,8 @@ export function RefundForm({
   remaining: number;
   /** Who is asked to pay the money back, for the confirmation. */
   providerNote: string;
+  /** What a full refund of this payment ends, in the owner's words. */
+  fullRefundEnds: string;
 }): React.JSX.Element {
   const [amount, setAmount] = React.useState('');
   const [reason, setReason] = React.useState('');
@@ -38,6 +41,7 @@ export function RefundForm({
   React.useEffect(() => {
     inputRef.current?.setCustomValidity(invalid);
   }, [invalid]);
+  const refundsAll = read.ok && (read.amount === undefined || read.amount >= remaining);
   const sending = read.ok ? (read.amount === undefined ? all : formatMoney(read.amount, currency)) : null;
 
   return (
@@ -69,7 +73,7 @@ export function RefundForm({
                 : `Refunds ${formatMoney(read.amount, currency)} of the ${all} that remains.`}
           </span>
         </label>
-        <Field label="Reason" hint="Optional. Kept on the refund, and sent to the provider where it takes one.">
+        <Field label="Reason" hint="Optional. Kept on the refund, and sent to the provider where it takes one. PayPal can show it to the buyer.">
           <input
             type="text"
             name="reason"
@@ -81,13 +85,12 @@ export function RefundForm({
         </Field>
       </div>
       <p className="text-xs text-[var(--color-muted-fg)]">
-        A refund sends money back. It does not cancel a subscription and does not take back credits or
-        licences: do those separately if they should go too.
+        {fullRefundEnds} {PARTIAL_REFUND_ENDS_NOTHING}
       </p>
       {sending !== null ? (
         <ConfirmButton
           title={`Refund ${sending}?`}
-          confirm={`${providerNote} is asked to pay ${sending} back to the buyer. This cannot be undone from here. The subscription, credits and licences are left as they are.`}
+          confirm={`${providerNote} is asked to pay ${sending} back to the buyer. This cannot be undone from here. ${refundsAll ? fullRefundEnds : PARTIAL_REFUND_ENDS_NOTHING}`}
           confirmLabel={`Refund ${sending}`}
           variant="danger"
           triggerClassName={dangerButtonClass('sm')}

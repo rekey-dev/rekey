@@ -15,6 +15,8 @@ import { flushApiRequestLogs } from '../src/lib/request-log.js';
 import { countQueries } from './query-counter.js';
 import { __resetForTests } from '../src/lib/operator-auth-cache.js';
 import { operatorsConfirmTheirEmail } from './confirmed-accounts.js';
+import { __useManagedReleaseStorageForTests } from '../src/modules/releases/managed-release-storage.js';
+import { startTestBucket } from './release-test-bucket.js';
 
 operatorsConfirmTheirEmail();
 
@@ -193,5 +195,43 @@ describe('operator query budget', () => {
     expect(await measure('admin overview', () => admin('/api/v1/admin/metrics/overview'))).toBeLessThanOrEqual(6);
 
     console.log('QUERY_BUDGET ' + JSON.stringify(out));
+  });
+
+  it('counts a workspace release storage once per request, whatever the number of Applications', async () => {
+    const { owner, appId } = await bootstrap();
+    const bucket = await startTestBucket('query-budget');
+    __useManagedReleaseStorageForTests(bucket.storage);
+    try {
+      const grouped = (queries: string[]) => queries.filter((q) => q.includes('GROUP BY u.application_id')).length;
+      const overview = (id: string) => `/api/v1/tenant/applications/${id}/release-overview`;
+      const limits = '/api/v1/tenant/workspace/limits';
+      await get(owner, overview(appId));
+      await get(owner, limits);
+      const overviewOfOne = await countQueries(() => get(owner, overview(appId)));
+      const limitsOfOne = await countQueries(() => get(owner, limits));
+
+      const ids = [appId];
+      for (let i = 0; i < 4; i++) {
+        const created = await inject({ method: 'POST', url: '/api/v1/tenant/applications', headers: auth(owner), payload: { name: `Store ${n}-${i}`, slug: `store-${n}-${i}` } });
+        expect(created.statusCode, created.body).toBe(201);
+        const id = (created.json().data as { id: string }).id;
+        ids.push(id);
+        await prisma.releaseUpload.create({
+          data: { applicationId: id, storage: 'MANAGED', uploadUrl: 'u', objectUrl: 'o', fileName: 'f', size: 100n, sha512: 's', expiresAt: new Date(Date.now() + 60_000) },
+        });
+      }
+      expect((await countQueries(() => get(owner, overview(appId)))).count).toBe(overviewOfOne.count);
+      expect((await countQueries(() => get(owner, limits))).count).toBe(limitsOfOne.count);
+      // The workspace's usage is one grouped statement in both.
+      expect(overviewOfOne.count).toBeLessThanOrEqual(9);
+      expect(limitsOfOne.count).toBeLessThanOrEqual(6);
+      expect(grouped(overviewOfOne.queries)).toBe(1);
+      expect(grouped(limitsOfOne.queries)).toBe(1);
+      const batch = await countQueries(() => get(owner, `/api/v1/tenant/applications/release-overviews?ids=${ids.join(',')}`));
+      expect(grouped(batch.queries)).toBe(1);
+    } finally {
+      __useManagedReleaseStorageForTests(undefined);
+      await bucket.close();
+    }
   });
 });

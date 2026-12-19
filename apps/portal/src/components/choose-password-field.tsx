@@ -42,13 +42,13 @@ export function ChoosePasswordField({
           autoComplete="new-password"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${errorId} ${ruleId}` : ruleId}
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] py-2 pl-3 pr-32 text-sm"
+          className="portal-input pr-32"
         />
         <button
           type="button"
           aria-pressed={shown}
           onClick={() => setShown((s) => !s)}
-          className="absolute inset-y-0 right-0 rounded-md px-3 text-xs text-[var(--color-muted-fg)] underline hover:text-[var(--color-fg)]"
+          className="absolute inset-y-0 right-0 rounded-md px-3 text-xs text-[var(--color-muted-fg)] portal-link"
         >
           Show password
         </button>

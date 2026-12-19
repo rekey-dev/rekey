@@ -71,6 +71,24 @@ export async function claimAssertionOnce(
   return res === 'OK';
 }
 
+/**
+ * Give a claim back, so the same token can be presented again.
+ *
+ * For a caller that claimed a token and then issued nothing for it: a refusal
+ * the client can correct (a missing device, a quota) should not also cost the
+ * person a fresh sign-in at the identity provider. Best effort; a claim that
+ * cannot be released simply stays spent.
+ */
+export async function releaseAssertionClaim(token: string): Promise<void> {
+  const key = KEY_PREFIX + createHash('sha256').update(token).digest('hex');
+  const redis = getRedis();
+  if (!redis) {
+    memory.delete(key);
+    return;
+  }
+  await redis.del(key).catch(() => undefined);
+}
+
 /** Test seam, drop every claim. */
 export function __resetAssertionReplayForTests(): void {
   memory.clear();

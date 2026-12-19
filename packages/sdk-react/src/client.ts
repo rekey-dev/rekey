@@ -61,6 +61,8 @@ import type {
   SelfCreditLedgerEntryDto,
   ContactListPublicDto,
   ListSubscribeRequest,
+  ReferralAttributionResultDto,
+  ReferralClickDto,
   ProfileStateDto,
   EmailCodeRequest,
   SetPasswordRequest,
@@ -174,7 +176,7 @@ export class RekeyBrowserClient {
       throw new RekeyError({
         code: 'CONFIG_INVALID_PUBLISHABLE_KEY',
         message: '@rekey.dev/react: publishableKey must start with `rp_pub_`.',
-        fix: 'Copy the publishable key from Panel → Application → API keys. Never put a secret key (rp_live_/rp_test_) in the browser.',
+        fix: 'Copy the publishable key from the panel: open the product, then API keys. Never put a secret key (rp_live_/rp_test_) in the browser.',
       });
     }
     this.apiUrl = config.apiUrl.replace(/\/$/, '');
@@ -386,6 +388,37 @@ export class RekeyBrowserClient {
   }
 
   /**
+   * Record a visit from a partner's `?ref=<code>` link and get the signed
+   * token to keep until the visitor has an account. Throws
+   * `REFERRAL_CODE_UNKNOWN` (404) for a code that does not work.
+   * {@link captureReferral} does this and keeps the token for you.
+   *
+   * @example
+   * ```ts
+   * const { token, expiresAt } = await client.recordReferralClick('ada-20');
+   * ```
+   */
+  recordReferralClick(code: string): Promise<ReferralClickDto> {
+    return this.bootstrap('POST', '/api/v1/referrals/clicks', { code });
+  }
+
+  /**
+   * Credit the signed-in buyer to the partner whose link they followed, with
+   * the token from `recordReferralClick`. A code the buyer typed is accepted
+   * from your server only, with `rekey.referrals.attribute` from
+   * `@rekey.dev/node`. A buyer who has paid already, or is credited already,
+   * is not moved, and the answer never says why.
+   *
+   * @example
+   * ```ts
+   * const { attributed } = await client.attributeReferral(accessToken, { token });
+   * ```
+   */
+  attributeReferral(accessToken: string, reference: { token: string }): Promise<ReferralAttributionResultDto> {
+    return this.selfService('POST', '/api/v1/referrals/attribution', reference, accessToken);
+  }
+
+  /**
    * The billing providers enabled for this Application, in the order the geo
    * router prefers them (the first is the default pick). Powers a "Pay with…"
    * picker at checkout, feed the result straight into `<ProviderPicker>`.
@@ -495,6 +528,11 @@ export class RekeyBrowserClient {
    * `opts.organizationId` (member-only), the one {@link getSubscription}
    * returns first. Check it before offering a checkout, so a buyer is never
    * offered a plan they already hold.
+   *
+   * Subscriptions paused at their provider follow the live ones, with
+   * `status: 'PENDING'` and a `providerSubId`. They grant nothing but resume
+   * billing at the provider, so offer to cancel them, never to buy that plan
+   * again (checkout refuses it with `BILLING_SUBSCRIPTION_PAUSED`).
    *
    * @example
    * const { items } = await rekey.listSubscriptions(accessToken);
@@ -794,12 +832,15 @@ export class RekeyBrowserClient {
    */
   async subscribe(
     accessToken: string,
-    opts?: { organizationId?: string },
+    opts?: { organizationId?: string; planSlug?: string },
   ): Promise<{ subscription: SelfSubscriptionDto | null; activated: boolean }> {
     const res = await this.selfServiceWithStatus<SelfSubscriptionDto | null>(
       'POST',
       '/api/v1/billing/subscribe',
-      { ...(opts?.organizationId ? { organizationId: opts.organizationId } : {}) },
+      {
+        ...(opts?.organizationId ? { organizationId: opts.organizationId } : {}),
+        ...(opts?.planSlug ? { planSlug: opts.planSlug } : {}),
+      },
       accessToken,
     );
     // 201 = just activated, 200 = already on it. Same body either way, so the
@@ -1133,6 +1174,10 @@ export type {
   // What `getList()` resolves to and what `subscribeToList()` takes.
   ContactListPublicDto,
   ListSubscribeRequest,
+  // What `recordReferralClick()` and `attributeReferral()` resolve to and take.
+  ReferralClickDto,
+  ReferralAttributionResultDto,
+  ReferralReference,
   // What `completeOnboarding()` and `skipOnboarding()` resolve to.
   ProfileStateDto,
   OnboardingStatus,

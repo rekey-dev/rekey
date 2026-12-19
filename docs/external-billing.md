@@ -1,7 +1,7 @@
 # Bring your own billing
 
-Rekey ships with hosted checkout through Stripe, PayPal and Razorpay. Not
-every product sells that way. Some already run their subscriptions in a
+Rekey ships with hosted checkout through Stripe, PayPal, Razorpay, Tebex and
+Dodo Payments. Not every product sells that way. Some already run their subscriptions in a
 billing system of their own, some sell by invoice through an ERP, some are
 mid-migration from a previous platform, and some sell through a marketplace
 that owns the customer's card. In all of those, money changes hands somewhere
@@ -308,14 +308,16 @@ Stripe sale produces. Each subscription reports `provider: "external"`.
   renewal, still ends the subscription; post `subscription.activated` again to
   reopen it, and include `occurredAt` on every event you send so that
   reactivation is ordered correctly against the cancellation.
-- **Rate limits.** The endpoint shares the API's per-IP limit. A nightly
-  reconcile that re-posts every active subscription is fine at a few requests
-  per second; spread larger volumes.
-- **A lapsed period does not end the subscription.** Rekey treats a
-  subscription with a provider id as one whose provider will say when it ends,
-  so `currentPeriodEnd` passing is not an expiry: entitlement continues until
-  you post `subscription.canceled` (or a scheduled one comes due). Post the
-  cancellation when the money stops.
+- **Rate limits.** Billing webhooks have their own per-address limit, 1200 a
+  minute by default; see [Volume](#volume). A reconcile that re-posts every
+  active subscription fits under it at up to 20 a second.
+- **A lapsed period does not end the subscription, unless you ask for that.**
+  By default Rekey treats a subscription with a provider id as one whose
+  provider will say when it ends, so `currentPeriodEnd` passing is not an
+  expiry: entitlement continues until you post `subscription.canceled` (or a
+  scheduled one comes due). Set `externalExpiryGraceDays` to have it end on
+  its own; see [Ending access when a renewal never
+  arrives](#ending-access-when-a-renewal-never-arrives).
 - **A live hosted subscription is never rebound.** If the subscriber already
   holds a live subscription to the same plan created by Stripe, PayPal or
   Razorpay, your activation is recorded on that row (`metadata.refusedGrants`)
@@ -348,6 +350,77 @@ Stripe sale produces. Each subscription reports `provider: "external"`.
 - **Quota.** Creating a subscriber counts against the workspace's end-user
   limit like a sign-up does. Over the limit, the event fails with the reason
   in the inbound log and your retry succeeds once there is room.
+
+## Ending access when a renewal never arrives
+
+By default a subscription this provider activated entitles until you post
+`subscription.canceled`, whatever its period end says. That is right when your
+events always arrive, and it means a cancellation that is lost leaves the
+subscriber entitled for good.
+
+Set `externalExpiryGraceDays` on the Application's billing config
+(`PATCH /api/v1/tenant/applications/:id/billing-config`) to make the period end
+a lease instead:
+
+| Value | Access ends |
+|---|---|
+| `null` (default) | Only on `subscription.canceled`. |
+| `0` | At the `currentPeriodEnd` you last sent. |
+| `7`, `14`, `28`, any whole number up to 365 | That many days after it. |
+
+Each `subscription.activated` sets the lease from the period end it carries,
+so a renewal moves it forward and an activation with `currentPeriodEnd: null`
+removes it. The date follows what you send even where the stored period end
+does not: a shorter term on the same plan shortens the lease. It is checked
+when entitlements are read, so access ends on time without waiting for
+anything, and the subscription row becomes `EXPIRED` the next time it is read
+or within about ten minutes, when the periodic sweep settles it. A renewal that arrives after the
+lease has lapsed restores access.
+
+A change to the setting reaches each subscription with its next activation,
+with one exception: setting it back to `null` removes the leases already
+recorded at once, so switching it off stops every pending expiry. An
+activation that
+carries no `currentPeriodEnd` at all leaves the lease as it was, and on a new
+subscription sets none.
+`subscription.canceled` is unaffected and still ends access at once.
+
+## What the reply tells you
+
+A `200` means the event is recorded and must not be sent again. For this
+provider the body also says whether Rekey's record now agrees with the event:
+
+```json
+{
+  "received": true,
+  "processed": true,
+  "eventId": "evt_01J8…",
+  "outcome": "applied",
+  "reason": null,
+  "subscription": {
+    "id": "sub_9f1c",
+    "plan": "pro",
+    "status": "ACTIVE",
+    "currentPeriodEnd": "2026-10-03T10:15:00.000Z",
+    "accessEndsAt": "2026-10-10T10:15:00.000Z"
+  }
+}
+```
+
+`outcome` is `applied` when the subscription Rekey holds says what the event
+said, and `ignored` when the event was recorded and changed nothing (a period
+already over, an activation older than the cancellation it follows). `reason`
+is free text for a person: why an event was ignored, or something worth
+knowing about one that was applied. Act on `outcome`, not on `reason`. `subscription` is what Rekey holds for the id after the event,
+or `null` when it holds none. A replay of an `eventId` already processed
+answers `{"processed": false, "reason": "duplicate"}` as before.
+
+## Volume
+
+Billing webhooks have their own rate limit, `RATE_LIMIT_BILLING_WEBHOOK_MAX`
+(default 1200 a minute per sending address, or `RATE_LIMIT_MAX` when that is
+set higher), separate from the 100 a minute other unauthenticated traffic
+gets. See [rate-limits.md](rate-limits.md).
 
 ## See also
 

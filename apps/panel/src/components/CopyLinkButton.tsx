@@ -7,6 +7,7 @@
  * works inside server components without threading the URL through.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 
 export function CopyLinkButton(): React.JSX.Element {
@@ -32,34 +33,11 @@ export function CopyLinkButton(): React.JSX.Element {
     >
       {copied ? (
         <>
-          <svg
-            aria-hidden="true"
-            className="h-3.5 w-3.5 text-green-600 dark:text-green-400"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-          >
-            <path
-              fillRule="evenodd"
-              d="M16.7 5.3a1 1 0 010 1.4l-7.5 7.5a1 1 0 01-1.4 0l-3.5-3.5a1 1 0 111.4-1.4L8.5 12 15.3 5.3a1 1 0 011.4 0z"
-              clipRule="evenodd"
-            />
-          </svg>
+          <Icon name="check" size={14} className="text-green-600 dark:text-green-400" />
           Copied
         </>
       ) : (
-        <svg
-          aria-hidden="true"
-          className="h-3.5 w-3.5"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-        </svg>
+        <Icon name="link" size={14} />
       )}
       <span aria-live="polite" className="sr-only">
         {copied ? 'Link copied to clipboard' : ''}

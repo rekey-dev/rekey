@@ -352,7 +352,7 @@ describe('email-verification configuration', () => {
       expect(refused.statusCode).toBe(409);
       const error = refused.json().error as { code: string; fix: string };
       expect(error.code).toBe('EMAIL_VERIFICATION_URL_REQUIRED');
-      expect(error.fix).toMatch(/Application URL/);
+      expect(error.fix).toMatch(/Product URL/);
       const row = await prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
       expect((row.authConfig as { requireEmailVerification: boolean }).requireEmailVerification).toBe(false);
     });

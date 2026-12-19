@@ -4,6 +4,9 @@ Deploys the API + operator panel + customer self-service billing portal from
 `docker-compose.prod.yml`, each on a hostname **you** supply. Postgres + Redis
 are bundled in the compose.
 
+On Render instead? `render.yaml` is a Blueprint for the same three apps on
+Render Postgres and Key Value: see [docs/deploy-render.md](docs/deploy-render.md).
+
 The examples below use `api.example.com` / `panel.example.com` /
 `portal.example.com`. Substitute your own throughout — nothing in the compose
 file has a default hostname, and it will refuse to run until you set all three.
@@ -46,6 +49,83 @@ HTTPS on, Let's Encrypt. (The compose also carries Traefik labels as a fallback.
 The `portal` service needs no per-app secret — it's the hosted multi-app portal
 (see "Customer portal" below). If you don't want one, delete the service and its
 three `PORTAL_HOST` references, as the note on it in the compose file explains.
+
+### Support portal (optional)
+
+The `support` service is the support team's portal
+([docs/support-portal.md](docs/support-portal.md)). It is behind a compose
+profile, so a deployment that does not ask for it is unchanged. To run it:
+
+1. Point a DNS record for the portal's hostname at the server.
+2. Add to the environment:
+   ```sh
+   echo "COMPOSE_PROFILES=support"
+   echo "SUPPORT_HOST=support.example.com"
+   echo "SUPPORT_PROXY_SECRET=$(openssl rand -hex 32)"
+   echo "SUPPORT_PORTAL_URL=https://support.example.com"
+   ```
+3. Redeploy. On Dokploy, add a domain for the `support` service on port
+   `3051` if you route by Dokploy domains rather than the compose labels.
+
+`SUPPORT_PORTAL_URL` must be the exact origin the portal is served from:
+`https`, the same host, no path, and not an address that redirects. The
+panel's sign-in hand-off posts to it under a Content-Security-Policy that
+allows that origin only, so a redirect to another origin (http to https, a
+bare domain to `www`) stops the sign-in. The portal must be served over HTTPS
+in production: its sign-in state cookie is a `__Host-` cookie, which a browser
+keeps only over HTTPS. Running more than one `api` instance needs Redis
+(`REDIS_URL`), which the compose file provides: the hand-off codes live there.
+
+The release that adds it carries one additive migration (two grant values and
+one column with a default), so the redeploy needs no maintenance window. A later migration in the same
+release revokes the personal access tokens and MCP connections of members
+whose panel access is support portal only (they could not use them anyway;
+see the CHANGELOG). The
+portal does nothing for an Application until an owner or admin switches it on
+in **Panel → Application → Support team**. To take it away again, remove
+`support` from `COMPOSE_PROFILES` and unset `SUPPORT_PORTAL_URL` (otherwise the
+panel keeps showing agents an address that no longer answers), then redeploy;
+grants, bans and history stay.
+
+Inviting a support agent who has no account yet needs
+`OPERATOR_SIGNUP_MODE=invite` (or `open`); see
+[section 5](#5-close-the-doors-first-boot-had-to-leave-open).
+
+### Installer storage (optional)
+
+Without storage, an operator who ships a desktop app hosts each installer
+somewhere else and pastes its address. With it, they upload from the panel or
+the CLI. If you already have R2 or S3, set only the `RELEASE_STORAGE_*` values
+([docs/releases.md](docs/releases.md#managed-storage-for-whoever-runs-the-deployment))
+and skip the rest of this section.
+
+Otherwise run the bundled MinIO, which is behind the `storage` profile:
+
+1. Point a DNS record for the storage hostname at the server. It is public:
+   browsers upload to it and customers download installers from it.
+2. Add to the environment (with `support` too: `COMPOSE_PROFILES=support,storage`):
+   ```sh
+   echo "COMPOSE_PROFILES=storage"
+   echo "STORAGE_HOST=storage.example.com"
+   echo "STORAGE_ROOT_USER=rekey-storage-admin"
+   echo "STORAGE_ROOT_PASSWORD=$(openssl rand -hex 24)"
+   echo "RELEASE_STORAGE_S3_ENDPOINT=https://storage.example.com"
+   echo "RELEASE_STORAGE_S3_BUCKET=rekey-installers"
+   echo "RELEASE_STORAGE_S3_REGION=us-east-1"
+   echo "RELEASE_STORAGE_S3_ACCESS_KEY_ID=rekey-api"
+   echo "RELEASE_STORAGE_S3_SECRET_ACCESS_KEY=$(openssl rand -hex 24)"
+   echo "RELEASE_STORAGE_MANIFEST_BUCKET=rekey-manifests"
+   echo "RELEASE_STORAGE_MANIFEST_PUBLIC_URL=https://storage.example.com/rekey-manifests"
+   ```
+3. Redeploy. On Dokploy, add a domain for the `release-storage` service on
+   port `9000` if you route by Dokploy domains rather than the compose labels.
+
+`release-storage-init` runs once per deploy and exits. It creates both
+buckets, makes only the manifest bucket public-read, creates the API's own key
+(the administrator account never leaves the stack), and expires abandoned
+uploads under `incoming/` after two days. MinIO clears unfinished multipart
+uploads itself, and accepts browser uploads from `PANEL_URL` only. Installers live in the
+`rekey_release_storage` volume: back it up with the database.
 
 ## 3. Deploy + migrate
 - **Deploy.** Migrations run automatically — the `api` container runs
@@ -110,10 +190,30 @@ is changed for you.
 **`OPERATOR_SIGNUP_MODE`** (default `open`) — anyone who can reach the API can
 create an operator account and a workspace on it. Somebody has to make the first
 account, and the documented path is self-serve sign-up at the panel; once yours
-exists, set `invite` (a super-admin mints single-use keys at
-`POST /api/v1/admin/operator-invites`) or `closed`, and redeploy. The API prints
-a `[SECURITY]` warning at boot for as long as `open` and `NODE_ENV=production`
-are both true — grep your logs for `[SECURITY]` after the first deploy.
+exists, choose one of the other two and redeploy. The API prints a `[SECURITY]`
+warning at boot for as long as `open` and `NODE_ENV=production` are both true —
+grep your logs for `[SECURITY]` after the first deploy.
+
+| Mode | Who can create an operator account |
+|---|---|
+| `open` | Anyone. |
+| `invite` | Someone holding an invitation: a teammate's workspace invitation link (Team → Invite people, or Add agent on a Support team page), or a single-use key a super-admin mints at `POST /api/v1/admin/operator-invites`. Nobody else. |
+| `closed` | Nobody. Existing accounts keep signing in, but an invitation can only be accepted by someone who already has an account here. |
+
+`invite` is the setting for a team that adds teammates or support agents by
+email. `closed` stops that: a new teammate or support agent you invite cannot
+create the account the invitation needs (the panel and the invitation page say
+so). Choose `closed` only when every person you will ever invite already has an
+account on this installation.
+
+**`WORKSPACE_CREATION`** (default `open`) — whether a signed-in operator may
+create another workspace (`POST /api/v1/tenant/workspace`). `disabled` refuses
+it with `WORKSPACE_CREATION_DISABLED`; switching between, renaming and leaving
+workspaces are unaffected, and first sign-up still creates the account's own
+workspace unless `OPERATOR_SIGNUP_MODE` stops the sign-up itself. Set it to
+`disabled` when every workspace should be one you created, for example together
+with `DEFAULT_TENANT_LIMITS`. A support agent can never create a workspace in
+the workspace it is an agent of, whatever this says.
 
 **`OPERATOR_MCP_DYNAMIC_REGISTRATION`** (default `open`) — RFC 7591 registration
 on the operator MCP authorization server. It has to stay open while you connect
@@ -139,7 +239,7 @@ API says so once at boot. Set the proxy secret, or clear the allowlist. See
 
 ## Session cookies and `Secure`
 
-**Applies to every web app in this repo** — panel, portal, admin, marketing, and
+**Applies to every web app in this repo**: panel, portal, marketing, and
 `@rekey.dev/nextjs` in your own app. (`apps/api` sets no cookies; it is
 bearer-token only, so nothing here applies to it.)
 
@@ -180,6 +280,17 @@ and `portal` services. If you add an `admin` or `marketing` service to a compose
 file of your own, add the variable to its `environment:` block — those blocks
 are allowlists, and a variable that is not listed is silently not passed.
 
+## A CDN in front of the web apps
+
+The panel, the customer portal and the support portal send every page with
+`Cache-Control: ... no-transform`. A CDN that edits HTML on the way to the
+browser would otherwise break the page's hydration: Cloudflare's Email Address
+Obfuscation, for one, replaces each email address in a page with a link and a
+script. Cloudflare documents `no-transform` as switching that off, so nothing
+needs changing in its dashboard. Two consequences: the CDN also stops
+compressing those pages itself (the apps compress them), and a proxy between
+the CDN and the app must not strip the header.
+
 ## Customer portal (portal.example.com)
 Lives at `apps/portal` — the **hosted, multi-app** customer billing portal where
 the end-users of **any opted-in** Application sign in to manage their
@@ -212,6 +323,9 @@ Operators who want to **self-host** their own single-app portal should follow
 `examples/portal`; the examples were removed pending a rebuild.)
 
 ## Database load: connection pool and caches
+
+For measured capacity and what to change at what scale, see
+[docs/scaling.md](docs/scaling.md).
 
 ### Sizing `DATABASE_POOL_SIZE`
 
@@ -514,7 +628,7 @@ Rename the variable in every `.env` file, compose file and hosting dashboard
 before deploying. The values do not change, only the key.
 
 This one fails loudly rather than quietly: the panel returns
-`PANEL_API_URL_MISSING`, the admin app `ADMIN_API_URL_MISSING`, the portal and
+`PANEL_API_URL_MISSING`, the portal and
 `@rekey.dev/nextjs` throw on first use, and the MCP server exits with a message
 naming `REKEY_URL`. If you miss it, you get a refusal — not a service pointing
 at the wrong host.
@@ -536,7 +650,8 @@ The one thing to check is **your own** tooling. If you have BI queries, retentio
 jobs, or dashboards that `SELECT locked_until FROM end_users`, they will error
 after this migration — and if they were reporting on it, they were reporting
 zeros. Repoint them at `GET /api/v1/admin/metrics/locked-accounts` (super-admin),
-which enumerates the live Redis locks.
+which enumerates the live Redis locks. That route is mounted only when the API
+runs with `ADMIN_DEPLOYMENT_METRICS_ENABLED=true`; it answers 404 otherwise.
 
 Locked accounts are, as before, invisible after a Redis flush: the locks are
 TTL'd keys, not rows. That is unchanged by this migration, but worth knowing if

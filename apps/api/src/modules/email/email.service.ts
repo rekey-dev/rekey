@@ -487,7 +487,7 @@ export const emailService = {
         code: 'EMAIL_EVENT_REQUIRED_BY_AUTH_CONFIG',
         message:
           'Password sign-in is enabled, so the password-reset email is the only way a user who forgets their password gets back in.',
-        fix: 'Turn off password sign-in first (Application → Authentication → Methods), or leave this event enabled.',
+        fix: 'Turn off password sign-in first (your product → Settings → Sign-in methods), or leave this event enabled.',
       };
     }
     if (eventKey === 'magic_link_signin' && methods.includes('magic_link')) {
@@ -495,7 +495,7 @@ export const emailService = {
         code: 'EMAIL_EVENT_REQUIRED_BY_AUTH_CONFIG',
         message:
           'Magic-link sign-in is enabled, and the magic-link email IS that sign-in method. Disabling it makes the method unusable while it is still offered.',
-        fix: 'Turn off magic-link sign-in first (Application → Authentication → Methods), or leave this event enabled.',
+        fix: 'Turn off magic-link sign-in first (your product → Settings → Sign-in methods), or leave this event enabled.',
       };
     }
     if (eventKey === 'email_verification' && auth.requireEmailVerification === true) {
@@ -503,7 +503,7 @@ export const emailService = {
         code: 'EMAIL_EVENT_REQUIRED_BY_AUTH_CONFIG',
         message:
           'Email verification is required for sign-in, so this email is the only route into a new account.',
-        fix: 'Turn off "require email verification" first (Application → Authentication), or leave this event enabled.',
+        fix: 'Turn off "require email verification" first (your product → Settings → Sign-in methods), or leave this event enabled.',
       };
     }
     return null;

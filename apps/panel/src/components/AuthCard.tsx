@@ -36,7 +36,7 @@ export function AuthCard({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const cardCls = [
-    'w-full max-w-md rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 shadow-sm',
+    'auth-card panel-card w-full max-w-md rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-8 shadow-sm',
     spacing === 'sm' ? 'space-y-4' : 'space-y-5',
     className,
   ]
@@ -51,19 +51,29 @@ export function AuthCard({
     <h1 className="text-2xl font-semibold">{title}</h1>
   );
   return (
-    <main className="min-h-screen grid place-items-center px-6 bg-gradient-to-br from-neutral-50 to-neutral-100 dark:from-neutral-950 dark:to-neutral-900">
+    <main className="auth-backdrop min-h-screen grid place-items-center px-6 bg-[var(--color-bg)]">
       {action ? (
         <ActionForm action={action} className={cardCls}>
+          <AuthTrace />
           {header}
           {children}
         </ActionForm>
       ) : (
         <div className={cardCls}>
+          <AuthTrace />
           {header}
           {children}
         </div>
       )}
     </main>
+  );
+}
+
+function AuthTrace(): React.JSX.Element {
+  return (
+    <svg className="auth-trace" aria-hidden="true" focusable="false">
+      <rect pathLength={1} />
+    </svg>
   );
 }
 

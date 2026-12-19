@@ -76,7 +76,9 @@ export function bindingAmong(
   return (
     candidates.find((row) => {
       if (!ofSubject(row) && !ownRow(row)) return false;
-      if (row.status !== 'PENDING') return true;
+      // A PENDING row with a provider subscription is paused at the provider,
+      // not an unfinished checkout: it binds like a live one.
+      if (row.status !== 'PENDING' || row.providerSubId !== null) return true;
       return !ownRow(row) && checkoutStillPayable(row, checkedAt);
     }) ?? null
   );
@@ -165,7 +167,12 @@ export async function loadBindingCandidates(args: BindingSubject): Promise<Bindi
               // Filtered here rather than by sweeping first, because the
               // sweep is a write and nothing on the checkout path should
               // take one to answer a question.
-              OR: [{ cancelAt: null }, { cancelAt: { gt: new Date() } }],
+              AND: [
+                { OR: [{ cancelAt: null }, { cancelAt: { gt: new Date() } }] },
+                // Nor one whose lease has run out and that no read has
+                // settled yet: the same lazy state, the same answer.
+                { OR: [{ accessEndsAt: null }, { accessEndsAt: { gt: new Date() } }] },
+              ],
             },
             // A started-but-unfinished checkout on ANOTHER plan binds
             // too, for as long as its session could still be paid.
@@ -205,6 +212,9 @@ export async function loadBindingCandidates(args: BindingSubject): Promise<Bindi
             // prefilter only keeps long-dead rows out of the result.
             // `bindingAmong` applies the exclusion, which names the plan.
             { status: 'PENDING', ...pendingCheckoutPrefilter(bindingCheckedAt) },
+            // Paused at the provider (Stripe `paused`, Dodo `paused`): it
+            // resumes billing there, whenever it was paused.
+            { status: 'PENDING', providerSubId: { not: null } },
           ],
         },
       ],

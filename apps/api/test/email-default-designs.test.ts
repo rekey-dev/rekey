@@ -318,8 +318,8 @@ describe('brand values from operator input', () => {
 
   it('keeps the button label and links readable on a very light or very dark accent', () => {
     const light = themeFor(brandFromApplication({ name: 'X', portalBranding: { primaryColor: '#fde047' } }));
-    expect(light.accentText).toBe('#18181b');
-    expect(light.link).toBe('#18181b');
+    expect(light.accentText).toBe('#16161b');
+    expect(light.link).toBe('#16161b');
     const dark = themeFor(brandFromApplication({ name: 'X', portalBranding: { primaryColor: '#111111' } }));
     expect(dark.accentText).toBe('#ffffff');
     expect(dark.darkButton).not.toBe('#111111');

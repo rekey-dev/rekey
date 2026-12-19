@@ -114,8 +114,8 @@ describe('the devices list', () => {
     const html = await render();
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(html.match(/<li/g)).toHaveLength(2);
-    expect(html).toContain('Work laptop · Last used 3 Nov 2026');
-    expect(html).toContain('Unnamed device · Last used 1 Oct 2026');
+    expect(html).toMatch(/>Work laptop<\/span><span[^>]*>Last used 3 Nov 2026</);
+    expect(html).toMatch(/>Unnamed device<\/span><span[^>]*>Last used 1 Oct 2026</);
     expect(html).toContain('>Remove<');
     expect(html).toContain('Remove Work laptop?');
     expect(html).toContain(
@@ -127,7 +127,7 @@ describe('the devices list', () => {
   it('says no devices are in use when there are none', async () => {
     api();
     expect(await render()).toContain(
-      'No devices are using Acme Desktop right now. Devices appear here after you sign in to the app on them.',
+      'No devices yet. A device appears here once you sign in to Acme Desktop on it.',
     );
   });
 
@@ -218,7 +218,7 @@ describe('removing a device', () => {
     vi.restoreAllMocks();
     api({ active: [LAPTOP] });
     const html = await render({ error: 'DEVICE_SELF_RELEASE_DISABLED' });
-    expect(html).toContain('Work laptop · Last used');
+    expect(html).toMatch(/>Work laptop<\/span><span[^>]*>Last used/);
     expect(html).not.toContain('>Remove<');
     expect(html).toContain('To remove a device, contact <a href="mailto:help@acme.test" class="underline">Acme Desktop support</a> and tell them which one.');
   });

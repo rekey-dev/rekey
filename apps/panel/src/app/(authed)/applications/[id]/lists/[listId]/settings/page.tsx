@@ -34,7 +34,7 @@ const ERR: Record<string, string> = {
   LIST_CAPTURE_UNPROTECTED: 'Add the site that hosts your form under Developer, Allowed origins & IPs first.',
   VALIDATION_ERROR: 'A field did not pass validation.',
   SCOPE_INSUFFICIENT: 'Your access does not let you change lists.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
 };
 
 function listPath(applicationId: string, listId: string): string {
@@ -143,7 +143,7 @@ export default async function ListSettingsPage({
       <Card className="scroll-mt-24 space-y-3" as="section">
         <div id="capture" className="flex flex-wrap items-start justify-between gap-3">
           <SectionTitle title="Public capture">
-            When on, a form in the browser can subscribe with your publishable key, from the sites the Application
+            When on, a form in the browser can subscribe with your publishable key, from the sites the product
             allows. A browser always gets the same answer whatever happened and can never add back someone who
             left. Each visitor is limited to 5 subscribes a minute. Your server can subscribe people either way.
           </SectionTitle>
@@ -191,7 +191,7 @@ export default async function ListSettingsPage({
             </>
           ) : (
             <span className="text-xs text-[var(--color-muted-fg)]">
-              The Application has no allowed sites yet.{' '}
+              The product has no allowed sites yet.{' '}
               <Link href={accessHref} className="text-[var(--color-primary)] hover:underline">
                 Add one under Developer, Allowed origins &amp; IPs
               </Link>{' '}

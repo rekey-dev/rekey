@@ -288,7 +288,7 @@ export interface PersonLabel {
  */
 export function customerLabel(actors: LogActors, endUserId: string): PersonLabel {
   const user = actors.endUsers.get(endUserId);
-  if (user?.state === 'erased') return { text: 'Erased end user', isId: false };
+  if (user?.state === 'erased') return { text: 'Erased customer', isId: false };
   if (user?.state === 'known' && user.email !== null) return { text: user.email, isId: false };
   return { text: shortId(endUserId), isId: true };
 }

@@ -1,0 +1,18 @@
+{
+  "reference": "tbx-r-xxxxx",
+  "created_at": "2021-08-23T11:33:51.000000Z",
+  "next_payment_at": "2021-09-23T11:34:13.000000Z",
+  "status": {
+    "id": 5,
+    "description": "Cancelled"
+  },
+  "initial_payment": null,
+  "last_payment": null,
+  "fail_count": 0,
+  "price": {
+    "amount": 20,
+    "currency": "GBP"
+  },
+  "cancelled_at": "2021-08-24T14:46:05.000000Z",
+  "cancel_reason": "Cancelled by webstore on request"
+}

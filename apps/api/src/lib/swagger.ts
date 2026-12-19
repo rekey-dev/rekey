@@ -24,10 +24,11 @@
  * route's `description`.
  */
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifySchema } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import { registerOpenApiComponents } from './openapi.js';
+import { errs, registerOpenApiComponents } from './openapi.js';
+import { supportSessionMayCall } from './support-membership.js';
 import { publicApiOrigin } from './public-api-origin.js';
 
 /**
@@ -45,6 +46,68 @@ import { publicApiOrigin } from './public-api-origin.js';
  */
 import { RELEASE_VERSION } from './build-info.js';
 
+/** The credentials an operator presents. A route that lists none of them is not an operator route. */
+const SESSION_SCHEME = 'tenantSession';
+const TOKEN_SCHEMES = ['operatorPat', 'mcpAccessToken'];
+
+/**
+ * Add 403 `SUPPORT_PORTAL_ONLY` to the responses of every operation that can
+ * answer it, and to no other.
+ *
+ * The refusal is not raised by any one route. It comes from the three places
+ * an operator credential is admitted (`lib/support-membership.ts`), so which
+ * operations can answer it follows from two facts each route already states:
+ * its `security`, and whether a support membership's session may call it
+ * (`config.supportSurface`, or a path under one Application). Working it out
+ * here keeps the document in step with the gate. Written by hand on each
+ * route it was on the workspace routes and missing everywhere else, and the
+ * next route added would have missed it again.
+ *
+ *   - Takes a session, and a support membership's session may not call it:
+ *     the active membership is a support agent's.
+ *   - Takes a personal access token or an MCP credential, wherever it is:
+ *     those are refused for a support agent on every route.
+ *   - Takes a session only, and a support membership's session may call it:
+ *     nothing added. The route cannot answer the code.
+ *
+ * A route whose own 403 already names the code is left alone, so a route with
+ * more to say about it (creating a workspace) says it once. The route's
+ * schema object is not changed, only the copy the document is built from.
+ *
+ * @example
+ * ```ts
+ * documentSupportPortalOnly(schema, { url: '/api/v1/tenant/workspace/members', config: {} });
+ * // 403 description now ends "... Or SUPPORT_PORTAL_ONLY: the active membership is a support agent's ..."
+ * ```
+ */
+export function documentSupportPortalOnly<S extends FastifySchema>(
+  schema: S,
+  route: { url?: string | undefined; config?: { supportSurface?: 'self' | undefined } | undefined },
+): S {
+  const security = (schema as { security?: ReadonlyArray<Record<string, unknown>> } | undefined)?.security;
+  if (!Array.isArray(security)) return schema;
+  const schemes = new Set(security.flatMap((alternative) => Object.keys(alternative)));
+  const sessionRefused = schemes.has(SESSION_SCHEME) && !supportSessionMayCall(route);
+  const takesToken = TOKEN_SCHEMES.some((s) => schemes.has(s));
+  if (!sessionRefused && !takesToken) return schema;
+
+  const sentence = sessionRefused
+    ? "SUPPORT_PORTAL_ONLY: the active membership is a support agent's (`kind: SUPPORT`), which works in " +
+      'the support portal only. This route does not admit it.'
+    : 'SUPPORT_PORTAL_ONLY: the personal access token or MCP credential belongs to a support agent ' +
+      '(`kind: SUPPORT`), who works from a browser session only.';
+  const responses = ((schema as { response?: Record<string, unknown> }).response ?? {}) as Record<
+    string,
+    { description?: string } | undefined
+  >;
+  const declared = responses['403'];
+  if (declared?.description?.includes('SUPPORT_PORTAL_ONLY')) return schema;
+  const forbidden = declared?.description
+    ? { ...declared, description: `${declared.description.replace(/\s+$/, '')} Or ${sentence}` }
+    : errs({ 403: sentence })[403];
+  return { ...schema, response: { ...responses, 403: forbidden } };
+}
+
 export async function registerSwagger(app: FastifyInstance): Promise<void> {
   // Shared response components (`components.schemas`) + the pass-through
   // serializer that keeps those schemas documentation rather than a filter.
@@ -53,6 +116,11 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
   registerOpenApiComponents(app);
 
   await app.register(swagger, {
+    // The one error every operator route shares without declaring it.
+    transform: ({ schema, url, route }) => ({
+      schema: schema ? documentSupportPortalOnly(schema, { url, config: route.config }) : schema,
+      url,
+    }),
     // Name `components.schemas` entries after the schema's own `$id`.
     // @fastify/swagger's default numbers them `def-0`, `def-1`, … which makes
     // every generated client type anonymous and reshuffles on every route
@@ -132,13 +200,14 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
               'over that one Application. The `rp_test_` / `rp_live_` prefix follows the ' +
               "Application's `environment` and is descriptive only, nothing branches on " +
               'it. Isolation is the Application boundary.\n\n' +
-              '**Where from:** Panel → Application → API Keys (shown once at mint time). ' +
+              '**Where from:** Panel → your product → Developers → API keys (shown once at mint time). ' +
               'Used by `@rekey.dev/node`.\n\n' +
               '**Where used:** every non-admin, non-operator route. Some keys are minted ' +
               'with narrow scopes (`auth:read`, `auth:write`, `billing:read`, ' +
-              '`billing:write`, `webhooks:read`); when a route needs a specific scope its ' +
-              'description says so. `*`, the default, grants those five and nothing ' +
-              'else: an **elevated** scope (`credits:grant`, `email:send`) is held only by a key minted ' +
+              '`billing:write`, `webhooks:read`, `contacts:write`); when a route needs a specific scope its ' +
+              'description says so. `*`, the default, grants those six and nothing ' +
+              'else: an **elevated** scope (`credits:grant`, `email:send`, `contacts:read`, `data:read`, ' +
+              '`data:write`) is held only by a key minted ' +
               'with it named, so no existing full-access key gains it. May also be restricted by the ' +
               "Application's IP allowlist.\n\n" +
               '**Never** put this in browser or mobile-client code, use the publishable ' +
@@ -155,9 +224,9 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
               'license verify still needs the license key).\n\n' +
               '**Safe in browser code.** It is designed to be embedded in client-side ' +
               'JavaScript, mobile apps, and public HTML. Its protection is the ' +
-              "Application's **origin allowlist** (Panel → Application → Access) plus " +
+              "Application's **origin allowlist** (Panel → your product → Settings → Allowed origins & IPs) plus " +
               'per-route rate limits, not secrecy.\n\n' +
-              '**Where from:** Panel → Application (displayed alongside the secret key). ' +
+              '**Where from:** Panel → your product → Developers → API keys (displayed alongside the secret key). ' +
               'Rotating it leaves the previous key valid for a grace window so clients ' +
               'can redeploy.\n\n' +
               '**Where used:** only the public-bootstrap surface, routes guarded by ' +

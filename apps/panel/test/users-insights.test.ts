@@ -60,7 +60,7 @@ describe('parseUsersQuery', () => {
   it('drops a profile question for a caller without end-users read access', () => {
     const r = parseUsersQuery({ field: 'team_size' }, ['overview:read']);
     expect(r.view.field).toBeUndefined();
-    expect(r.ignored).toEqual([{ param: 'field', reason: 'needs end-users read access' }]);
+    expect(r.ignored).toEqual([{ param: 'field', reason: 'needs customers read access' }]);
     expect(parseUsersQuery({ field: 'team_size' }, ['overview:read', 'end-users:read']).view.field).toBe('team_size');
   });
 
@@ -82,7 +82,7 @@ describe('parseUsersQuery', () => {
     expect(restricted.ignored.map((i) => i.reason)).toEqual([
       'needs billing read access',
       'needs billing read access',
-      'needs organizations read access',
+      'needs team accounts read access',
     ]);
     const allowed = parseUsersQuery({ plan: 'pln_1', org: 'org_1' }, ['overview:read', 'billing:read', 'organizations:read']);
     expect(allowed.filters).toMatchObject({ plan: 'pln_1', org: 'org_1' });
@@ -344,14 +344,14 @@ describe('User insights page', () => {
     const t = text(await renderPage());
     expect(t).toContain('Web 70 70.0%');
     expect(t).toContain('Google (OAuth) 3 75.0%');
-    expect(t).toContain('No countries recorded. This deployment does not trust the CF-IPCountry header');
+    expect(t).toContain('No countries recorded. Rekey only knows a country when your server sits behind Cloudflare');
     expect(t).toContain('Onboarding completed 100 71.4% of previous');
     expect(t).toContain('Skipped instead: 20');
     expect(t).toContain('1h 12m');
     expect(t).toContain('Sep 14 40 100% 40%');
     expect(t).toContain('Pro · active 9 100.0%');
     expect(t).toContain('API calls (call) 1,000');
-    expect(t).toContain('MFA on 12.0%');
+    expect(t).toContain('Two-step sign-in on 12.0%');
     expect(t).toContain('Trial conversion: 40.0%');
   });
 
@@ -385,7 +385,7 @@ describe('User insights page', () => {
       p.includes('sections=mix') ? new PanelApiError(403, 'SCOPE_INSUFFICIENT', 'Ask for end-users:read.') : both(p);
     const t = text(await renderPage());
     expect(t).toContain('The lower sections could not be loaded: SCOPE_INSUFFICIENT Ask for end-users:read.');
-    expect(t).toContain('Active users');
+    expect(t).toContain('Active customers');
   });
 
   it('keeps the lower sections under a filter that matches nobody', async () => {
@@ -416,10 +416,10 @@ describe('User insights page', () => {
 
   it('renders the KPI row with deltas and names the timezone', async () => {
     const t = text(await renderPage());
-    expect(t).toContain('Total users 48.2K');
+    expect(t).toContain('Total customers 48.2K');
     expect(t).toContain('includes 3 erased');
     expect(t).toContain('5,710 a day on average');
-    expect(t).toContain('4.0% of all users, now');
+    expect(t).toContain('4.0% of all customers, now');
     expect(t).toContain('Europe/Berlin days');
     expect(t).toContain('Stickiness 21.7%');
     expect(t).toContain('Europe/Berlin days');
@@ -429,7 +429,7 @@ describe('User insights page', () => {
     scopes = ['end-users:read'];
     const t = text(await renderPage());
     expect(calls.filter((c) => c.includes('/analytics/'))).toEqual([]);
-    expect(t).toContain('User insights are not visible to your role');
+    expect(t).toContain('Customer insights are not visible to your role');
   });
 
   it.each([
@@ -444,7 +444,7 @@ describe('User insights page', () => {
     const t = text(await renderPage());
     for (const e of expected) expect(t).toContain(e);
     // One failing section never blanks the others.
-    expect(t).toContain('Total users 48.2K');
+    expect(t).toContain('Total customers 48.2K');
   });
 
   it('shows the API refusal with its fix', async () => {
@@ -464,8 +464,8 @@ describe('User insights page', () => {
 
   it('switches daily, weekly and monthly without another request, and keeps each a link', async () => {
     const html = await renderPage({ metric: 'wau' });
-    expect(html).toContain('aria-label="Weekly active users, ');
-    expect(html).not.toContain('aria-label="Daily active users, ');
+    expect(html).toContain('aria-label="Weekly active customers, ');
+    expect(html).not.toContain('aria-label="Daily active customers, ');
     expect(html).toMatch(/<a href="\/applications\/app_1\/users"[^>]*>Daily<\/a>/);
     expect(html).toMatch(/<a href="\/applications\/app_1\/users\?metric=mau"[^>]*>Monthly<\/a>/);
     expect(calls.filter((c) => c.includes('/analytics/users')).every((c) => !c.includes('metric'))).toBe(true);
@@ -489,10 +489,10 @@ describe('User insights page', () => {
         : {};
     const html = await renderPage({ platform: 'ios' });
     const t = text(html);
-    expect(t).not.toContain('No users yet');
-    expect(t).toContain('No users match these filters. Clear filters');
+    expect(t).not.toContain('No customers yet');
+    expect(t).toContain('No customers match these filters. Clear filters');
     expect(html).toContain('href="/applications/app_1/users"');
-    expect(t).toContain('Active users');
+    expect(t).toContain('Active customers');
   });
 
   it('shows one empty state when the application has no users', async () => {
@@ -501,8 +501,8 @@ describe('User insights page', () => {
         ? envelope({ kpis: ok({ ...KPIS, totalUsers: metric(0) }), activity: ok(ACTIVITY) })
         : {};
     const t = text(await renderPage());
-    expect(t).toContain('No users yet');
-    expect(t).not.toContain('Active users');
+    expect(t).toContain('No customers yet');
+    expect(t).not.toContain('Active customers');
   });
 
   it('offers a shorter range when live-only filters meet a long one', async () => {
@@ -527,7 +527,7 @@ describe('User insights page', () => {
   it('explains sign-ins by method when the history is not there', async () => {
     const noSignIns = { ...ACTIVITY, signIns: { status: 'unavailable', reason: 'needs_rollup', fix: 'Run the backfill.' } };
     reply = (p) => (p.includes('/analytics/users') ? envelope({ kpis: ok(KPIS), activity: ok(noSignIns) }) : {});
-    expect(text(await renderPage())).toContain('Needs daily history, which this deployment is still collecting. Run the backfill.');
+    expect(text(await renderPage())).toContain('Needs daily history, which Rekey is still collecting. Run the backfill.');
   });
 
   it('shows a dash, not a zero, for a number outside the window', async () => {
@@ -548,7 +548,7 @@ describe('User insights page', () => {
     const html = await renderPage({ range: '90d', platform: 'ios' });
     const t = text(html);
     expect(t).toContain(
-      'No weekly active users and monthly active users on 3 days (2026-07-01 to 2026-07-03). The daily history does not keep these under the filters you chose. Remove the filter or pick 63 days or fewer. Show the last 30 days',
+      'No weekly active customers and monthly active customers on 3 days (2026-07-01 to 2026-07-03). The daily history does not keep these under the filters you chose. Remove the filter or pick 63 days or fewer. Show the last 30 days',
     );
     expect(html).toContain('href="/applications/app_1/users?platform=ios"');
     const short = text(await renderPage({ range: '30d', platform: 'ios' }));
@@ -568,11 +568,9 @@ describe('AppNav', () => {
     return renderToStaticMarkup(createElement(AppNav, { id: 'app_1', billingEnabled: true, ...props }));
   }
 
-  it('puts Insights first under Users', async () => {
+  it('puts Insights right after the customer list under Customers', async () => {
     const html = await nav({});
-    expect(html.indexOf('href="/applications/app_1/users"')).toBeGreaterThan(-1);
-    // The sub-tab row, after the group pills.
-    expect(html.indexOf('href="/applications/app_1/users"')).toBeLessThan(html.lastIndexOf('href="/applications/app_1/end-users"'));
+    expect(html.indexOf('href="/applications/app_1/users"')).toBeGreaterThan(html.lastIndexOf('href="/applications/app_1/end-users"'));
   });
 
   it('hides the tab when the caller lacks overview:read', async () => {

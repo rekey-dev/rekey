@@ -12,7 +12,7 @@ import type { BillingMode } from '../credentials.service.js';
  * dashboard and only its secret is entered in the panel.
  *
  * @example
- * razorpayWebhookFix('Panel → Application → Billing → Setup → Providers → Razorpay');
+ * razorpayWebhookFix('Panel → your product → Settings → Billing setup → Providers → Razorpay');
  */
 export function razorpayWebhookFix(where: string): string {
   return `Create the webhook in Razorpay Dashboard → Settings → Webhooks with the URL and events listed under ${where} → Edit, then enter the same secret there.`;
@@ -39,7 +39,7 @@ export function razorpayKeyIdCheck(creds: Record<string, unknown>): CheckoutRead
     provider: 'razorpay',
     status: 'FAIL',
     message: "The Razorpay key ID is missing. It is a public value, sent only to the checkout page for this Application's sessions.",
-    fix: 'Enter the Key ID (Razorpay Dashboard → Settings → API Keys) in Panel → Application → Billing → Setup → Providers → Razorpay → Edit.',
+    fix: 'Enter the Key ID (Razorpay Dashboard → Settings → API Keys) in Panel → your product → Settings → Billing setup → Providers → Razorpay → Edit.',
   };
 }
 

@@ -26,7 +26,7 @@ const PROFILE_ERROR_COPY: Record<string, string> = {
   PROFILE_FIELD_INVALID: 'One of the answers is not in the shape its field takes.',
   PROFILE_FIELD_UNKNOWN: 'A field was removed while you were editing. Reload and try again.',
   PROFILE_TOO_LARGE: 'The answers together are over 16 KB. Shorten some of them.',
-  END_USER_ERASED: 'This end-user has been erased, so their answers cannot be changed.',
+  END_USER_ERASED: 'This customer has been erased, so their answers cannot be changed.',
   PROFILE_FORM_INVALID: 'Nothing was saved: the form arrived incomplete. Reload the page and try again.',
 };
 
@@ -70,13 +70,13 @@ export function OnboardingAnswers({
         <p className="text-sm text-[var(--color-muted-fg)]">
           No onboarding questions defined.{' '}
           <Link href={fieldsHref} className="underline underline-offset-2 hover:text-[var(--color-fg)]">
-            Add them in Users, Onboarding
+            Add them in Settings, Onboarding
           </Link>
           .
         </p>
         {metadata !== null && metadata !== undefined && Object.keys(metadata as object).length > 0 && (
           <details className="text-xs">
-            <summary className="cursor-pointer text-[var(--color-muted-fg)]">Raw metadata</summary>
+            <summary className="cursor-pointer text-[var(--color-muted-fg)]">All stored profile data (JSON)</summary>
             <pre className="mt-2 overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 font-mono text-[11px]">
               {JSON.stringify(metadata, null, 2)}
             </pre>
@@ -104,7 +104,7 @@ export function OnboardingAnswers({
           canWrite && !erased ? (
             <Modal
               title="Edit onboarding answers"
-              description="Operators can set every field, including ones only your server may write. Leave a field empty to clear it."
+              description="You can set every field here, including ones only your server may write. Leave a field empty to clear it."
               trigger="Edit"
               triggerClassName="text-xs font-medium text-[var(--color-fg)] hover:underline"
               modalKey="editProfile"
@@ -147,8 +147,8 @@ export function OnboardingAnswers({
                 {f.label}
                 {f.requiredForOnboarding && <span title="Required for onboarding">*</span>}
                 {f.pii && (
-                  <Badge tone="neutral" mono>
-                    pii
+                  <Badge tone="neutral">
+                    personal data
                   </Badge>
                 )}
               </dt>

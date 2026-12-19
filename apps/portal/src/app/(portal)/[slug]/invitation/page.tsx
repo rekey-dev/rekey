@@ -16,7 +16,7 @@ import { SubmitButton } from '@/components/submit-button';
 export const dynamic = 'force-dynamic';
 
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
-const linkCls = 'underline hover:text-[var(--color-fg)]';
+const linkCls = 'portal-link';
 
 export default async function InvitationPage({
   params,
@@ -43,7 +43,7 @@ export default async function InvitationPage({
       {formatDate(offer.expiresAt, locale, PORTAL_TIME_ZONE)}.
     </p>
   ) : (
-    <p className={mutedCls}>You were invited to join an organization on {appName}.</p>
+    <p className={mutedCls}>You were invited to join a team on {appName}.</p>
   );
   const wrongAccount = error === 'ORGANIZATION_INVITATION_EMAIL_MISMATCH' && offer && session;
   // The invited address arrives masked, so the signed-in one is compared masked
@@ -52,8 +52,8 @@ export default async function InvitationPage({
     offer !== null && session !== null && maskedEmail(session.user.email).toLowerCase() === offer.invitedEmail.toLowerCase();
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Join an organization</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Join a team</h1>
       {wrongAccount ? (
         <Banner tone="error">
           This invitation was sent to {offer.invitedEmail}, and you are signed in as {session.user.email}. Sign out,

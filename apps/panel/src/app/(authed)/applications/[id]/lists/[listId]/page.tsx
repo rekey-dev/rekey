@@ -15,6 +15,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
+import { Icon } from '@/components/Icon';
 import { ActionForm } from '@/components/ActionForm';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { TypedConfirmButton } from '@/components/TypedConfirmButton';
@@ -36,7 +37,7 @@ const ERR: Record<string, string> = {
   LIST_MEMBER_NOT_FOUND: 'That member is no longer on this list.',
   CONTACT_LIST_QUOTA_EXCEEDED: 'This workspace is at its list limit, so this list cannot be restored. Archive another list first.',
   SCOPE_INSUFFICIENT: 'Your access does not let you change lists.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
   CONTACT_NOT_FOUND: 'That contact was already erased.',
   TENANT_ROLE_INSUFFICIENT: 'Only a workspace owner can erase a contact.',
 };
@@ -106,7 +107,7 @@ export default async function ListMembersPage({
   return (
     <div className="space-y-4">
       {sp.unsubscribed === '1' && <Banner tone="success">Taken off the list.</Banner>}
-      {sp.contactErased === '1' && <Banner tone="success">Contact erased from every list in this app.</Banner>}
+      {sp.contactErased === '1' && <Banner tone="success">Contact erased from every list in this product.</Banner>}
       {sp.done === 'archived' && <Banner tone="success">List archived. Restore it any time from the header.</Banner>}
       {sp.done === 'restored' && <Banner tone="success">List restored. Forms can subscribe people again.</Banner>}
       {error && (
@@ -155,6 +156,7 @@ export default async function ListMembersPage({
       ) : page.items.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="users" size={24} />}
           title={search || status ? 'No members match' : 'Nobody has joined yet'}
           description={
             search || status
@@ -197,7 +199,7 @@ export default async function ListMembersPage({
                       href={`/applications/${id}/end-users/${encodeURIComponent(m.endUserId)}`}
                       className="text-[11px] text-[var(--color-primary)] hover:underline"
                     >
-                      Also an end user
+                      Also a customer
                     </Link>
                   )}
                 </TD>
@@ -234,7 +236,7 @@ export default async function ListMembersPage({
                       <ActionForm action={unsubscribeMember.bind(null, id, listId, m.memberId, view)} className="inline">
                         <ConfirmButton
                           title={`Take ${m.email} off this list?`}
-                          confirm="They stop being a member and your webhook gets contact.unsubscribed. Only they can join again, through your site."
+                          confirm="They stop being a member and your webhook gets contact.unsubscribed. A form on your site cannot add them back; only your server can, with the secret key and their consent."
                           confirmLabel="Take off the list"
                         >
                           Unsubscribe
@@ -246,7 +248,7 @@ export default async function ListMembersPage({
                         <TypedConfirmButton
                           expected={m.email}
                           title={`Erase ${m.email}?`}
-                          description="This permanently deletes the contact from every list in this app, with their submissions and consent records, and blanks their details in stored webhook deliveries. An end user with the same address is not touched. This cannot be undone."
+                          description="This permanently deletes the contact from every list in this product, with their submissions and consent records, and blanks their details in stored webhook deliveries. A customer with the same address is not touched. This cannot be undone."
                           triggerLabel="Erase"
                           confirmLabel="Erase contact"
                           pendingLabel="Erasing…"

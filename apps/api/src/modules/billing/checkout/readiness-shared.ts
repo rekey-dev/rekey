@@ -13,9 +13,9 @@ export function label(provider: string): string {
   return getModule(provider)?.display.label ?? provider;
 }
 
-/** @example modeWord('test'); // 'sandbox' */
+/** @example modeWord('test'); // 'test' */
 export function modeWord(mode: BillingMode): string {
-  return mode === 'live' ? 'live' : 'sandbox';
+  return mode === 'live' ? 'live' : 'test';
 }
 
 /** @example pass('plans', 'paypal', 'All good.').status; // 'PASS' */

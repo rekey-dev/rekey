@@ -33,6 +33,8 @@ import { claimCheckout } from './checkout-claim.js';
 import { TERMINAL_STATUSES } from './webhooks/apply-shared.js';
 import { assertCheckoutSubject } from './checkout-subject.js';
 import { ensurePlanPriceRegistered } from './plan-price-registration.js';
+import { getModule } from './providers/registry.js';
+import { assertHoldsRequiredPlan } from './checkout-required-plan.js';
 /**
  * Create a checkout session for an end-user against a named plan. Returns
  * the provider's hosted URL and a local PENDING Subscription row.
@@ -88,6 +90,8 @@ export async function createCheckoutSession(input: {
   allowWithoutTrial?: boolean;
   /** `redirect` forces the provider's page; otherwise the Application's setting decides. */
   mode?: 'redirect' | 'embedded';
+  /** The buyer's address, only when the request's address is vouched for. Passed to the provider. */
+  buyerIp?: string;
 }): Promise<{
   url: string;
   subscription: Subscription;
@@ -113,6 +117,12 @@ export async function createCheckoutSession(input: {
 
   const plan = await plansService.getBySlug(input.application.id, input.planSlug);
   if (!plan.active) throw planInactive(input.application.id, plan);
+  await assertHoldsRequiredPlan({
+    applicationId: input.application.id,
+    plan,
+    endUserId: input.endUser.id,
+    beneficiaryOrgId: input.beneficiaryOrgId,
+  });
   // CREDIT packs + perpetual (non-TIMED) licenses are one-off purchases,
   // route them through the provider's one-time payment flow so they DON'T
   // create a recurring subscription. TIMED licenses + SUBSCRIPTION plans
@@ -248,6 +258,17 @@ export async function createCheckoutSession(input: {
   });
 
   assertSubjectUnchanged(existing, { planSlug: plan.slug, beneficiaryOrgId: input.beneficiaryOrgId });
+  // A second checkout would start a second provider subscription beside the
+  // paused one, and both would bill once the paused one resumes.
+  if (existing?.status === 'PENDING' && existing.providerSubId !== null) {
+    throw new RekeyError({
+      statusCode: 409,
+      code: 'BILLING_SUBSCRIPTION_PAUSED',
+      details: { subscriptionId: existing.id },
+      message: `This buyer's subscription to "${plan.slug}" is paused at ${existing.provider ?? 'the payment provider'}, so a new checkout would start a second one.`,
+      fix: `Resume the paused subscription at ${existing.provider ?? 'the payment provider'}, or cancel it from Rekey with POST /api/v1/billing/subscription/cancel and \`subscriptionId\` set to \`details.subscriptionId\` (which cancels it there too), then check out again.`,
+    });
+  }
 
   // Resolved before the coupon slot is taken: a missing credential refuses
   // the checkout, and a slot taken first would sit out its 24-hour expiry.
@@ -312,13 +333,15 @@ export async function createCheckoutSession(input: {
     // `allowWithoutTrial` buys at full price, and the provider must be told
     // that rather than starting a clock we already refused.
     ...(effectiveTrial !== null && { trial: effectiveTrial }),
+    ...(input.buyerIp !== undefined && { buyerIp: input.buyerIp }),
   };
 
   let session: IssuedCheckout;
   try {
     // An additional price registers with the provider at its first recurring
-    // checkout. A one-time purchase charges an inline amount and needs none.
-    const registered = isOneTime
+    // checkout. A one-time purchase charges an inline amount and needs none,
+    // unless the provider sells only products it holds (Dodo Payments).
+    const registered = isOneTime && getModule(providerName)?.capabilities.registersEveryPrice !== true
       ? priced
       : await ensurePlanPriceRegistered({ provider, providerName, plan: priced });
     session = await issueProviderCheckout(provider, { ...checkoutInput, plan: registered }, {
@@ -524,8 +547,8 @@ function planInactive(applicationId: string, plan: Plan): RekeyError {
       ? `Plan "${plan.slug}" is not currently available for new sign-ups: it is not registered with the payment provider.`
       : `Plan "${plan.slug}" is not currently available for new sign-ups.`,
     fix: unregistered
-      ? `Pick a plan from GET /api/v1/billing/plans, which lists the active ones. The operator can put this one on sale by registering it, which activates it: POST ${route}/register (Panel → Application → Plans → Register). If registration was refused, correct the provider credentials in Panel → Application → Billing → Setup → Providers first.`
-      : `Pick a plan from GET /api/v1/billing/plans, which lists the active ones. The operator can reactivate this one in Panel → Application → Plans (/applications/${applicationId}/plans) or with PATCH ${route} and \`{ "active": true }\`.`,
+      ? `Pick a plan from GET /api/v1/billing/plans, which lists the active ones. The operator can put this one on sale by registering it, which activates it: POST ${route}/register (Panel → your product → Products and pricing → Plans → Register). If registration was refused, correct the provider credentials in Panel → your product → Settings → Billing setup → Providers first.`
+      : `Pick a plan from GET /api/v1/billing/plans, which lists the active ones. The operator can reactivate this one in Panel → your product → Products and pricing → Plans (/applications/${applicationId}/plans) or with PATCH ${route} and \`{ "active": true }\`.`,
   });
 }
 

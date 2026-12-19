@@ -76,11 +76,12 @@ const TONES: Record<string, BadgeTone> = {
   NOT_CONFIGURED: 'neutral',
 };
 
-/** `PAST_DUE` → `Past due`. */
+/** `PAST_DUE` → `Past due`; `CANCELED` → `Cancelled`, the interface's spelling. */
 export function statusLabel(status: string): string {
   // `/_/g`, not `'_'`: a non-global replace only rewrites the FIRST underscore,
   // so a two-underscore enum (`NOT_CONFIGURED`) came out as `Not configured`
   // in one app and `Not_configured` in another. Cheap bug, easy to re-introduce.
+  if (status.toUpperCase() === 'CANCELED') return 'Cancelled';
   const words = status.replace(/_/g, ' ').toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

@@ -21,6 +21,7 @@
  * at the status line.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 
 const STATUS_ID = 'password-confirm-status';
@@ -67,7 +68,7 @@ export function PasswordConfirmFields({
         />
         {mismatch ? (
           <span id={STATUS_ID} role="alert" className="block text-xs text-red-600 dark:text-red-400">
-            × Both passwords must match.
+            <Icon name="x" size={14} className="inline align-[-2px]" /> Both passwords must match.
           </span>
         ) : (
           <span id={STATUS_ID} className="block text-xs text-[var(--color-muted-fg)]">

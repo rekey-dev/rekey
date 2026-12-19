@@ -67,7 +67,7 @@ export function ListStatusSummary({
             <Badge tone="warning" dot>
               On, no sites
             </Badge>
-            <Detail>Browsers are refused until the Application has an allowed site.</Detail>
+            <Detail>Browsers are refused until the product has an allowed site.</Detail>
           </>
         )}
       </Fact>

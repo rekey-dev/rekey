@@ -119,7 +119,7 @@ const PROVIDER_REASON: Record<NonNullable<RoutingPreviewItem['providerReason']>,
   bound: 'the buyer is already billed through it',
   named: 'the checkout names it',
   country: 'it is preferred in the buyer’s country',
-  only_capable: 'it is the only enabled provider that can charge this currency',
+  only_capable: 'it is the only provider that is on and can charge this currency',
   priority: 'it has the best priority among the providers that can charge this currency',
 };
 

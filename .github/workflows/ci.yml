@@ -54,6 +54,7 @@ jobs:
       api: ${{ steps.detect.outputs.api }}
       packages: ${{ steps.detect.outputs.packages }}
       build: ${{ steps.detect.outputs.build }}
+      rust: ${{ steps.detect.outputs.rust }}
       full: ${{ steps.detect.outputs.full }}
     steps:
       - uses: actions/checkout@v4
@@ -152,8 +153,19 @@ jobs:
       #   - The script is destructive and deletes itself as part of the strip,
       #     so it only ever runs against a throwaway. A fresh CI checkout is
       #     exactly that; nothing here is pushed anywhere.
+      #
+      # A repository made from the public tree has no script: it was stripped
+      # before it got there, and there is nothing left to strip. That is not a
+      # failure, and the check below still holds the tree to what a strip
+      # leaves. Where the script should exist, deleting it removes the two
+      # private apps' strip with it, and the check below then fails on them.
       - name: Strip runs clean against a fresh checkout
-        run: bash .github/scripts/clean-for-public.sh
+        run: |
+          if [ ! -f .github/scripts/clean-for-public.sh ]; then
+            echo "::notice::No strip script in this tree: it is already the public one."
+            exit 0
+          fi
+          bash .github/scripts/clean-for-public.sh
 
       # The strip's own tripwire greps the public tree for references to what
       # it removed, and fails the release if any survive. This asserts the
@@ -165,7 +177,7 @@ jobs:
       # the first draft of this job did.
       - name: Public tree contains only what it should
         run: |
-          expected="api panel portal"
+          expected="api panel portal support"
           actual=$(ls apps/ | sort | tr '\n' ' ' | sed 's/ $//')
           if [ "$actual" != "$(echo $expected | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')" ]; then
             echo "::error::apps/ after strip is '$actual', expected '$expected'"
@@ -281,7 +293,7 @@ jobs:
       # Build the libraries in parallel FIRST so the serial test run below hits
       # warm turbo cache for its `^build` dependencies instead of rebuilding
       # them one at a time. No app bundles: the suites import packages/* from
-      # dist and never the panel/portal/admin/marketing builds.
+      # dist and never the panel/portal/marketing builds.
       #
       # dist is load-bearing, not an optimisation: without it ~74 test files
       # fail to LOAD, and vitest reports that as a smaller passing count rather
@@ -338,7 +350,7 @@ jobs:
       # apps/api is not in this filter because it has its own sharded jobs,
       # `api-test` and `api-coverage`, below. One run, not two.
       #
-      # panel, portal and admin ARE in it, as of this change. All three have had
+      # panel and portal ARE in it, as of this change. Both have had
       # vitest suites and a `test` script for as long as they have existed, and
       # none of them had ever run in CI: the filter listed only packages/* and
       # the two commercial apps, so 19 test files were enforced by nothing but
@@ -360,6 +372,7 @@ jobs:
           --filter="./packages/*"
           --filter=@rekey.dev/panel
           --filter=@rekey.dev/portal
+          --filter=@rekey.dev/support
 
   # ---------------------------------------------------------------------------
   # The API suite, split across parallel jobs.
@@ -602,6 +615,33 @@ jobs:
             '
           } >> "$GITHUB_STEP_SUMMARY"
 
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/rekey-client
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/rekey-client/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('crates/**/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo fmt --check
+      # Both signature profiles, because each compiles a different verifier.
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --features dual -- -D warnings
+      - run: cargo test
+      - run: cargo test --features dual
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -657,7 +697,7 @@ jobs:
         run: >-
           pnpm exec turbo run build
           --filter=@rekey.dev/api --filter=@rekey.dev/panel
-          --filter=@rekey.dev/portal
+          --filter=@rekey.dev/portal --filter=@rekey.dev/support
 
   # ---------------------------------------------------------------------------
   # Payment-provider sandbox suite. NOT part of the pull-request pipeline.
@@ -672,6 +712,9 @@ jobs:
   #   STRIPE_TEST_SECRET_KEY
   #   PAYPAL_SANDBOX_CLIENT_ID / PAYPAL_SANDBOX_CLIENT_SECRET / PAYPAL_SANDBOX_WEBHOOK_ID
   #   RAZORPAY_TEST_KEY_ID / RAZORPAY_TEST_KEY_SECRET
+  #   TEBEX_TEST_PROJECT_ID / TEBEX_TEST_PRIVATE_KEY / TEBEX_TEST_PUBLIC_TOKEN
+  #   TEBEX_TEST_WEBHOOK_BODY (the raw body of a paid Test Mode payment webhook)
+  #   DODO_TEST_API_KEY
   provider-sandbox:
     name: Provider sandbox (manual)
     if: github.event_name == 'workflow_dispatch' && inputs.run_provider_sandbox
@@ -723,7 +766,17 @@ jobs:
           PAYPAL_SANDBOX_WEBHOOK_ID: ${{ secrets.PAYPAL_SANDBOX_WEBHOOK_ID }}
           RAZORPAY_TEST_KEY_ID: ${{ secrets.RAZORPAY_TEST_KEY_ID }}
           RAZORPAY_TEST_KEY_SECRET: ${{ secrets.RAZORPAY_TEST_KEY_SECRET }}
-        run: pnpm --filter @rekey.dev/api run test:providers
+          TEBEX_TEST_PROJECT_ID: ${{ secrets.TEBEX_TEST_PROJECT_ID }}
+          TEBEX_TEST_PRIVATE_KEY: ${{ secrets.TEBEX_TEST_PRIVATE_KEY }}
+          TEBEX_TEST_PUBLIC_TOKEN: ${{ secrets.TEBEX_TEST_PUBLIC_TOKEN }}
+          DODO_TEST_API_KEY: ${{ secrets.DODO_TEST_API_KEY }}
+          TEBEX_TEST_WEBHOOK_BODY: ${{ secrets.TEBEX_TEST_WEBHOOK_BODY }}
+        run: |
+          if [ -n "$TEBEX_TEST_WEBHOOK_BODY" ]; then
+            printf '%s' "$TEBEX_TEST_WEBHOOK_BODY" > "$RUNNER_TEMP/tebex-webhook.json"
+            export TEBEX_TEST_WEBHOOK_BODY_FILE="$RUNNER_TEMP/tebex-webhook.json"
+          fi
+          pnpm --filter @rekey.dev/api run test:providers
 
   # ---------------------------------------------------------------------------
   # One check to rule them all.
@@ -745,7 +798,7 @@ jobs:
     name: CI
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, config, oss-strip, typecheck, lint, test, api-test, api-coverage, build]
+    needs: [changes, config, oss-strip, typecheck, lint, test, api-test, api-coverage, rust, build]
     steps:
       - name: Every job passed or was deliberately skipped
         env:

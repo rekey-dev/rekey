@@ -53,7 +53,7 @@ export default async function ReconciliationPage({
   return (
     <div className="space-y-5">
       <p className="max-w-prose text-sm text-[var(--color-muted-fg)]">
-        Compares the billing log with this Application&rsquo;s payments, refunds and subscriptions
+        Compares the billing log with this product&rsquo;s payments, refunds and subscriptions
         for one period, and lists where they disagree. It reads only and changes nothing. It
         compares Rekey&rsquo;s own records with each other, not with your provider&rsquo;s list of
         charges. The same comparison runs every hour.

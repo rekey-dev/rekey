@@ -110,7 +110,7 @@ may see about themselves: `getMe` (`include` any of `entitlements`, `device`,
 charged: render `price.formatted`. Pass `{ accessToken }` as the second argument
 for a signed-in buyer.
 
-Restrict where the key works via the Application's **CORS origin allowlist** (Panel → Application → Access); off-allowlist origins get `403 ORIGIN_NOT_ALLOWED`. Money + account-management routes still require the secret key on a server. See [api-keys.md → Publishable key](https://github.com/rekey-dev/rekey/blob/main/docs/api-keys.md#publishable-key).
+Restrict where the key works via the Application's **CORS origin allowlist** (Panel → your product → Settings → Allowed origins & IPs); off-allowlist origins get `403 ORIGIN_NOT_ALLOWED`. Money + account-management routes still require the secret key on a server. See [api-keys.md → Publishable key](https://github.com/rekey-dev/rekey/blob/main/docs/api-keys.md#publishable-key).
 
 ### Hooks
 
@@ -421,7 +421,7 @@ export async function checkout(formData: FormData) {
   const session = await auth();
   if (!session) redirect('/sign-in');
   const planSlug = String(formData.get('planSlug'));
-  const provider = formData.get('provider'); // 'stripe' | 'paypal' | 'razorpay' | null
+  const provider = formData.get('provider'); // 'stripe' | 'paypal' | 'razorpay' | 'tebex' | 'dodo' | null
   const result = await rekey.billing.createCheckout(session.accessToken, {
     planSlug,
     successUrl,
@@ -458,7 +458,7 @@ It also supports a controlled `value` + `onChange` pair, an optional `label`, an
 
 ### Org-billing (`billingSubject='org'`)
 
-When your Application bills **per team** (Panel → Application → Billing → Setup → Defaults, Who pays = Organizations), an individual can't hold a subscription — the user must be inside a team first, and the org id must ride along to checkout.
+When your Application bills **per team** (Panel → your product → Settings → Billing setup → Defaults, Who pays = Their team account), an individual can't hold a subscription: the user must be inside a team first, and the org id must ride along to checkout.
 
 - `<OrganizationSwitcher billingSubject="org">` hides the personal option and nudges the user to select/create a team when none is active.
 - `<PricingTable orgGateBlocking={...}>` renders a **"team required"** gate instead of dead upgrade buttons.

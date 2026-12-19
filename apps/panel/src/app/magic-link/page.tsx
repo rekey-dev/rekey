@@ -62,7 +62,7 @@ export default async function MagicLinkPage({
     <AuthCard
       action={request}
       title="Email me a sign-in link"
-      subtitle="We'll send a one-time link that signs you in without a password. It expires in 15 minutes."
+      subtitle="Get a one-time link that signs you in without a password. It expires in 15 minutes."
       spacing="sm"
     >
         {error && <Banner tone="error">{error}</Banner>}

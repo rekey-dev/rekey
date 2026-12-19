@@ -12,7 +12,7 @@ schedule actually is.
 
 ## Register an endpoint
 
-Panel → Application → Webhooks, or over HTTP with an operator session:
+Panel → your product → Developers → Webhooks, or over HTTP with an operator session:
 
 ```http
 POST /api/v1/tenant/applications/:applicationId/webhooks
@@ -227,7 +227,7 @@ rather than hardcoding this table.
 | `password` | Password sign-up. |
 | `magic_link` | The first magic-link sign-in for a new address. |
 | `oauth` | The first OAuth sign-in for a new address. `data.provider` names the provider. |
-| `operator` | An operator, from the panel's End-users page or `POST /api/v1/tenant/applications/:id/end-users`. |
+| `operator` | An operator, from the panel's Customers page or `POST /api/v1/tenant/applications/:id/end-users`. |
 | `import` | `POST /api/v1/users/import`. This payload carries only `data.user.id` and `data.user.email`. |
 | `import:<provider>` | A subscription import from a billing provider. |
 | `billing:<provider>` | A billing provider reporting a sale for an address Rekey had not met. |
@@ -327,7 +327,7 @@ timestamps) except `device.limit_reached`, which has no row to describe.
 | Event | When |
 |---|---|
 | `device.registered` | A new fingerprint was registered for an end-user, or a released device came back (`data.reactivated`). A sign-in from an already-active device emits nothing. |
-| `device.released` | The end-user or an operator gave the slot back; every session minted on the device was revoked (`data.sessionsRevoked`, `data.releasedBy`). |
+| `device.released` | The end-user or an operator gave the slot back, or Rekey released a device held over a lowered limit; every session minted on the device was revoked (`data.sessionsRevoked`, `data.releasedBy`). |
 | `device.blocked` | An operator blocked the device. Sign-in from that fingerprint is refused until it is unblocked; its sessions were revoked. |
 | `device.unblocked` | An operator lifted the block. The device is RELEASED and takes a slot again on its next sign-in, subject to the limit. |
 | `device.limit_reached` | A new device was refused because the end-user is at `max_devices`. `data.devices` lists the active devices filling the cap, so you can prompt the user to release one. |
@@ -464,13 +464,19 @@ type `PaymentWebhookData` in `@rekey.dev/node`). This one is a
   `payment.succeeded`.**
 - `payment.planSlug` and `payment.subscriptionId` are null when the payment is
   linked to no subscription.
+- A refund that settles a one-time purchase in full also ends it, in the same
+  transaction: `subscription.canceled` for the purchase and `credit.adjusted`
+  for the credits taken back. Licences it issued are revoked with no event of
+  their own; verify answers `revoked`. A partial refund, a chargeback and a
+  refund of a renewing subscription's payment send only `payment.refunded`.
+  See [billing.md](billing.md#refunds).
 - `refund` is present on `payment.refunded` only: the one refund just
   recorded. Its `status` is `pending`, `succeeded` or `failed`. A provider
   that settles refunds later reports `pending` first. `providerRefundId` is
   null when the provider's event named none.
-- A refund does not cancel the subscription and does not take back credits or
-  licences. If your product should do either on a refund, do it from this
-  event.
+- A partial refund, a chargeback and a refund of a renewing subscription's
+  payment end nothing. If your product should take something back then, do it
+  from this event.
 
 ```ts
 import { formatMoney } from '@rekey.dev/node';
@@ -523,7 +529,7 @@ no entry and emit nothing.
 |---|---|
 | `credit.granted` | Credits were added: an operator or Application-key grant, a refund, a credit-pack purchase, or plan provisioning. |
 | `credit.consumed` | Credits were drawn down: `POST /credits/consume`, or usage recorded past an included quota on a meter priced in credits. |
-| `credit.adjusted` | An operator corrected a balance, with reason ADJUST in either direction, or any other operator entry that removes credits. Kept apart from `credit.consumed` so a correction is never read as usage. |
+| `credit.adjusted` | An operator corrected a balance, with reason ADJUST in either direction, or any other entry that removes credits, such as credits taken back (reason REFUND) when the payment that bought them was refunded in full. Kept apart from `credit.consumed` so a correction is never read as usage. |
 
 Every credit event carries the same `data.credit` (`CreditWebhookData` in
 `@rekey.dev/node`):

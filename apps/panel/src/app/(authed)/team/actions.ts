@@ -29,6 +29,25 @@ function inviteLink(token: string): string {
   return `${panelBase}/accept-invite?token=${token}`;
 }
 
+/**
+ * Where an action sends the operator back to. The value arrives from the
+ * browser, so only this app's own Team and Application pages are accepted;
+ * anything else falls back to the Team page.
+ *
+ * @example
+ * returnPath('/applications/app_1/support-team'); // '/applications/app_1/support-team'
+ * returnPath('//evil.example'); // '/team'
+ */
+function returnPath(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw : '';
+  return /^\/(team|applications)(\/[A-Za-z0-9_-]+)*$/.test(value) ? value : '/team';
+}
+
+/** The dialog to reopen when an invite is refused, by the page it was sent from. */
+function reopenParam(raw: unknown): 'newInvite' | 'addAgent' {
+  return raw === 'addAgent' ? 'addAgent' : 'newInvite';
+}
+
 function inviteSecret(
   email: string,
   token: string,
@@ -57,13 +76,15 @@ function inviteSecret(
 export async function invite(formData: FormData): Promise<RevealResult> {
   const email = String(formData.get('email') ?? '').trim();
   const role = String(formData.get('role') ?? 'MEMBER');
-  if (!email) redirect('/team?newInvite=1&error=missing');
+  const back = returnPath(formData.get('returnTo'));
+  const reopen = reopenParam(formData.get('reopen'));
+  if (!email) redirect(`${back}?${reopen}=1&error=missing`);
   // The app picker is only visible for Member; owners and admins reach every app.
   const appGrants =
     role === 'MEMBER'
       ? formData.getAll('appId').map((id) => ({
           applicationId: String(id),
-          role: String(formData.get(`appRole.${String(id)}`) ?? 'APP_VIEWER'),
+          role: String(formData.get(`appRole.${String(id)}`) ?? formData.get('appRoleDefault') ?? 'APP_VIEWER'),
         }))
       : [];
   let result: InviteCreateResponse;
@@ -74,19 +95,26 @@ export async function invite(formData: FormData): Promise<RevealResult> {
       body: { email, role, ...(appGrants.length > 0 && { appGrants }) },
     });
   } catch (err) {
-    if (err instanceof PanelApiError) redirect(`/team?${await errorQuery(err, { newInvite: '1' })}`);
+    if (err instanceof PanelApiError) redirect(`${back}?${await errorQuery(err, { [reopen]: '1' })}`);
     throw err;
   }
   revalidatePath('/team');
+  if (back !== '/team') revalidatePath(back);
   return { secret: inviteSecret(result.invitation.email, result.token, result.emailSent, {
     flag: 'member_invited',
     ...(result.invitation.role === 'MEMBER' && result.invitation.appGrants.length === 0 && {
-      note: 'You gave them no apps, so they will see nothing until you choose some on the App access tab.',
+      note: 'You gave them no products, so they will see nothing until you choose some on the Product access tab.',
     }),
   }) };
 }
 
-export async function resendInvite(invitationId: string, email: string): Promise<RevealResult> {
+/**
+ * Send an invitation again with a new link and a new expiry. No body is sent,
+ * so the API keeps the invitation's apps, levels and kind as they are: an
+ * invitation for a support-portal-only account stays one.
+ */
+export async function resendInvite(invitationId: string, email: string, returnTo: string): Promise<RevealResult> {
+  const back = returnPath(returnTo);
   let result: InviteResendResponse;
   try {
     result = await api<InviteResendResponse>({
@@ -94,26 +122,28 @@ export async function resendInvite(invitationId: string, email: string): Promise
       path: `/api/v1/tenant/workspace/invitations/${encodeURIComponent(invitationId)}/resend`,
     });
   } catch (err) {
-    if (err instanceof PanelApiError) redirect(`/team?${await errorQuery(err)}`);
+    if (err instanceof PanelApiError) redirect(`${back}?${await errorQuery(err)}`);
     throw err;
   }
   revalidatePath('/team');
+  if (back !== '/team') revalidatePath(back);
   return { secret: inviteSecret(email, result.token, result.emailSent, {
     note: 'This is a new link. Any link you sent before no longer works.',
   }) };
 }
 
-export async function revokeInvite(invitationId: string): Promise<void> {
+export async function revokeInvite(invitationId: string, returnTo: string): Promise<void> {
+  const back = returnPath(returnTo);
   try {
     await api({
       method: 'DELETE',
       path: `/api/v1/tenant/workspace/invitations/${encodeURIComponent(invitationId)}`,
     });
   } catch (err) {
-    if (err instanceof PanelApiError) redirect(`/team?${await errorQuery(err)}`);
+    if (err instanceof PanelApiError) redirect(`${back}?${await errorQuery(err)}`);
     throw err;
   }
-  redirect('/team');
+  redirect(`${back}?saved=withdrawn`);
 }
 
 export async function removeMember(membershipId: string): Promise<void> {
@@ -127,6 +157,31 @@ export async function removeMember(membershipId: string): Promise<void> {
     throw err;
   }
   redirect('/team');
+}
+
+/**
+ * Make a member a support agent (`SUPPORT`: the support portal only) or a
+ * workspace member again (`STANDARD`: this panel too). The API decides
+ * whether the change is allowed; a refusal comes back as an error on the
+ * page the operator was on.
+ */
+export async function setMemberKind(
+  membershipId: string,
+  kind: 'STANDARD' | 'SUPPORT',
+  returnTo: string,
+): Promise<void> {
+  const back = returnPath(returnTo);
+  try {
+    await api({
+      method: 'PUT',
+      path: `/api/v1/tenant/workspace/members/${encodeURIComponent(membershipId)}/kind`,
+      body: { kind },
+    });
+  } catch (err) {
+    if (err instanceof PanelApiError) redirect(`${back}?${await errorQuery(err)}`);
+    throw err;
+  }
+  redirect(`${back}?saved=${kind === 'SUPPORT' ? 'portal-only' : 'workspace-member'}`);
 }
 
 export async function changeRole(membershipId: string, formData: FormData): Promise<void> {

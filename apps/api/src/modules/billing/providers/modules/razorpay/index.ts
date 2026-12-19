@@ -59,6 +59,13 @@ interface RzpOrderEntity {
   notes?: Record<string, string> | unknown[] | null;
 }
 
+interface RzpRefundEntity {
+  id: string;
+  payment_id?: string;
+  amount?: number;
+  currency?: string;
+}
+
 interface RazorpayEventPayload {
   event?: string;
   created_at?: number;
@@ -67,6 +74,7 @@ interface RazorpayEventPayload {
     payment?: { entity?: RzpPaymentEntity };
     payment_link?: { entity?: RzpPaymentLinkEntity };
     order?: { entity?: RzpOrderEntity };
+    refund?: { entity?: RzpRefundEntity };
   };
 }
 
@@ -342,6 +350,33 @@ function translate(payload: unknown, ctx: TranslateCtx): DomainBillingEvent[] | 
             currency: payment.currency ?? null,
             description: payment.description ?? null,
           },
+          raw: payload,
+        },
+      ];
+    }
+    // A refund's outcome. Razorpay answers a refund request `pending` and
+    // reports how it ended here; `refund.created` adds nothing the refund
+    // route has not recorded already.
+    case 'refund.processed':
+    case 'refund.failed': {
+      const refund = event.payload?.refund?.entity;
+      if (!refund?.payment_id) {
+        ctx.log.warn({ eventId: providerEventId }, `${event.event} without a refund entity naming its payment`);
+        return [];
+      }
+      const currency = refund.currency ?? 'INR';
+      return [
+        {
+          type: 'payment.refunded',
+          providerEventId,
+          applicationId,
+          providerPaymentId: refund.payment_id,
+          providerRefundId: refund.id,
+          refundStatus: event.event === 'refund.processed' ? 'succeeded' : 'failed',
+          providerSubscriptionId: null,
+          amount: razorpayWebhookAmount(currency, refund.amount),
+          currency,
+          description: null,
           raw: payload,
         },
       ];

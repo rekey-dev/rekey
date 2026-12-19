@@ -5,7 +5,7 @@
  */
 
 import type { FastifyBaseLogger } from 'fastify';
-import type { Subscription } from '@prisma/client';
+import type { Prisma, Subscription } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { MAX_PRICE_AMOUNT } from '@rekey.dev/shared-types';
 import { checkoutSessionMatchers, couponForSession } from '../checkout-sessions.js';
@@ -27,6 +27,12 @@ export interface ApplyContext {
   mode?: 'test' | 'live';
   /** Record why an event was acknowledged without being applied, on its webhook receipt. */
   note?: (text: string) => void;
+  /**
+   * Like `note`, for an event that was recorded and applied NOTHING. The
+   * distinction reaches a sender that cannot be asked afterwards: its reply
+   * says `ignored` rather than `applied`.
+   */
+  ignore?: (text: string) => void;
 }
 
 /**
@@ -69,6 +75,38 @@ export function transitionAllowed(from: Subscription['status'], to: Subscription
 }
 
 /**
+ * Whether new money brings a CANCELED subscription back: only for a one-time
+ * plan, which is bought again rather than resumed. A refund or an operator
+ * can end the last purchase while a new checkout for the same plan is in
+ * flight, and that buyer must not be charged for a row that stays ended.
+ * The money must pay for a one-time checkout opened on this row and never
+ * applied: a late or replayed charge of a purchase already delivered names an
+ * applied session and leaves what was ended ended. A recurring plan and an
+ * EXPIRED row stay refused.
+ *
+ * @example
+ * if (await reopensForNewPurchase(tx, sub, ev.checkoutSessionId)) status = 'ACTIVE';
+ */
+export async function reopensForNewPurchase(
+  db: Prisma.TransactionClient,
+  sub: Pick<Subscription, 'id' | 'applicationId' | 'status'>,
+  sessionId: string | undefined,
+): Promise<boolean> {
+  if (sub.status !== 'CANCELED' || !sessionId) return false;
+  // A session is ONE_TIME only for a one-time plan, and a plan's kind is fixed.
+  const unapplied = await db.checkoutSession.count({
+    where: {
+      applicationId: sub.applicationId,
+      subscriptionId: sub.id,
+      providerSessionId: sessionId,
+      kind: 'ONE_TIME',
+      status: { in: ['OPEN', 'CONFIRMING', 'EXPIRED'] },
+    },
+  });
+  return unapplied > 0;
+}
+
+/**
  * The cancellation stamps a subscription sheds when it becomes live again.
  *
  * `Subscription` is unique on `(applicationId, endUserId, planId)`, so a buyer
@@ -100,7 +138,15 @@ export function transitionAllowed(from: Subscription['status'], to: Subscription
  * cancellation the buyer had scheduled, the same defect pointed the other way.
  */
 // The reason for a cancellation that did not happen would read as current.
-export const clearedOnReactivation = { cancelAt: null, canceledAt: null, cancelReason: null, cancelFeedback: null } as const;
+// Nor is the lease of whatever activated the row before: left in place, a row
+// reused by a hosted checkout would lapse on an external system's old date.
+export const clearedOnReactivation = {
+  cancelAt: null,
+  canceledAt: null,
+  cancelReason: null,
+  cancelFeedback: null,
+  accessEndsAt: null,
+} as const;
 
 export function safeAmount(
   raw: number | null | undefined,
@@ -230,8 +276,53 @@ export async function findOwnedSubscription(
   return null;
 }
 
+/**
+ * The subscription row, read under its row lock. Take it before writing any
+ * row that references the subscription: that insert takes a key-share lock on
+ * it through the foreign key, and two transactions that each hold one and then
+ * ask for this lock deadlock.
+ *
+ * @example
+ * const current = await lockedSubscription(tx, sub.id);
+ */
+export async function lockedSubscription(tx: Prisma.TransactionClient, id: string): Promise<Subscription | null> {
+  await tx.$queryRaw`SELECT id FROM subscriptions WHERE id = ${id} FOR UPDATE`;
+  return tx.subscription.findUnique({ where: { id } });
+}
+
 export function metadataObject(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+const OBSERVED_AT_KEY = 'providerObservedAt';
+
+/**
+ * True when an event the provider observed at `observedAt` is older than the
+ * last one applied to this subscription, so applying it would roll the row
+ * back to a state the provider has since left.
+ *
+ * @example
+ * isStaleObservation({ providerObservedAt: '2026-12-01T10:00:00.000Z' }, new Date('2026-12-01T09:00:00Z')); // true
+ */
+export function isStaleObservation(metadata: Prisma.JsonValue, observedAt: Date | undefined): boolean {
+  if (observedAt === undefined || typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) return false;
+  const last = metadata[OBSERVED_AT_KEY];
+  return typeof last === 'string' && observedAt.getTime() < new Date(last).getTime();
+}
+
+/**
+ * Remember the provider time of the event just applied to a subscription.
+ * Forward-only, so two deliveries committing in either order keep the later.
+ *
+ * @example
+ * await recordObservation(tx, subscription.id, new Date('2026-12-01T10:00:00Z'));
+ */
+export async function recordObservation(tx: Prisma.TransactionClient, subscriptionId: string, observedAt: Date): Promise<void> {
+  const at = observedAt.toISOString();
+  await tx.$executeRaw`UPDATE subscriptions
+     SET metadata = metadata || jsonb_build_object(${OBSERVED_AT_KEY}::text, ${at}::text)
+   WHERE id = ${subscriptionId}
+     AND (metadata->>${OBSERVED_AT_KEY} IS NULL OR (metadata->>${OBSERVED_AT_KEY})::timestamptz < ${at}::timestamptz)`;
 }

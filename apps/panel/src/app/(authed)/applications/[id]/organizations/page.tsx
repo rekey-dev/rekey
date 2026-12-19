@@ -17,6 +17,7 @@ import { Table, THead, TBody, TR, TH, TD } from '@/components/Table';
 import { Badge } from '@/components/Badge';
 import { EmptyState, EmptyStateCreate } from '@/components/EmptyState';
 import { Banner } from '@/components/Banner';
+import { Icon } from '@/components/Icon';
 
 
 async function createOrg(applicationId: string, formData: FormData): Promise<void> {
@@ -60,27 +61,27 @@ async function deleteOrg(applicationId: string, orgId: string): Promise<void> {
 
 
 const ERR: Record<string, string> = {
-  missing: 'Name and slug are required.',
-  ORGANIZATION_SLUG_INVALID: 'Slug must be 1–40 chars of [a-z0-9-], starting and ending alphanumeric.',
-  ORGANIZATION_SLUG_TAKEN: 'An organization with that slug already exists in this application.',
-  END_USER_NOT_FOUND: 'The chosen owner is not an end-user of this application.',
-  ORGANIZATION_NOT_FOUND: 'Organization not found. It may have already been deleted.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage organizations.',
+  missing: 'Name and short name are required.',
+  ORGANIZATION_SLUG_INVALID: 'The short name takes 1 to 40 lowercase letters, digits or hyphens, and starts and ends with a letter or digit.',
+  ORGANIZATION_SLUG_TAKEN: 'A team account with that short name already exists in this product.',
+  END_USER_NOT_FOUND: 'The chosen owner is not a customer of this product.',
+  ORGANIZATION_NOT_FOUND: 'Team account not found. It may have already been deleted.',
+  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage team accounts.',
   ORGANIZATIONS_NOT_ENABLED:
-    'Enable organizations for this application (Auth settings) before defining organization roles.',
+    'Turn on team accounts for this product (Settings, Sign-in methods) before adding team account roles.',
   ORGANIZATION_ROLE_NAME_INVALID:
     'Role name must be 2–40 lowercase letters, digits, hyphens or underscores, starting and ending alphanumeric.',
-  ORGANIZATION_ROLE_NAME_TAKEN: 'A role with that name already exists in this application.',
+  ORGANIZATION_ROLE_NAME_TAKEN: 'A role with that name already exists in this product.',
   ORGANIZATION_ROLE_NAME_RESERVED: 'OWNER, ADMIN and MEMBER are built in. Pick a different name.',
   ORGANIZATION_ROLE_NOT_FOUND: 'Role not found. It may have already been deleted.',
   ORGANIZATION_ROLE_IS_DEFAULT: 'Mark another role as the default before deleting this one.',
-  ORGANIZATION_ROLE_BUILT_IN_IMMUTABLE: 'OWNER, ADMIN and MEMBER cannot be re-tiered or deleted.',
+  ORGANIZATION_ROLE_BUILT_IN_IMMUTABLE: 'OWNER, ADMIN and MEMBER cannot be changed or deleted.',
   ORGANIZATION_ROLE_IN_USE:
     'Members or pending invitations still hold this role. Choose a role to move them to.',
   ORGANIZATION_ROLE_REASSIGN_SELF: 'Pick a different role to move holders to.',
-  ORGANIZATION_ROLE_REASSIGN_TARGET_UNKNOWN: 'That target role does not exist in this application.',
+  ORGANIZATION_ROLE_REASSIGN_TARGET_UNKNOWN: 'That role does not exist in this product.',
   ORGANIZATION_ROLE_REASSIGN_DEMOTES_OWNER:
-    'This role carries OWNER authority and the target does not, so organizations would be left without an owner.',
+    'This role carries OWNER authority and the target does not, so team accounts would be left without an owner.',
 };
 
 
@@ -125,15 +126,15 @@ export default async function OrganizationsPage({
     <div className="space-y-5">
       <section className="space-y-3">
         <SectionHeader
-          title="Organizations"
+          title="Team accounts"
           count={`(${orgs.length})`}
           description={
             <>
-              Group end-users into companies/teams. Use this if you bill organizations rather than
-              individuals. Optional, and distinct from your workspace members. End-users create +
-              manage these from your app via the SDK
+              Group customers into companies or teams. Use this if you bill team accounts rather than
+              individuals. Optional, and distinct from your workspace members. Customers create and
+              manage these from your app with the SDK
               (<code className="font-mono text-xs">rekey.organizations.*</code>); you can also
-              provision and curate them here. The roles a member can hold inside an organization
+              create and manage them here. The roles a member can hold inside a team account
               are configured on the{' '}
               <Link href={`/applications/${id}/roles`} className="underline hover:no-underline">
                 Roles
@@ -146,17 +147,19 @@ export default async function OrganizationsPage({
 
         {!enabled && (
           <Banner tone="warning">
-            Organizations are <strong>disabled</strong> for this application, so the SDK org endpoints
-            return <code className="font-mono text-xs">ORGANIZATIONS_NOT_ENABLED</code> for end-users
-            (operator management here still works). Enable it under{' '}
+            Team accounts are <strong>turned off</strong> for this product, so when your app asks for
+            them, your customers get the error{' '}
+            <code className="font-mono text-xs">ORGANIZATIONS_NOT_ENABLED</code>. You can still manage
+            them here. Turn them on under{' '}
             <Link href={`/applications/${id}/auth`} className="underline hover:no-underline">
-              Authentication, Methods
+              Settings, Sign-in methods
             </Link>
             .
           </Banner>
         )}
 
-        {created && <SavedBanner params={['created']} message={`Organization ${created} created.`} />}
+        {created && <SavedBanner params={['created']} message={`Team account ${created} created.`} />}
+        {sp.deleted === '1' && <SavedBanner params={['deleted']} message="Team account deleted." />}
         {error && !newOrgError && (
           <Banner tone="error">
             <ApiErrorText code={error} detail={errorDetail} fix={errorFix} map={ERR} />
@@ -165,22 +168,23 @@ export default async function OrganizationsPage({
 
         {orgs.length === 0 ? (
           <EmptyState
-            title="No organizations yet"
+            icon={<Icon name="building" size={24} />}
+            title="No team accounts yet"
             description={
               <>
                 Create one if you bill companies or teams rather than individuals, or let
-                end-users create teams from your app with
+                customers create teams from your app with
                 <code className="font-mono text-xs"> rekey.organizations.create()</code>.
               </>
             }
-            action={<EmptyStateCreate modalKey="newOrg">New organization</EmptyStateCreate>}
+            action={<EmptyStateCreate modalKey="newOrg">New team account</EmptyStateCreate>}
           />
         ) : (
           <Table minWidth="min-w-[48rem]">
             <THead>
               <TR>
                 <TH>Name</TH>
-                <TH>Slug</TH>
+                <TH>Short name</TH>
                 <TH>Members</TH>
                 <TH>Pending invites</TH>
                 <TH>Created</TH>
@@ -210,8 +214,8 @@ export default async function OrganizationsPage({
                         Manage
                       </Link>
                       <ActionForm action={deleteOrg.bind(null, id, o.id)} className="inline">
-                        <ConfirmButton title="Delete organization?"
-                          confirm={`Delete organization "${o.name}"? This removes all ${o.memberCount} membership${o.memberCount === 1 ? '' : 's'} and any pending invitations. End-user accounts themselves are not deleted.`}
+                        <ConfirmButton title="Delete team account?"
+                          confirm={`Delete team account "${o.name}"? This removes its ${o.memberCount} membership${o.memberCount === 1 ? '' : 's'}, pending invitations, team licences, usage records and anything your app stored for the team. Customers' own accounts are kept, and a subscription that covered the team stays with the customer who pays for it. This cannot be undone.`}
                         >
                           Delete
                         </ConfirmButton>
@@ -259,9 +263,9 @@ function NewOrgModal({
   return (
     <Modal
       modalKey="newOrg"
-      title="Create organization"
-      description="Provision a team inside this application. Optionally seed an initial OWNER from an existing end-user; you can add more members afterwards."
-      trigger="+ New organization"
+      title="Create team account"
+      description="Create a team in this product. You can pick an existing customer as its first owner, and add more members afterwards."
+      trigger="+ New team account"
     >
       <ActionForm action={createOrg.bind(null, applicationId)} className="space-y-3">
         {error && !slugError && (
@@ -274,10 +278,10 @@ function NewOrgModal({
           <input type="text" name="name" required autoFocus placeholder="Acme Inc" className={inputCls} />
         </label>
         <Field
-          label="Slug"
+          label="Short name"
           required
           error={slugError}
-          hint="Unique per application. Lowercase letters, digits, hyphens."
+          hint="Your app uses it to find this team account (developers call it a slug). Lowercase letters, digits and hyphens, unique in this product. It cannot be changed later."
         >
           <input
             type="text"
@@ -297,10 +301,10 @@ function NewOrgModal({
             ))}
           </select>
           <span className="block text-xs text-[var(--color-muted-fg)]">
-            Assigned the OWNER role. Leave blank to create an empty org and add members later.
+            Gets the OWNER role. Leave blank to create an empty team account and add members later.
           </span>
         </label>
-        <SubmitButton pendingLabel="Creating organization…">Create organization</SubmitButton>
+        <SubmitButton pendingLabel="Creating team account…">Create team account</SubmitButton>
       </ActionForm>
     </Modal>
   );

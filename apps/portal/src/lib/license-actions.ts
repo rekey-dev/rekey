@@ -11,7 +11,17 @@ import { isSessionRefusal } from './devices';
 import { licensesPath } from './license-machines';
 import { LICENSE_INACTIVE, MACHINE_REMOVED } from './license-machines-copy';
 
-export async function removeLicenseMachineAction(slug: string, licenseId: string, activationId: string): Promise<void> {
+/** Which page the customer removed the machine from, and so lands back on. */
+export type MachineRemovalReturn = 'home' | 'licenses';
+
+export async function removeLicenseMachineAction(
+  slug: string,
+  licenseId: string,
+  activationId: string,
+  returnTo: MachineRemovalReturn = 'licenses',
+): Promise<void> {
+  // A bound argument comes back from the browser, so it picks one of two known paths and never names one.
+  const back = returnTo === 'home' ? `/${slug}` : licensesPath(slug);
   const [config, accessToken] = await Promise.all([getPortalConfig(slug), getAccessToken()]);
   if (!config || !accessToken) redirect(`/${slug}/login?reason=expired`);
   const result = await customerCall<LicenseDeactivateResultDto>(
@@ -22,8 +32,8 @@ export async function removeLicenseMachineAction(slug: string, licenseId: string
   );
   if (!result.ok) {
     if (isSessionRefusal(result.code)) redirect(`/${slug}/login?reason=expired`);
-    redirect(`${licensesPath(slug)}?error=${encodeURIComponent(result.code)}`);
+    redirect(`${back}?error=${encodeURIComponent(result.code)}`);
   }
-  if (!result.data.ok) redirect(`${licensesPath(slug)}?error=${LICENSE_INACTIVE}`);
-  redirect(`${licensesPath(slug)}?done=${MACHINE_REMOVED}`);
+  if (!result.data.ok) redirect(`${back}?error=${LICENSE_INACTIVE}`);
+  redirect(`${back}?done=${MACHINE_REMOVED}`);
 }

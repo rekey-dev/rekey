@@ -68,7 +68,7 @@ export default async function EndUserLayout({
           strip into a single row instead. */}
       <RecordHeader
         crumbs={[
-          { label: 'End-users', href: `/applications/${id}/end-users` },
+          { label: 'Customers', href: `/applications/${id}/end-users` },
           { label: detail.endUser.email },
         ]}
         title={
@@ -91,9 +91,9 @@ export default async function EndUserLayout({
             )}
           </>
         }
-        meta={<CopyButton value={detail.endUser.id} label="Copy user ID" />}
+        meta={<CopyButton value={detail.endUser.id} label="Copy customer ID" />}
         action={<CopyLinkButton />}
-        segmentsLabel="End-user sections"
+        segmentsLabel="Customer sections"
         // Subscriptions and Credits are billing reads. Without the scope they
         // are not offered rather than offered and refused.
         segments={[
@@ -114,8 +114,8 @@ export default async function EndUserLayout({
           would otherwise act on a tombstone without being told. */}
       {isErased && (
         <Banner tone="warning">
-          This end-user has been erased (GDPR). Their PII and credentials are gone and they can no
-          longer sign in. Financial records are retained but anonymized.
+          This customer has been erased (GDPR). Their personal details and sign-in methods are gone,
+          and they can no longer sign in. Payment records are kept, with nothing left that names them.
         </Banner>
       )}
 
@@ -123,7 +123,7 @@ export default async function EndUserLayout({
           the person is locked out. */}
       {isBanned && (
         <Banner tone="warning">
-          This end-user is banned and cannot sign in. Banned {formatDateTime(bannedAt)}
+          This customer is banned and cannot sign in. Banned {formatDateTime(bannedAt)}
           {detail.endUser.banReason ? `: ${detail.endUser.banReason}` : '.'}{' '}
           <Link href={`${base}/access`}>
             {canWrite ? 'Lift the ban on the Access tab.' : 'See the Access tab for its history.'}

@@ -779,6 +779,23 @@ describe('Granting a subscription without a payment provider', () => {
     expect(await creditsService.getBalance(appId, { endUserId: euId })).toBe(1000);
   });
 
+  it('refuses a grant over a subscription paused at its provider, keeping the id that can cancel it there', async () => {
+    const planId = await makePlan('pro');
+    const euId = await makeEndUser('buyer@example.com');
+    const paused = await prisma.subscription.create({
+      data: { applicationId: appId, endUserId: euId, planId, status: 'PENDING', provider: 'dodo', providerSubId: 'sub_paused' },
+    });
+
+    const res = await grant({ planSlug: 'pro', endUserId: euId });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().error).toMatchObject({ code: 'BILLING_SUBSCRIPTION_PAUSED', details: { subscriptionId: paused.id } });
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: paused.id } })).toMatchObject({
+      status: 'PENDING',
+      provider: 'dodo',
+      providerSubId: 'sub_paused',
+    });
+  });
+
   it('404s on an unknown plan or an unknown subscriber, writing nothing', async () => {
     await makePlan('pro');
     await makeEndUser('buyer@example.com');

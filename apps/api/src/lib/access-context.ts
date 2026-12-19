@@ -43,7 +43,8 @@
  */
 
 import type { FastifyRequest } from 'fastify';
-import type { ApplicationGrantRole, TenantRole } from '@prisma/client';
+import type { ApplicationGrantRole, TenantMembershipKind, TenantRole } from '@prisma/client';
+import { supportPortalOnly } from './support-membership.js';
 import {
   getCachedAppTenant,
   getCachedGrants,
@@ -62,6 +63,8 @@ import {
   NO_SCOPES,
 } from './operator-scopes.js';
 import type { RouteAccess } from './route-access.js';
+import { isSupportGrantRole, type SupportAction, type SupportConfig } from '@rekey.dev/shared-types';
+import { admitSupport } from './support-access.js';
 
 export type AppAccessNeed = 'read' | 'write' | 'billing-write';
 
@@ -75,6 +78,12 @@ export interface AppAccess {
   level: 'workspace-admin' | 'legacy-member' | ApplicationGrantRole;
   /** The caller's effective scopes on THIS application. What the panel renders from. */
   scopes: ReadonlySet<Scope>;
+  /**
+   * Set only when `level` is a support grant: the Application's support
+   * settings, and the tagged action this request was admitted for (null for a
+   * read the level's preset covers).
+   */
+  support?: { config: SupportConfig; action: SupportAction | null };
 }
 
 export interface AppAccessScope {
@@ -103,6 +112,24 @@ export interface AccessContext {
   role: TenantRole;
   membershipId: string | null;
   scopes: ReadonlySet<Scope>;
+  /**
+   * The membership's kind. A SUPPORT membership is a support agent: always a
+   * MEMBER, holding support levels only. The service keeps it that way under
+   * a row lock and the database refuses a SUPPORT row that is not a MEMBER,
+   * so the checks made on this field here should never fire. They are made
+   * anyway: a SUPPORT membership that arrives as an OWNER or ADMIN, or with a
+   * grant that is not a support level, is refused instead of being given
+   * what the role or the grant would give.
+   *
+   * Absent only where the auth path refused SUPPORT before any context was
+   * built (an MCP tool context: `refuseSupportMembership` in the bearer
+   * resolver).
+   */
+  kind?: TenantMembershipKind | undefined;
+  /** The operator. Read only for a support grant (second-factor check). Absent fails closed there. */
+  operatorUserId?: string | null;
+  /** True for a browser session. A support grant is refused without it, so absent fails closed. */
+  interactive?: boolean;
 }
 
 function internal(message: string, fix: string): RekeyError {
@@ -131,20 +158,27 @@ export async function accessContextFromRequest(req: FastifyRequest): Promise<Acc
     );
   }
   let membershipId: string | null = req.tenantMembershipId ?? null;
-  if (membershipId === null && req.tenantUser) {
+  let kind: TenantMembershipKind | undefined = req.tenantMembershipKind;
+  // Also when only the kind is missing: it is read, never assumed STANDARD.
+  if ((membershipId === null || kind === undefined) && req.tenantUser) {
     const membership = await prisma.tenantMembership.findUnique({
       where: {
         tenantUserId_tenantId: { tenantUserId: req.tenantUser.id, tenantId: req.tenantId },
       },
-      select: { id: true },
+      select: { id: true, kind: true },
     });
     membershipId = membership?.id ?? null;
+    kind = membership?.kind;
   }
   return {
     tenantId: req.tenantId,
     role: req.tenantRole,
     membershipId,
+    kind,
     scopes: req.tenantScopes ?? NO_SCOPES,
+    operatorUserId: req.tenantUser?.id ?? null,
+    // `operatorTokenScopes` is set for a personal access token and for MCP.
+    interactive: req.operatorTokenScopes === undefined,
   };
 }
 
@@ -319,9 +353,14 @@ export async function applicationAccess(
   applicationId: string,
   need: AppAccessNeed,
   declared?: RouteAccess | undefined,
+  supportAction?: SupportAction | undefined,
 ): Promise<AppAccess> {
   const tenantId = await applicationTenantId(applicationId);
   if (tenantId === null || tenantId !== ctx.tenantId) throw notFound(applicationId);
+
+  // Before the OWNER/ADMIN short-circuit, which would otherwise hand such a
+  // row every Application. See `AccessContext.kind`.
+  if (ctx.kind === 'SUPPORT' && isWorkspaceAdmin(ctx.role)) throw supportPortalOnly();
 
   if (isWorkspaceAdmin(ctx.role)) return { level: 'workspace-admin', scopes: UNRESTRICTED };
 
@@ -334,6 +373,13 @@ export async function applicationAccess(
   const grants = await resolveGrantSet(ctx);
   const role = grants.byApplication.get(applicationId);
 
+  // A support membership reaches an Application through a support level and
+  // through nothing else: not another grant, not the grandfathered
+  // workspace-wide read. No grant at all stays the 404 below.
+  if (ctx.kind === 'SUPPORT' && (role === undefined ? grants.legacyWorkspaceRead : !isSupportGrantRole(role))) {
+    throw supportPortalOnly();
+  }
+
   let level: AppAccess['level'];
   if (role === undefined) {
     if (!grants.legacyWorkspaceRead) {
@@ -343,6 +389,24 @@ export async function applicationAccess(
     }
     if (need !== 'read') throw legacyWriteDenied(ctx.role);
     level = 'legacy-member';
+  } else if (isSupportGrantRole(role)) {
+    // A support level is decided by lib/support-access.ts, not by the coarse
+    // need: it reaches a write only through the route's tagged action.
+    const scopes = effectiveApplicationScopes(ctx, role);
+    const admitted = await admitSupport(
+      applicationId,
+      { role, operatorUserId: ctx.operatorUserId ?? null, interactive: ctx.interactive === true },
+      need,
+      supportAction,
+      declared !== undefined && 'scope' in declared && scopes.has(declared.scope),
+    );
+    // A tagged action stands in for the preset's missing write scope, never
+    // for the membership's own ceiling: a member whose scopes an owner took
+    // away is not let back in by a support level.
+    if (admitted.action !== null && declared !== undefined && 'scope' in declared && !ctx.scopes.has(declared.scope)) {
+      throw scopeDenied(declared.scope);
+    }
+    return { level: role, scopes, support: { config: admitted.config, action: admitted.action } };
   } else {
     if (need === 'billing-write' && role !== 'APP_ADMIN' && role !== 'APP_BILLING') {
       throw grantDenied(need, role);
@@ -365,6 +429,13 @@ export async function applicationAccess(
  * panel sidebar and the command palette.
  */
 export async function accessScope(ctx: AccessContext): Promise<AppAccessScope> {
+  // A support membership sees the Applications it holds a support level on,
+  // whatever else the row says. See `AccessContext.kind`.
+  if (ctx.kind === 'SUPPORT') {
+    const held = ctx.membershipId === null ? [] : [...(await resolveGrantSet(ctx)).byApplication];
+    const support = new Map(held.filter(([, role]) => isSupportGrantRole(role)));
+    return { restricted: true, applicationIds: [...support.keys()], roleByApplicationId: support };
+  }
   if (isWorkspaceAdmin(ctx.role) || ctx.membershipId === null) {
     return { restricted: false, applicationIds: [], roleByApplicationId: new Map() };
   }
@@ -392,6 +463,10 @@ export async function accessScope(ctx: AccessContext): Promise<AppAccessScope> {
  * absent one. A context with no membership id also returns `[]`: fail CLOSED.
  */
 export async function accessibleApplicationIds(ctx: AccessContext): Promise<string[]> {
+  // A support membership holds support levels only, and those name no
+  // Application here (below). Said first, so that nothing the row carries
+  // besides can widen it.
+  if (ctx.kind === 'SUPPORT') return [];
   const all = await prisma.application.findMany({
     where: { tenantId: ctx.tenantId },
     select: { id: true },
@@ -402,5 +477,10 @@ export async function accessibleApplicationIds(ctx: AccessContext): Promise<stri
   if (ctx.membershipId === null) return [];
   const grants = await resolveGrantSet(ctx);
   if (grants.legacyWorkspaceRead) return allIds;
-  return allIds.filter((id) => grants.byApplication.has(id));
+  // A support grant works only from a browser session (lib/support-access.ts),
+  // so it names no Application for an MCP handler.
+  return allIds.filter((id) => {
+    const role = grants.byApplication.get(id);
+    return role !== undefined && !isSupportGrantRole(role);
+  });
 }

@@ -337,7 +337,7 @@ describe('the publishable key', () => {
     const missing = browserCredentialCheck('stripe', { apiKey: 'sk_live_1', publishableKey: '' });
     expect(missing).toMatchObject({ status: 'FAIL', id: 'browser_credential', provider: 'stripe' });
     expect(missing.fix).toContain('pk_live_');
-    expect(missing.fix).toContain('Panel → Application → Billing → Setup → Providers → Stripe → Edit');
+    expect(missing.fix).toContain('Panel → your product → Settings → Billing setup → Providers → Stripe → Edit');
 
     const mismatched = browserCredentialCheck('stripe', { apiKey: 'sk_live_1', publishableKey: 'pk_test_1' });
     expect(mismatched.status).toBe('FAIL');

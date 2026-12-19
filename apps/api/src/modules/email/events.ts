@@ -108,11 +108,27 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
   workspace_invitation: {
     key: 'workspace_invitation',
     label: 'Workspace invitation',
-    variables: ['inviteeEmail', 'inviterName', 'workspaceName', 'inviteUrl', 'expiresAtIso', 'expiresAt'] as const,
+    // `invitationTitle`, `invitationSummary` and `nextStep` are worded by the
+    // sender for what the invitation makes the person: a workspace member, or
+    // a support agent for named apps. Plain sentences, escaped like any value.
+    variables: [
+      'inviteeEmail',
+      'inviterName',
+      'workspaceName',
+      'invitationTitle',
+      'invitationSummary',
+      'nextStep',
+      'inviteUrl',
+      'expiresAtIso',
+      'expiresAt',
+    ] as const,
     sampleValues: {
       inviteeEmail: 'newteammate@example.com',
       inviterName: 'Alex',
       workspaceName: 'Acme Inc',
+      invitationTitle: 'Acme Inc',
+      invitationSummary: 'invited you to join the Acme Inc workspace.',
+      nextStep: 'Accept the invitation to create your account or sign in. The workspace is then in your Rekey panel.',
       inviteUrl: 'https://your-app.example.com/accept-invite?token=…',
       expiresAtIso: invite.iso,
       expiresAt: invite.plain,
@@ -120,7 +136,7 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
   },
   organization_invitation: {
     key: 'organization_invitation',
-    label: 'Organization invitation',
+    label: 'Team account invitation',
     variables: [
       'inviteeEmail',
       'inviterEmail',
@@ -278,7 +294,7 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
   },
   billing_payment_failed_reminder: {
     key: 'billing_payment_failed_reminder',
-    label: 'Payment failed (dunning reminder)',
+    label: 'Payment failed (recovery reminder)',
     variables: [
       'userEmail',
       'planName',

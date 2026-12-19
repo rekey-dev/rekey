@@ -23,7 +23,7 @@
  * rather than implicit.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
@@ -339,5 +339,48 @@ describe('admin metrics', () => {
     const unfiltered = await get('api-requests');
     const all = unfiltered.json().data as Page;
     expect(all.page.total).toBeGreaterThan(matching.page.total);
+  });
+});
+
+describe('deployment-wide metrics behind ADMIN_DEPLOYMENT_METRICS_ENABLED', () => {
+  const DEPLOYMENT_WIDE = [
+    'overview', 'services', 'retention', 'applications', 'security-events', 'api-requests',
+    'webhook-events', 'webhook-deliveries', 'credit-liability', 'webhook-endpoint-health',
+    'locked-accounts', 'email-deliverability',
+  ];
+  const ALWAYS_MOUNTED = ['tenants', 'end-users', 'tenant-users', 'subscriptions', 'payments', 'payments-by-app', 'billing-outbox'];
+  let off: FastifyInstance;
+
+  beforeAll(async () => {
+    off = await buildApp({ logger: false, adminDeploymentMetrics: false });
+    await off.ready();
+  });
+
+  afterAll(async () => {
+    await off.close();
+  });
+
+  const read = (path: string): Promise<LightMyRequestResponse> =>
+    off.inject({ method: 'GET', url: `${BASE}/${path}`, headers: { authorization: `Bearer ${ADMIN_KEY}` } });
+
+  it.each(DEPLOYMENT_WIDE)('GET /%s is not mounted when the flag is off', async (path) => {
+    expect((await read(path)).statusCode).toBe(404);
+  });
+
+  it.each(ALWAYS_MOUNTED)('GET /%s still answers when the flag is off', async (path) => {
+    expect((await read(path)).statusCode).toBe(200);
+  });
+
+  it('parses an unset variable as off', async () => {
+    const configured = process.env.ADMIN_DEPLOYMENT_METRICS_ENABLED;
+    delete process.env.ADMIN_DEPLOYMENT_METRICS_ENABLED;
+    vi.resetModules();
+    try {
+      const { env } = await import('../src/config/env.js');
+      expect(env.ADMIN_DEPLOYMENT_METRICS_ENABLED).toBe(false);
+    } finally {
+      if (configured !== undefined) process.env.ADMIN_DEPLOYMENT_METRICS_ENABLED = configured;
+      vi.resetModules();
+    }
   });
 });

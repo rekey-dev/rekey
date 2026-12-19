@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from '@/components/Link';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
-import { publicPost, publicGet, setSessionCookies, PanelApiError, type SignInResponse, type AuthResponse } from '@/lib/api';
+import { ACCESS_COOKIE, publicPost, publicGet, setSessionCookies, PanelApiError, type SignInResponse, type AuthResponse } from '@/lib/api';
 import { PasskeyLoginButton } from '@/components/PasskeyLoginButton';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
@@ -154,9 +154,24 @@ export default async function LoginPage({
 
   // Which social providers are enabled on this deployment (server env). Empty
   // (or unreachable API) → no social buttons, just password + passkey.
-  const oauthProviders = await publicGet<{ providers: string[] }>('/api/v1/tenant/auth/oauth/providers')
-    .then((d) => d.providers)
-    .catch(() => [] as string[]);
+  // Already signed in and sent here with somewhere to go (a link from the
+  // support portal to this account's security page, say): go there. Not when
+  // the page was given a reason or an error, which is how a refused session
+  // lands here, so a session the API no longer honours cannot loop.
+  const safeTarget = safeNext(next);
+  if (safeTarget && !error && !reason && (await cookies()).get(ACCESS_COOKIE)?.value) redirect(safeTarget);
+
+  const [oauthProviders, signupMode] = await Promise.all([
+    publicGet<{ providers: string[] }>('/api/v1/tenant/auth/oauth/providers')
+      .then((d) => d.providers)
+      .catch(() => [] as string[]),
+    // Whether "Create workspace" leads anywhere. A UX hint: the API enforces
+    // the mode on sign-up whatever this says, and a failed probe shows the
+    // link as before.
+    publicGet<{ mode: string }>('/api/v1/tenant/auth/signup-mode')
+      .then((d): 'open' | 'invite' | 'closed' => (d.mode === 'invite' || d.mode === 'closed' ? d.mode : 'open'))
+      .catch((): 'open' => 'open'),
+  ]);
 
   // Demote the password form when a provider is configured (the original
   // reason) OR when this deployment leads with magic link. Never demote it with
@@ -193,7 +208,7 @@ export default async function LoginPage({
   return (
     <AuthCard
       title="Sign in to Rekey"
-      subtitle="Operator account: manage Applications, billing, and team."
+      subtitle="Run your products, billing and team. Support agents sign in here to manage their own account."
     >
       <TrackView event={AnalyticsEvent.LoginPageView} />
         {reason === 'expired' && (
@@ -272,13 +287,13 @@ export default async function LoginPage({
               Email me a sign-in link
             </Link>
             <p className="text-center text-xs text-[var(--color-muted-fg)]">
-              No password needed. We send a one-time link to your inbox.
+              No password needed. A one-time sign-in link goes to your inbox.
             </p>
           </>
         )}
 
         {showPasswordSecondary && (
-          <p className="text-center text-sm text-[var(--color-text-muted)]">
+          <p className="text-center text-sm text-[var(--color-muted-fg)]">
             {/* A plain link, not client state: this page is a server component
                 and the disclosure has to work with JS off, which is the whole
                 reason for keeping a password path at all. */}
@@ -320,10 +335,14 @@ export default async function LoginPage({
         <PasskeyLoginButton start={startPasskeyLogin} complete={completePasskeyLogin} next={next} />
 
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-[var(--color-muted-fg)] pt-2 border-t border-[var(--color-border)]">
-          <Link href="/sign-up" className="hover:text-[var(--color-fg)]">
-            Create workspace
-          </Link>
-          <Link href="/magic-link" className="hover:text-[var(--color-fg)]">
+          {/* Not on a deployment that takes no sign-ups, and named for the key
+              it needs on one that takes them by invite only. */}
+          {signupMode !== 'closed' && (
+            <Link href="/sign-up" className="hover:text-[var(--color-fg)]">
+              {signupMode === 'invite' ? 'Have an invite key? Create an account' : 'Create workspace'}
+            </Link>
+          )}
+          <Link href={`/magic-link${next ? `?next=${encodeURIComponent(next)}` : ''}`} className="hover:text-[var(--color-fg)]">
             Email a sign-in link
           </Link>
           <Link href="/forgot-password" className="hover:text-[var(--color-fg)]">

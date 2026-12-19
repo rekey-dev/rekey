@@ -38,7 +38,7 @@ async function saveAccess(applicationId: string, formData: FormData): Promise<vo
 
 const ERR: Record<string, string> = {
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can change allowed origins and IPs.',
-  FST_ERR_VALIDATION: 'One or more entries are invalid. IPs must be IP/CIDR; origins like https://app.example.com.',
+  FST_ERR_VALIDATION: 'One or more entries are not valid. Each IP line takes an address or a range such as 203.0.113.0/24. Each website line looks like https://app.example.com.',
 };
 
 // `placeholder:` is the point of this class list. The example values in these
@@ -105,8 +105,8 @@ export default async function AccessPage({
         title="Allowed origins & IPs"
         description={
           <>
-            Which addresses your secret keys may call from, and which websites may call the API
-            from a browser. To sign every end-user out after an incident, use{' '}
+            Which network addresses may use your secret API keys, and which websites may use your
+            publishable key. To sign every customer out after an incident, use{' '}
             <Link href={`/applications/${id}/settings#force-logout`} className="underline underline-offset-2">
               Settings
             </Link>
@@ -131,9 +131,10 @@ export default async function AccessPage({
             IP allowlist (secret keys)
           </label>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            One CIDR or IP per line (v4 + v6). When set, server-side <code>rp_live_</code>/
-            <code>rp_test_</code> calls must originate from an allowed address. Empty = allow all.
-            Browser (public-key) calls are never gated.
+            One IP address or range per line, IPv4 or IPv6. A range is written in CIDR form, such as
+            203.0.113.0/24. When set, calls made with a secret key (<code>rp_live_</code>/
+            <code>rp_test_</code>) must come from an allowed address. Leave it empty to allow any
+            address. Browser calls with the publishable key are never checked against this list.
           </p>
           <StateLine
             configured={app.ipAllowlist ?? []}
@@ -151,16 +152,18 @@ export default async function AccessPage({
         </div>
         <div className="space-y-2 px-5 py-4">
           <label className="block text-sm font-medium text-[var(--color-fg)]" htmlFor="corsOrigins">
-            CORS origins (browser)
+            Websites allowed to call from a browser (CORS origins)
           </label>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            One origin per line: scheme + host + optional port, no path (e.g.{' '}
-            <code>https://app.example.com</code>). The API allows these origins for browser calls.
+            One origin per line: scheme, host and optional port, no path (for example{' '}
+            <code>https://app.example.com</code>). Listing a website lets browsers on it read
+            Rekey&apos;s responses (CORS). When the list is set, calls with the publishable key must also carry one
+            of these origins. Secret-key calls are never checked against it.
           </p>
           <StateLine
             configured={app.corsOrigins ?? []}
-            emptyLabel="No origin allowlist set, so any website can make browser calls with this app's publishable key."
-            setLabel={(n) => `${n} ${n === 1 ? 'origin' : 'origins'} allowed, so browser calls from anywhere else are refused.`}
+            emptyLabel="No websites listed, so Rekey accepts the publishable key from anywhere. Add your website so browsers can call Rekey from it."
+            setLabel={(n) => `${n} ${n === 1 ? 'origin' : 'origins'} allowed, so publishable-key calls from any other origin, or with no Origin header, are refused.`}
           />
           <textarea
             id="corsOrigins"

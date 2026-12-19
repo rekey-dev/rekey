@@ -38,6 +38,7 @@ function blockText(block: EmailBlock): string | null {
     case 'paragraph':
     case 'note':
     case 'alert':
+    case 'code':
       return inlineText(block.html);
     case 'button':
       return `${block.label}:\n{{${block.hrefVar}}}`;

@@ -19,7 +19,7 @@ const buttonCls =
 function scopeNote(filters: LogFilters): string | null {
   if (filters.paymentId) return `Entries that name payment ${filters.paymentId}.`;
   if (filters.subscriptionId) return `Entries that name subscription ${filters.subscriptionId}.`;
-  if (filters.endUserId) return `Entries about end user ${filters.endUserId}.`;
+  if (filters.endUserId) return `Entries about customer ${filters.endUserId}.`;
   return null;
 }
 

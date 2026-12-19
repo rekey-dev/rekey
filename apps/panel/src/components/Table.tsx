@@ -107,6 +107,42 @@ export function TR({
   );
 }
 
+/**
+ * The link to a row's own page, in the row's first cell: the email, the date,
+ * the plan name. The first cell is on screen however narrow the table, where
+ * a "Details" link in the last column sits behind a sideways scroll.
+ *
+ * `wholeRow` stretches the hit area over the whole row, for a row that holds
+ * no other control. Give that row `relative`.
+ *
+ * @example
+ * <TD><RowLink href={`/applications/a/end-users/${u.id}`}>{u.email}</RowLink></TD>
+ */
+export function RowLink({
+  href,
+  children,
+  wholeRow = false,
+}: {
+  href: string;
+  children: React.ReactNode;
+  wholeRow?: boolean;
+}): React.JSX.Element {
+  return (
+    <Link
+      href={href}
+      className={[
+        'rounded-sm font-medium text-[var(--color-fg)] underline decoration-[var(--color-border)] underline-offset-2 hover:decoration-current',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]',
+        wholeRow ? "after:absolute after:inset-0 after:content-['']" : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {children}
+    </Link>
+  );
+}
+
 // Sortable headers: server-component friendly (like the Pager). The header is a plain <Link>
 // that flips ?sort/?order query params, no client JS. Pages read the params
 // with `readSort` (allowlist-validated), pass them through to the API, and

@@ -165,6 +165,7 @@ describe('Email pipeline', () => {
     const rendered = await emailService.renderForEvent(b.applicationId, 'workspace_invitation', {
       inviterName: 'Alex',
       workspaceName: 'Acme Inc',
+      invitationTitle: 'Acme Inc',
       inviteeEmail: 'x@example.com',
       inviteUrl: 'https://panel.example.com/accept',
       expiresAtIso: 'later',

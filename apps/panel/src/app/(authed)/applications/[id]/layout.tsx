@@ -1,7 +1,8 @@
 import * as React from 'react';
 import Link from '@/components/Link';
-import { getApplication } from '@/lib/api';
-import { AppNav } from '@/components/AppNav';
+import { getApplication, isSupportOnlyRefusal, type ApplicationRow } from '@/lib/api';
+import { supportPortalBase } from '@/lib/support-portal';
+import { AppNav, AppSectionFrame } from '@/components/AppNav';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { CopyButton } from '@/components/CopyButton';
 import { EnvironmentBadge } from '@/components/EnvironmentBadge';
@@ -15,7 +16,35 @@ export default async function ApplicationDetailLayout({
   params: Promise<{ id: string }>;
 }): Promise<React.JSX.Element> {
   const { id } = await params;
-  const app = await getApplication(id);
+  let app: ApplicationRow;
+  try {
+    app = await getApplication(id);
+  } catch (err) {
+    if (!isSupportOnlyRefusal(err)) throw err;
+    // A support-level grant: the operator pages would all refuse, so say
+    // where this person's access is instead of rendering them.
+    const base = supportPortalBase();
+    return (
+      <section className="mx-auto max-w-7xl space-y-5 px-6 py-8 lg:px-8">
+        <Breadcrumb items={[{ label: 'Products', href: '/applications' }, { label: 'Support access' }]} />
+        <Banner tone="info">
+          <strong>Your access to this product is through the support portal.</strong>{' '}
+          {base ? (
+            <>
+              Open it at{' '}
+              <a href={base} className="underline underline-offset-2">
+                {base}
+              </a>{' '}
+              and pick this product, or use the link your workspace admin gave you.
+            </>
+          ) : (
+            'Ask a workspace owner or admin for its address.'
+          )}{' '}
+          {err instanceof Error ? err.message : ''}
+        </Banner>
+      </section>
+    );
+  }
 
   return (
     <section className="mx-auto max-w-7xl space-y-5 px-6 py-8 lg:px-8">
@@ -30,7 +59,7 @@ export default async function ApplicationDetailLayout({
           stopped competing for the same slot. */}
       <header className="space-y-2">
         <Breadcrumb
-          items={[{ label: 'Applications', href: '/applications' }, { label: app.name }]}
+          items={[{ label: 'Products', href: '/applications' }, { label: app.name }]}
         />
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -58,7 +87,7 @@ export default async function ApplicationDetailLayout({
                 legibility problem for another. On a phone it is left to the Copy
                 button: at 375px it wrapped over three lines above the nav. */}
             <span className="hidden font-mono text-xs text-[var(--color-muted-fg)] sm:inline">{app.publicKey}</span>
-            <CopyButton value={app.publicKey} label="Copy public key" />
+            <CopyButton value={app.publicKey} label="Copy publishable key" />
           </div>
         </div>
       </header>
@@ -67,6 +96,7 @@ export default async function ApplicationDetailLayout({
         id={id}
         billingEnabled={app.billingConfig.enabled}
         scopes={app.access.scopes}
+        level={app.access.level}
       />
 
       {/* In the LAYOUT, not on one page. A disabled application looks entirely
@@ -76,16 +106,23 @@ export default async function ApplicationDetailLayout({
           above the tab content on all of them. */}
       {app.disabledAt != null && (
         <Banner tone="warning">
-          <strong>This application is disabled</strong> and is refusing all end-user requests.
-          Everything below is intact and unchanged.{' '}
+          <strong>This product is off</strong> and refuses every request from its customers.
+          Its data and settings are unchanged.{' '}
           <Link href={`/applications/${id}/settings`} className="underline underline-offset-2">
-            Enable it
+            Turn it on
           </Link>{' '}
-          to resume traffic.
+          to accept requests again.
         </Banner>
       )}
 
-      <div>{children}</div>
+      <AppSectionFrame
+        id={id}
+        billingEnabled={app.billingConfig.enabled}
+        scopes={app.access.scopes}
+        level={app.access.level}
+      >
+        {children}
+      </AppSectionFrame>
     </section>
   );
 }

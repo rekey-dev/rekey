@@ -11,6 +11,8 @@
  * to read than a dropdown and shows the trade-offs upfront.
  */
 
+import { Icon } from '@/components/Icon';
+import { keepSelectDefault } from '@/lib/select-default';
 import * as React from 'react';
 import { amountHint } from '@/lib/plan-amount-hint';
 import { ActionForm } from './ActionForm';
@@ -18,6 +20,8 @@ import { CurrencyInput } from './CurrencyCatalog';
 import { SubmitButton } from './SubmitButton';
 import { Banner } from './Banner';
 import { errorMessage } from '@/lib/error-message';
+import { MoreOptions } from './MoreOptions';
+import { RequiredPlanField } from './RequiredPlanField';
 
 interface MeterOption {
   slug: string;
@@ -27,15 +31,18 @@ interface MeterOption {
 const ERR: Record<string, string> = {
   missing: 'Required fields are empty.',
   PLAN_SLUG_INVALID: 'Slug must be lowercase letters, digits, hyphens, or underscores.',
-  PLAN_SLUG_TAKEN: 'A plan with that slug already exists in this Application.',
-  PLAN_LICENSE_KIND_REQUIRED: 'Pick a license kind (Perpetual / Timed / Seats).',
-  PLAN_LICENSE_DURATION_REQUIRED: 'TIMED licenses need a duration in days.',
-  PLAN_LICENSE_SEATS_REQUIRED: 'SEATS licenses need a seats-allowed count.',
-  PLAN_USAGE_CONFIG_REQUIRED: 'USAGE plans need a meter.',
-  PLAN_USAGE_METER_UNKNOWN: 'That meter is not in this Application. Add it under Billing, Meters.',
-  PLAN_CREDITS_AMOUNT_REQUIRED: 'Credit packs need a positive credits amount (credits granted per purchase).',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can create plans.',
+  PLAN_SLUG_TAKEN: 'Another plan in this product already uses that slug.',
+  PLAN_LICENSE_KIND_REQUIRED: 'Pick a licence type: Perpetual, Timed or Seats.',
+  PLAN_LICENSE_DURATION_REQUIRED: 'A Timed licence needs a length in days.',
+  PLAN_LICENSE_SEATS_REQUIRED: 'A Seats licence needs a number of seats.',
+  PLAN_USAGE_CONFIG_REQUIRED: 'A usage plan needs a meter.',
+  PLAN_USAGE_METER_UNKNOWN: 'That meter is not in this product. Add it under Developers, Meters.',
+  PLAN_CREDITS_AMOUNT_REQUIRED: 'A credit pack needs the number of credits each purchase adds.',
+  PLAN_REQUIREMENT_INVALID: 'That plan is no longer in this product. Pick another plan under "Can only be bought after", or Any time.',
+  TENANT_ROLE_INSUFFICIENT: 'You cannot create plans in this product. Ask an owner or admin for Billing and payments or Full access to it.',
 };
+
+const MORE_OPTIONS_ERRORS = new Set(['priority', 'PLAN_PRIORITY_TAKEN', 'PLAN_PRIORITY_NOT_APPLICABLE', 'PLAN_ENTITLEMENT_INVALID', 'PLAN_ENTITLEMENT_NOT_FOUND', 'PLAN_REQUIREMENT_INVALID']);
 
 type Kind = 'SUBSCRIPTION' | 'LICENSE' | 'USAGE' | 'CREDIT';
 
@@ -51,7 +58,7 @@ interface EntDraft {
 }
 
 /**
- * The add-on fields as the operator has them right now, before "+ Add add-on"
+ * The add-on fields as the operator has them right now, before "+ Add item"
  * has turned them into a row.
  */
 export interface PendingAddOn {
@@ -87,7 +94,7 @@ export function pendingAddOn(d: PendingAddOn): string | null {
     case 'LICENSE':
       // PERPETUAL and TIMED render no inputs at all, so there is nothing an
       // operator could have typed and nothing to lose.
-      return d.licenseKind === 'SEATS' && typed(d.quantity) ? 'seat license' : null;
+      return d.licenseKind === 'SEATS' && typed(d.quantity) ? 'seat licence' : null;
   }
 }
 
@@ -96,11 +103,11 @@ function entDraftLabel(e: EntDraft): string {
     case 'FEATURE':
       return `feature ${e.key}=${e.value}`;
     case 'CREDIT':
-      return `${e.quantity} credits / period`;
+      return `${e.quantity} credits each period`;
     case 'LICENSE':
-      return e.licenseKind === 'SEATS' ? `${e.quantity ?? 0}-seat license` : `${e.licenseKind?.toLowerCase()} license`;
+      return e.licenseKind === 'SEATS' ? `${e.quantity ?? 0}-seat licence` : `${e.licenseKind?.toLowerCase()} licence`;
     case 'USAGE':
-      return `${e.key} ≤ ${e.quantity} / period`;
+      return `${e.key}: ${e.quantity} included each month`;
     default:
       return e.kind;
   }
@@ -115,46 +122,33 @@ const KIND_CARDS: Array<{
   {
     value: 'SUBSCRIPTION',
     title: 'Subscription',
-    blurb: 'Recurring charge for ongoing access. The default for most SaaS.',
+    blurb: 'A repeating charge for ongoing access. The usual choice.',
     icon: (
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="23 4 23 10 17 10" />
-        <polyline points="1 20 1 14 7 14" />
-        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-      </svg>
+      <Icon name="refresh-cw" />
     ),
   },
   {
     value: 'LICENSE',
-    title: 'License',
-    blurb: 'One purchase auto-issues a software license key (perpetual / timed / seats).',
+    title: 'Licence',
+    blurb: 'One purchase gives the buyer a licence key for your software. It can last forever, end on a date, or cover a set number of computers.',
     icon: (
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
-      </svg>
+      <Icon name="key" />
     ),
   },
   {
     value: 'USAGE',
     title: 'Usage',
-    blurb: 'Metered: bill per unit consumed against a usage meter.',
+    blurb: 'Charge for each unit used, counted by a meter.',
     icon: (
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="12" y1="20" x2="12" y2="10" />
-        <line x1="18" y1="20" x2="18" y2="4" />
-        <line x1="6" y1="20" x2="6" y2="16" />
-      </svg>
+      <Icon name="chart-column" />
     ),
   },
   {
     value: 'CREDIT',
     title: 'Credit pack',
-    blurb: 'One purchase grants a prepaid balance the app draws down per unit (e.g. lead packs).',
+    blurb: 'One purchase adds prepaid credits. Your software spends them per unit, such as one per lead.',
     icon: (
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="2" y="5" width="20" height="14" rx="2" />
-        <line x1="2" y1="10" x2="22" y2="10" />
-      </svg>
+      <Icon name="coins" />
     ),
   },
 ];
@@ -162,16 +156,20 @@ const KIND_CARDS: Array<{
 export function PlanCreateForm({
   action,
   meters,
+  plans,
   defaultCurrency,
   error,
 }: {
   action: (formData: FormData) => Promise<void>;
   meters: MeterOption[];
+  /** The product's plans, offered for "Can only be bought after". */
+  plans: ReadonlyArray<{ slug: string; name: string }>;
   /** The currency the form starts on: the Application's reporting currency. */
   defaultCurrency: string;
   error?: string;
 }): React.JSX.Element {
   const [kind, setKind] = React.useState<Kind>('SUBSCRIPTION');
+  const [requiresPlan, setRequiresPlan] = React.useState('');
   const [licenseKind, setLicenseKind] = React.useState<'PERPETUAL' | 'TIMED' | 'SEATS'>('PERPETUAL');
 
   const [amount, setAmount] = React.useState('');
@@ -287,7 +285,7 @@ export function PlanCreateForm({
 
       {/* Core fields */}
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Slug" required hint="URL-safe identifier, used by your app and SDK">
+        <Field label="Slug" required hint="The short name your code uses for this plan at checkout. Lowercase letters, digits, - and _. It cannot change later.">
           <input
             type="text"
             name="slug"
@@ -298,7 +296,7 @@ export function PlanCreateForm({
             className={`${inputCls} font-mono`}
           />
         </Field>
-        <Field label="Name" required hint="Shown to end-users at checkout.">
+        <Field label="Name" required hint="Shown to customers at checkout.">
           <input type="text" name="name" required placeholder="Pro" className={inputCls} />
         </Field>
         <Field
@@ -328,7 +326,7 @@ export function PlanCreateForm({
           <CurrencyInput name="currency" value={currency} onChange={setCurrency} required className={inputCls} />
         </Field>
         {kind !== 'CREDIT' && (
-          <Field label="Billing interval" hint={kind === 'LICENSE' ? 'Ignored for perpetual licenses.' : undefined}>
+          <Field label="Billing interval" hint={kind === 'LICENSE' ? 'Not used for a perpetual licence.' : undefined}>
             <select name="interval" defaultValue="MONTH" className={inputCls}>
               <option value="MONTH">Monthly</option>
               <option value="YEAR">Yearly</option>
@@ -341,15 +339,15 @@ export function PlanCreateForm({
       {kind === 'LICENSE' && (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 space-y-3">
           <div>
-            <p className="text-xs font-medium">License configuration</p>
+            <p className="text-xs font-medium">Licence</p>
             <p className="text-[11px] text-[var(--color-muted-fg)] mt-0.5">
-              On payment, a license key is auto-issued to the buyer. They (or their software)
-              verify with <code className="font-mono text-[10px]">POST /api/v1/licenses/verify</code>.
+              When the buyer pays, they get a licence key. Your software checks it
+              with <code className="font-mono text-[10px]">POST /api/v1/licenses/verify</code>.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-3">
-            <Field label="License kind">
-              <select
+            <Field label="Licence type">
+              <select ref={keepSelectDefault(licenseKind)}
                 name="licenseKind"
                 value={licenseKind}
                 onChange={(e) => setLicenseKind(e.currentTarget.value as typeof licenseKind)}
@@ -366,7 +364,7 @@ export function PlanCreateForm({
               </Field>
             )}
             {licenseKind === 'SEATS' && (
-              <Field label="Seats allowed" hint="Concurrent activations">
+              <Field label="Seats allowed" hint="Computers that can use the key at once">
                 <input type="number" name="licenseSeatsAllowed" min={1} placeholder="5" className={`${inputCls} font-mono`} />
               </Field>
             )}
@@ -378,24 +376,24 @@ export function PlanCreateForm({
       {kind === 'USAGE' && (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 space-y-3">
           <div>
-            <p className="text-xs font-medium">Usage configuration</p>
+            <p className="text-xs font-medium">Usage</p>
             <p className="text-[11px] text-[var(--color-muted-fg)] mt-0.5">
-              <span className="text-amber-700 dark:text-amber-400">Note:</span> records persist
-              locally + appear on invoices, but provider-side metered subscription wiring (Stripe)
-              is scaffolded, and invoice push lands in a follow-up.
+              <span className="text-amber-700 dark:text-amber-400">Note:</span> Rekey counts use and
+              enforces what the plan includes. It does not report usage to your payment provider, so
+              the provider charges only the base fee.
             </p>
           </div>
           {meters.length === 0 ? (
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              No usage meters defined yet. Create one on the <strong>Usage</strong> tab first, then
-              return here.
+              No meters yet. Add one under <strong>Developers, Meters</strong>, then come back
+              here.
             </p>
           ) : (
             <div className="grid grid-cols-2 gap-3">
               <Field
                 label="Meter"
                 required
-                hint="The plan counts use on this meter. How much is included, and what use past that costs in credits, is set on the plan's usage entitlement."
+                hint="The plan counts use on this meter. How much is included, and what use past that costs in credits, is set under What is included on this plan."
               >
                 <select name="meterSlug" required defaultValue="" className={`${inputCls} font-mono`}>
                   <option value="" disabled>Pick a meter…</option>
@@ -415,11 +413,11 @@ export function PlanCreateForm({
       {kind === 'CREDIT' && (
         <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 space-y-3">
           <div>
-            <p className="text-xs font-medium">Credit pack configuration</p>
+            <p className="text-xs font-medium">Credit pack</p>
             <p className="text-[11px] text-[var(--color-muted-fg)] mt-0.5">
-              On payment, the buyer&apos;s balance is topped up by the credits below. The app draws it
-              down via <code className="font-mono text-[10px]">POST /api/v1/credits/consume</code> (one
-              lead = one credit, say). <strong>Amount</strong> above is the price of the pack.
+              When the buyer pays, the credits below are added to their balance. Your software spends
+              them with <code className="font-mono text-[10px]">POST /api/v1/credits/consume</code>, for
+              example one credit per lead. <strong>Amount</strong> above is the price of the pack.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -430,148 +428,180 @@ export function PlanCreateForm({
         </div>
       )}
 
-      {/* Add-ons, bundle entitlements onto the plan at creation */}
-      <fieldset className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
-        <legend className="px-1 text-xs font-medium">Add-ons (optional)</legend>
-        <p className="text-[11px] text-[var(--color-muted-fg)] -mt-1">
-          Benefits granted on purchase: credits, usage caps, licenses, feature flags. A Subscription
-          can bundle any of these; they materialize onto the buyer (or their org) when it activates.
-        </p>
-
-        {ents.length > 0 && (
-          <ul className="flex flex-wrap gap-1.5">
-            {ents.map((e, i) => (
-              <li
-                key={i}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-surface-muted)] px-2 py-1 text-[11px]"
-              >
-                <span>{entDraftLabel(e)}</span>
-                <button
-                  type="button"
-                  onClick={() => setEnts((p) => p.filter((_, j) => j !== i))}
-                  className="text-[var(--color-faint-fg)] hover:text-red-500"
-                  aria-label={`Remove ${entDraftLabel(e)}`}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
+      <MoreOptions
+        form="plan-create"
+        summary="Priority, bought after, what is included"
+        mustOpen={ents.length > 0 || unadded !== null || requiresPlan !== '' || (error !== undefined && MORE_OPTIONS_ERRORS.has(error))}
+      >
+        {plans.length > 0 && (
+          <RequiredPlanField
+            id="plan-create-requires"
+            defaultValue={null}
+            plans={plans}
+            onChange={setRequiresPlan}
+            labelClass="block text-xs font-medium"
+            inputClass={`${inputCls} mt-1`}
+          />
         )}
-
-        <div className="space-y-2">
-          <select
-            value={eKind}
-            onChange={(e) => setEKind(e.currentTarget.value as EntKind)}
-            className={inputCls}
-            aria-label="Add-on kind"
-          >
-            <option value="CREDIT">Credits (granted per period)</option>
-            <option value="USAGE">Usage cap (included units / period)</option>
-            <option value="LICENSE">License (seats / perpetual / timed)</option>
-            <option value="FEATURE">Feature flag / limit</option>
-          </select>
-
-          {eKind === 'CREDIT' && (
-            <input
-              type="number"
-              min={1}
-              value={eQty}
-              onChange={(e) => setEQty(e.currentTarget.value)}
-              placeholder="Credits per period, e.g. 500"
-              className={`${inputCls} font-mono`}
-            />
-          )}
-          {eKind === 'USAGE' && (
-            <div className="grid grid-cols-2 gap-2">
+          {(kind === 'SUBSCRIPTION' || kind === 'USAGE') && (
+            <Field
+              label="Priority"
+              hint="When a customer holds more than one plan with a priority, only the one with the highest number applies. Leave it empty for an add-on, which always applies on top. No two plans can share a number."
+            >
               <input
-                type="text"
-                value={eKey}
-                onChange={(e) => setEKey(e.currentTarget.value)}
-                placeholder="meter slug, e.g. api_calls"
+                type="number"
+                name="priority"
+                min={0}
+                max={1000000}
+                step={1}
+                placeholder="None"
                 className={`${inputCls} font-mono`}
               />
+            </Field>
+          )}
+        {/* What is included: items bundled onto the plan at creation */}
+        <fieldset className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
+          <legend className="px-1 text-xs font-medium">What is included (optional)</legend>
+          <p className="text-[11px] text-[var(--color-muted-fg)] -mt-1">
+            What else the buyer gets with this plan: credits, usage limits, licences or features. The
+            buyer, or their team account, gets them when the plan starts.
+          </p>
+
+          {ents.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {ents.map((e, i) => (
+                <li
+                  key={i}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-surface-muted)] px-2 py-1 text-[11px]"
+                >
+                  <span>{entDraftLabel(e)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setEnts((p) => p.filter((_, j) => j !== i))}
+                    className="text-[var(--color-faint-fg)] hover:text-red-500"
+                    aria-label={`Remove ${entDraftLabel(e)}`}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="space-y-2">
+            <select ref={keepSelectDefault(eKind)}
+              value={eKind}
+              onChange={(e) => setEKind(e.currentTarget.value as EntKind)}
+              className={inputCls}
+              aria-label="Kind of item"
+            >
+              <option value="CREDIT">Credits (granted each billing period)</option>
+              <option value="USAGE">Usage allowance (units included each month)</option>
+              <option value="LICENSE">Licence</option>
+              <option value="FEATURE">Feature (on or off, a number or text)</option>
+            </select>
+
+            {eKind === 'CREDIT' && (
               <input
                 type="number"
                 min={1}
                 value={eQty}
                 onChange={(e) => setEQty(e.currentTarget.value)}
-                placeholder="included / period, e.g. 10000"
+                placeholder="Credits per billing period, e.g. 500"
                 className={`${inputCls} font-mono`}
               />
-            </div>
-          )}
-          {eKind === 'LICENSE' && (
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={eLicenseKind}
-                onChange={(e) => setELicenseKind(e.currentTarget.value as 'PERPETUAL' | 'TIMED' | 'SEATS')}
-                className={inputCls}
-              >
-                <option value="SEATS">Seats</option>
-                <option value="PERPETUAL">Perpetual</option>
-                <option value="TIMED">Timed</option>
-              </select>
-              {eLicenseKind === 'SEATS' && (
+            )}
+            {eKind === 'USAGE' && (
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={eKey}
+                  onChange={(e) => setEKey(e.currentTarget.value)}
+                  placeholder="meter, e.g. api_calls"
+                  className={`${inputCls} font-mono`}
+                />
                 <input
                   type="number"
                   min={1}
                   value={eQty}
                   onChange={(e) => setEQty(e.currentTarget.value)}
-                  placeholder="seats, e.g. 5"
+                  placeholder="Included units per month, e.g. 10000"
                   className={`${inputCls} font-mono`}
                 />
-              )}
-            </div>
-          )}
-          {eKind === 'FEATURE' && (
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                type="text"
-                value={eKey}
-                onChange={(e) => setEKey(e.currentTarget.value)}
-                placeholder="key, e.g. advanced_reporting"
-                className={`${inputCls} font-mono`}
-              />
-              <select
-                value={eValueType}
-                onChange={(e) => setEValueType(e.currentTarget.value as 'BOOL' | 'INT' | 'STRING')}
-                className={inputCls}
-              >
-                <option value="BOOL">Boolean</option>
-                <option value="INT">Number</option>
-                <option value="STRING">String</option>
-              </select>
-              <input
-                type="text"
-                value={eValue}
-                onChange={(e) => setEValue(e.currentTarget.value)}
-                placeholder="true / 50 / pro"
-                className={`${inputCls} font-mono`}
-              />
-            </div>
-          )}
+              </div>
+            )}
+            {eKind === 'LICENSE' && (
+              <div className="grid grid-cols-2 gap-2">
+                <select ref={keepSelectDefault(eLicenseKind)}
+                  value={eLicenseKind}
+                  onChange={(e) => setELicenseKind(e.currentTarget.value as 'PERPETUAL' | 'TIMED' | 'SEATS')}
+                  className={inputCls}
+                >
+                  <option value="SEATS">Seats</option>
+                  <option value="PERPETUAL">Perpetual</option>
+                  <option value="TIMED">Timed</option>
+                </select>
+                {eLicenseKind === 'SEATS' && (
+                  <input
+                    type="number"
+                    min={1}
+                    value={eQty}
+                    onChange={(e) => setEQty(e.currentTarget.value)}
+                    placeholder="seats, e.g. 5"
+                    className={`${inputCls} font-mono`}
+                  />
+                )}
+              </div>
+            )}
+            {eKind === 'FEATURE' && (
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={eKey}
+                  onChange={(e) => setEKey(e.currentTarget.value)}
+                  placeholder="key, e.g. advanced_reporting"
+                  className={`${inputCls} font-mono`}
+                />
+                <select ref={keepSelectDefault(eValueType)}
+                  value={eValueType}
+                  onChange={(e) => setEValueType(e.currentTarget.value as 'BOOL' | 'INT' | 'STRING')}
+                  className={inputCls}
+                >
+                  <option value="BOOL">On or off</option>
+                  <option value="INT">Number</option>
+                  <option value="STRING">Text</option>
+                </select>
+                <input
+                  type="text"
+                  value={eValue}
+                  onChange={(e) => setEValue(e.currentTarget.value)}
+                  placeholder="true / 50 / pro"
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+            )}
 
-          <button
-            type="button"
-            onClick={addEnt}
-            className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-surface-muted)]"
-          >
-            + Add add-on
-          </button>
+            <button
+              type="button"
+              onClick={addEnt}
+              className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-surface-muted)]"
+            >
+              + Add item
+            </button>
 
-          {unadded && (
-            <Banner tone="warning">
-              There is a {unadded} in the fields above that has not been added to this plan yet.
-              Press <strong>+ Add add-on</strong> to include it, or clear those fields to leave it
-              out. The plan was not created.
-            </Banner>
-          )}
-        </div>
+            {unadded && (
+              <Banner tone="warning">
+                There is a {unadded} in the fields above that has not been added to this plan yet.
+                Press <strong>+ Add item</strong> to include it, or clear those fields to leave it
+                out. The plan was not created.
+              </Banner>
+            )}
+          </div>
 
-        {/* Serialized for the server action, applied (one PUT each) after create. */}
-        <input type="hidden" name="entitlements" value={JSON.stringify(ents)} />
-      </fieldset>
+          {/* Serialized for the server action, applied (one PUT each) after create. */}
+          <input type="hidden" name="entitlements" value={JSON.stringify(ents)} />
+        </fieldset>
+      </MoreOptions>
 
       <SubmitButton
         pendingLabel="Creating plan…"

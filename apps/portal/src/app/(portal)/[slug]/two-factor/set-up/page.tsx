@@ -24,8 +24,8 @@ export default async function TwoFactorSetUpPage({
   const appName = config.branding.displayName || config.name;
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Set up two-factor authentication</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Set up two-factor</h1>
       <p className="text-sm text-[var(--color-muted-fg)]">
         {appName} asks for a code from an authenticator app each time you sign in, to keep your account safe. Set it
         up now to continue to your account. You need an authenticator app on your phone or computer.

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import { redirect } from 'next/navigation';
 import { errorQuery, readErrorFlash, api, PanelApiError, getApplication } from '@/lib/api';
 import type { Page } from '@/lib/paginate';
@@ -73,7 +74,7 @@ async function deleteMeter(applicationId: string, slug: string): Promise<void> {
 
 const ERR: Record<string, string> = {
   missing: 'Slug, name, and unit are all required.',
-  USAGE_METER_SLUG_TAKEN: 'A meter with that slug already exists in this application.',
+  USAGE_METER_SLUG_TAKEN: 'A meter with that slug already exists in this product.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can add meters.',
 };
 
@@ -101,7 +102,7 @@ export default async function UsagePage({
       <div className="space-y-5">
         <SectionHeader
           title="Meters"
-          description="Usage meters define what you charge for. Create a meter, then reference it in a usage-based plan."
+          description="A meter counts one thing your customers use, such as API calls. A usage plan charges by a meter."
         />
         <BillingDisabledState applicationId={id} />
       </div>
@@ -122,8 +123,8 @@ export default async function UsagePage({
         count={`(${meters.length})`}
         description={
           <>
-            What you charge for. Create a meter, then reference it in a usage-based plan. Your
-            backend records consumption via{' '}
+            A meter counts one thing your customers use, such as API calls. A usage plan charges
+            by a meter. Your server reports use with{' '}
             <code className="font-mono text-xs">POST /api/v1/usage/record</code>.
           </>
         }
@@ -131,7 +132,7 @@ export default async function UsagePage({
           <Modal
             modalKey="newMeter"
             title="Add a usage meter"
-            description="Slug is the stable identifier your code reports against. Unit is a free-form label (calls, MB, minutes), shown back to operators in dashboards but not enforced."
+            description="The slug is the name your code reports usage against. The unit is a label only (calls, MB, minutes). None of the three can be changed later."
             trigger="+ New meter"
           >
             <ActionForm action={createMeter.bind(null, id)} className="space-y-3">
@@ -140,14 +141,14 @@ export default async function UsagePage({
                   <ApiErrorText code={error} detail={errorDetail} fix={errorFix} map={ERR} />
                 </Banner>
               )}
-              <Field label="Slug" hint="URL-safe identifier: what your SDK calls report against.">
+              <Field label="Slug" hint="Lowercase letters, digits, - and _. Your code reports usage against it.">
                 <input
                   type="text" name="slug" required autoFocus placeholder="api_calls"
                   pattern="^[a-z0-9](?:[a-z0-9_\-]{0,38}[a-z0-9])?$"
                   className={`${inputCls} font-mono`}
                 />
               </Field>
-              <Field label="Name" hint="Human label, shown in operator dashboards.">
+              <Field label="Name" hint="A readable name, such as API calls.">
                 <input type="text" name="name" required placeholder="API calls" className={inputCls} />
               </Field>
               <Field label="Unit" hint="Free-form: calls, MB, seats, minutes, or anything that reads naturally.">
@@ -161,13 +162,14 @@ export default async function UsagePage({
 
       {meters.length === 0 ? (
         <EmptyState
+          icon={<Icon name="activity" size={24} />}
           title="No meters yet"
           description={
             <>
-              Define a meter like “API calls” or “storage (GB)” before building a usage-based plan.
-              Your backend reports consumption via{' '}
-              <code className="font-mono">POST /api/v1/usage/record</code> with the meter slug + a
-              quantity.
+              Add a meter such as “API calls” or “storage (GB)” before you create a usage plan.
+              Your server reports use with{' '}
+              <code className="font-mono">POST /api/v1/usage/record</code>, sending the meter slug and
+              a quantity.
             </>
           }
           action={<EmptyStateCreate modalKey="newMeter">New meter</EmptyStateCreate>}
@@ -206,15 +208,15 @@ export default async function UsagePage({
                   <div className="flex items-center justify-end gap-3">
                     <ActionForm action={setMeterActive.bind(null, id, m.slug, !m.active)} className="inline">
                       <SubmitButton
-                        pendingLabel={m.active ? 'Disabling…' : 'Enabling…'}
+                        pendingLabel={m.active ? 'Turning off…' : 'Turning on…'}
                         className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
                       >
-                        {m.active ? 'Disable' : 'Enable'}
+                        {m.active ? 'Turn off' : 'Turn on'}
                       </SubmitButton>
                     </ActionForm>
                     <ActionForm action={deleteMeter.bind(null, id, m.slug)} className="inline">
                       <ConfirmButton title="Delete usage meter?"
-                        confirm={`Delete meter "${m.slug}"? All recorded usage events for this meter will be deleted too. To preserve history, Disable instead.`}
+                        confirm={`Delete meter "${m.slug}"? All usage recorded on it is deleted too, and this cannot be undone. To stop new usage and keep the history, turn it off instead.`}
                       >
                         Delete
                       </ConfirmButton>

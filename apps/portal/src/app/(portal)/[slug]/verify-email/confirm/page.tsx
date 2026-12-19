@@ -32,8 +32,8 @@ export default async function ConfirmEmailPage({
 
   if (sp.done === '1') {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Email address confirmed</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Email address confirmed</h1>
         <Banner tone="success">{EMAIL_CONFIRMED_COPY}</Banner>
         <Link
           href={`/${slug}/login`}
@@ -48,8 +48,8 @@ export default async function ConfirmEmailPage({
   const waiting = !error && !resendError && sp.resend !== 'sent' ? await getVerifyEmailLink() : null;
   if (waiting) {
     return (
-      <div className="mx-auto max-w-sm space-y-5 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">Confirm your email address</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">Confirm your email address</h1>
         <p className="text-sm text-[var(--color-muted-fg)]">Finish confirming your email address with one click.</p>
         <form action={confirmEmailAction.bind(null, slug)}>
           <SubmitButton pendingLabel="Confirming…" className="w-full">
@@ -61,8 +61,8 @@ export default async function ConfirmEmailPage({
   }
 
   return (
-    <div className="mx-auto max-w-sm space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Confirm your email address</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">Confirm your email address</h1>
       {sp.resend === 'sent' ? (
         <Banner tone="success">{VERIFICATION_SENT_COPY}</Banner>
       ) : resendError ? (
@@ -74,7 +74,7 @@ export default async function ConfirmEmailPage({
       )}
       {sp.resend !== 'sent' && <ResendVerificationForm slug={slug} from="link" />}
       <p className="text-sm text-[var(--color-muted-fg)]">
-        <Link href={`/${slug}/login`} className="underline hover:text-[var(--color-fg)]">
+        <Link href={`/${slug}/login`} className="portal-link">
           Back to sign in
         </Link>
       </p>

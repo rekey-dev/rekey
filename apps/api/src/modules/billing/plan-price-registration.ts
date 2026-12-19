@@ -13,6 +13,7 @@ import { RekeyError } from '../../lib/error.js';
 import type { BillingProviderName } from './credentials.service.js';
 import { hasAnyRegistration, providerRegistration } from './priced-plan.js';
 import type { BillingProvider, PricedPlan } from './providers/types.js';
+import { getModule } from './providers/registry.js';
 
 const CLAIM_POLL_MS = 250;
 const CLAIM_WAIT_MS = 5_000;
@@ -32,6 +33,21 @@ function notReady(plan: PricedPlan, reason: string): RekeyError {
     message: `The ${plan.currency.toUpperCase()} price of plan "${plan.slug}" ${reason}.`,
     fix: 'Try the checkout again in a few seconds. Nothing was charged and no checkout was opened.',
   });
+}
+
+/** The registrations other than this provider's, so a stale one is not handed back to it. */
+function withoutRegistration(metadata: Prisma.JsonValue, providerName: BillingProviderName): Prisma.JsonValue {
+  if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) return metadata;
+  const { [providerName]: _stale, ...others } = metadata;
+  return others;
+}
+
+async function credentialsMode(applicationId: string, providerName: BillingProviderName): Promise<'test' | 'live'> {
+  const credentials = await prisma.billingCredentials.findUnique({
+    where: { applicationId_provider: { applicationId, provider: providerName } },
+    select: { mode: true },
+  });
+  return credentials?.mode === 'live' ? 'live' : 'test';
 }
 
 /**
@@ -58,7 +74,7 @@ async function assertRegisteredInCurrentMode(
     statusCode: 409,
     code: 'BILLING_PLAN_PRICE_MODE_MISMATCH',
     message: `The ${currency} price of plan "${plan.slug}" was registered with ${registered} credentials, and ${providerName} is now in ${current} mode.`,
-    fix: `Remove the ${currency} price and add it again (Panel → Application → Plans → Edit, or DELETE then PUT /api/v1/tenant/applications/:id/plans/${plan.slug}/prices/${currency}) so it is registered with the ${current} credentials.`,
+    fix: `Remove the ${currency} price and add it again (Panel → your product → Products and pricing → Plans → Edit, or DELETE then PUT /api/v1/tenant/applications/:id/plans/${plan.slug}/prices/${currency}) so it is registered with the ${current} credentials.`,
   });
 }
 
@@ -82,8 +98,18 @@ export async function ensurePlanPriceRegistered(args: {
   const { plan, providerName } = args;
   const planPriceId = plan.planPriceId;
   // The default price registers where it always has: Stripe when the plan is
-  // created, PayPal and Razorpay inside their own checkout call.
-  if (planPriceId === null || plan.isDefaultPrice) return plan;
+  // created, PayPal and Razorpay inside their own checkout call. A provider
+  // that registers every price (Dodo Payments) registers it here too.
+  const everyPrice = getModule(providerName)?.capabilities.registersEveryPrice === true;
+  if (planPriceId === null || (plan.isDefaultPrice && !everyPrice)) return plan;
+
+  // A provider that registers every price owns the registration outright, so
+  // one made in the other payment mode is replaced rather than refused: the
+  // operator cannot remove a plan's default price to re-add it.
+  const currentMode = everyPrice ? await credentialsMode(plan.applicationId, providerName) : null;
+  const usable = (registration: Prisma.JsonValue): boolean =>
+    registeredId({ registration }, providerName) !== undefined &&
+    (currentMode === null || providerRegistration({ registration }, providerName).mode === currentMode);
 
   const read = async () => {
     const row = await prisma.planPrice.findUnique({
@@ -99,7 +125,7 @@ export async function ensurePlanPriceRegistered(args: {
   let stored: Prisma.JsonValue;
   for (;;) {
     const seen = await read();
-    if (registeredId({ registration: seen.metadata }, providerName) !== undefined) {
+    if (usable(seen.metadata)) {
       await assertRegisteredInCurrentMode(plan, providerName, seen.metadata);
       return { ...plan, registration: seen.metadata };
     }
@@ -121,8 +147,8 @@ export async function ensurePlanPriceRegistered(args: {
       // Read again now that the row is ours: another checkout may have
       // registered and released it between the read above and the claim.
       const held = await read();
-      if (registeredId({ registration: held.metadata }, providerName) === undefined) {
-        stored = held.metadata;
+      if (!usable(held.metadata)) {
+        stored = withoutRegistration(held.metadata, providerName);
         break;
       }
       await prisma.planPrice.update({ where: { id: planPriceId }, data: { registrationStatus: 'REGISTERED' } });

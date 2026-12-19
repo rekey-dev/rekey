@@ -30,7 +30,9 @@ import {
   verifyOperatorMcpAccessToken,
   type OperatorMcpAccessClaims,
 } from '../../lib/operator-mcp-jwt.js';
-import type { TenantRole } from '@prisma/client';
+import type { TenantMembershipKind, TenantRole } from '@prisma/client';
+import { supportPortalOnly } from '../../lib/support-membership.js';
+import { lockMembershipOf } from '../tenant-workspaces/membership-lock.js';
 
 /** Read access across the operator's workspace. Always granted. */
 export const OPERATOR_MCP_READ_SCOPE = 'mcp:operator:read';
@@ -101,6 +103,20 @@ export class OAuthError extends Error {
     super(errorDescription);
     this.name = 'OAuthError';
   }
+}
+
+/**
+ * What the token endpoint answers when the membership a code or refresh token
+ * stands for is a support agent's. `invalid_grant` because that is the only
+ * RFC 6749 code that fits, and it makes a client stop retrying; the Rekey
+ * code is in the description, where the person reading the client's error
+ * will find it.
+ */
+function supportAgentGrantRefused(): OAuthError {
+  return new OAuthError(
+    'invalid_grant',
+    'SUPPORT_PORTAL_ONLY: this account is a support agent in that workspace. It works in the support portal only, and cannot connect an MCP client.',
+  );
 }
 
 function sha256Hex(input: string): string {
@@ -274,19 +290,28 @@ export const operatorMcpOAuthService = {
   },
 
   /**
-   * The operator's role in a workspace, or null if they aren't a member.
+   * The operator's role and kind in a workspace, or null if they aren't a member.
    *
    * This is the ONLY identity check the grant path makes: the panel has
    * already authenticated the operator (full login, MFA + lockout) and
    * `requireTenantSession` proved who they are; here we confirm they actually
    * belong to the workspace they're consenting for. Re-read live so a revoked
    * membership can't be consented to.
+   *
+   * The kind is returned because the workspace consented for need not be the
+   * session's: the session middleware has only looked at the ACTIVE
+   * membership, and an operator who is a member of one workspace may be a
+   * support agent in the one they picked. The caller refuses that.
    */
-  async memberRole(tenantUserId: string, tenantId: string): Promise<TenantRole | null> {
+  async memberRole(
+    tenantUserId: string,
+    tenantId: string,
+  ): Promise<{ role: TenantRole; kind: TenantMembershipKind } | null> {
     const membership = await prisma.tenantMembership.findUnique({
       where: { tenantUserId_tenantId: { tenantUserId, tenantId } },
+      select: { role: true, kind: true },
     });
-    return membership?.role ?? null;
+    return membership;
   },
 
   /**
@@ -310,6 +335,11 @@ export const operatorMcpOAuthService = {
   }): Promise<string> {
     const raw = randomBytes(32).toString('base64url');
     await prisma.$transaction(async (tx) => {
+      // The consent route refused a portal-only membership already; asked
+      // again under the membership's lock, which a conversion to SUPPORT
+      // holds while it deletes unspent codes, so no code slips in behind it.
+      const membership = await lockMembershipOf(tx, args.tenantUserId, args.tenantId);
+      if (membership?.kind === 'SUPPORT') throw supportPortalOnly();
       assertBasisHolds(args.basis, await lockOperatorCredentials(tx, args.tenantUserId));
       await tx.tenantOAuthAuthCode.create({
         data: {
@@ -388,6 +418,9 @@ export const operatorMcpOAuthService = {
         'Operator is no longer a member of the workspace this code was minted for.',
       );
     }
+    // Consent refuses a support agent, so this is someone converted in the
+    // seconds between consenting and the exchange. No token is issued.
+    if (membership.kind === 'SUPPORT') throw supportAgentGrantRefused();
     const issued = await this.issueTokens({
       tenantUserId: row!.tenantUserId,
       tenantId: row!.tenantId,
@@ -498,6 +531,14 @@ export const operatorMcpOAuthService = {
         'Operator is no longer a member of the workspace this token was issued for.',
       );
     }
+    // Converting a member to a support agent revokes their MCP grants, so a
+    // live refresh token for one is not expected here. If one is presented
+    // all the same, the grant ends now instead of minting an access token the
+    // MCP endpoint would refuse.
+    if (membership.kind === 'SUPPORT') {
+      await this.revokeRefreshFamily(row!);
+      throw supportAgentGrantRefused();
+    }
     const issued = await this.issueTokens({
       tenantUserId: row!.tenantUserId,
       tenantId: row!.tenantId,
@@ -552,6 +593,11 @@ export const operatorMcpOAuthService = {
     const rawRefresh = randomBytes(32).toString('base64url');
     const { grant } = args;
     const written = await prisma.$transaction(async (tx) => {
+      // Code exchange and refresh both checked the kind before; asked again
+      // under the membership's lock, which a conversion to SUPPORT holds
+      // while it revokes refresh tokens, so none is written behind it.
+      const membership = await lockMembershipOf(tx, args.tenantUserId, args.tenantId);
+      if (membership?.kind === 'SUPPORT') throw supportAgentGrantRefused();
       const account = await lockOperatorCredentials(tx, args.tenantUserId);
       if ('basis' in grant) {
         assertBasisHolds(grant.basis, account);

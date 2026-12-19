@@ -173,6 +173,8 @@ describe('credentialSchema-driven validation (P3)', () => {
     stripe: { apiKey: 'sk_test_abc123', webhookSecret: 'whsec_abc123' },
     razorpay: { keyId: 'rzp_test_abc123', keySecret: 'secret_abc', webhookSecret: 'wh_secret' },
     paypal: { clientId: 'client_abc123', clientSecret: 'secret_abc123', webhookId: 'wh_id_123' },
+    tebex: { projectId: '1000001', privateKey: 'private_abc', publicToken: 'abcd-efgh123', webhookSecret: 'wh_secret' },
+    dodo: { apiKey: 'dodo_api_key_abc', webhookSecret: 'whsec_ZG9kby1yZWdpc3RyeS1zaWduaW5nLWtleS0wMQ==' },
     external: { webhookSecret: 'a-signing-secret-of-at-least-32-characters' },
   };
 
@@ -294,7 +296,8 @@ describe('discovery projection (P4)', () => {
           // The panel hides routing fields and the checkout copy for a module
           // that cannot host one.
           'checkout',
-          'discounts',
+          // Tebex takes no Rekey coupon and has no embedded checkout, so it declares neither.
+          ...(name === 'tebex' || name === 'dodo' ? [] : ['discounts']),
           'oneTime',
           'onlineVerify',
           'periodRotationEvents',
@@ -305,7 +308,7 @@ describe('discovery projection (P4)', () => {
           ...(name === 'external' ? [] : ['refunds']),
           // Which providers the Rekey checkout page can take payment through,
           // so the panel's Checkout page setting can say so per provider.
-          ...(name === 'external' ? [] : ['embeddedCheckout']),
+          ...(name === 'external' || name === 'tebex' || name === 'dodo' ? [] : ['embeddedCheckout']),
           'trials',
         ].sort(),
       );

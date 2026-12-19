@@ -79,10 +79,12 @@ There is no `maxDevices` setting on the Application. The cap is the
 ```
 
 It resolves through the ordinary entitlement union — the MAX across the
-end-user's active subscriptions, with the Application's default plan supplying
+end-user's active subscriptions (of plans that carry a `priority`, only the
+highest one held; see [billing-architecture.md](billing-architecture.md)), with the Application's default plan supplying
 the free tier — so a plan upgrade raises the cap without anyone touching a
 device row, and a downgrade lowers it for the *next* device rather than evicting
-one. An end-user whose plans grant no `max_devices` feature is uncapped, which
+one, unless the Application says otherwise (see
+[Devices over a lowered limit](#devices-over-a-lowered-limit)). An end-user whose plans grant no `max_devices` feature is uncapped, which
 is also what every Application sees until it configures one: adding devices to
 Rekey changed nothing for a deployment that has not asked for a limit. A value
 of `0` is honoured literally: no new device is admitted, while devices that
@@ -113,6 +115,68 @@ portal, and the portal signs users in without a device. That portal session
 holds no slot, and the API honours it only on requests that carry the secret, so it
 reaches nothing but the portal. Without the secret, build the release into
 your backend.
+
+## Selling extra devices
+
+A customer holding several plans gets the **highest** `max_devices` among
+them, never the sum. So an add-on plan granting `max_devices` 1 adds nothing to
+a base plan that already grants 1: the customer still has one device.
+
+Sell extra devices as steps instead, each step a plan that can only be bought
+after the one before it (`requiresPlan`, or "Can only be bought after" on the
+plan in the panel):
+
+| Plan | `max_devices` | Price | `requiresPlan` |
+|---|---|---|---|
+| `pc_1` "Extra PC" base | 1 | your base price | none |
+| `pc_2` | 2 | 4.99 | `pc_1` |
+| `pc_3` | 3 | 4.99 | `pc_2` |
+| `pc_4` | 4 | 4.99 | `pc_3` |
+| `pc_5` | 5 | 4.99 | `pc_4` |
+
+Put `max_devices` on the Application's default plan too (1, or whatever a
+customer gets without buying): otherwise a customer whose only step is
+refunded or canceled has no limit at all.
+
+Each step is priced at one step, and five devices cost the base price plus four
+steps, because checkout refuses `pc_5` with `BILLING_REQUIRED_PLAN_NOT_HELD` (409)
+until the customer currently holds `pc_4`, and so on down. "Holds" is the rule
+entitlement resolution uses: an ACTIVE, TRIALING or PAST_DUE purchase that has
+not been canceled or expired, and, for a plan given for a set time, whose
+time has not run out. A paid one-time purchase holds.
+On an org-billed Application the requirement is checked for the same subject
+the purchase is for: the organization, or the customer alone.
+
+Without `requiresPlan`, four plans granting 2, 3, 4 and 5 at 4.99 each sell five
+devices for 4.99. The Plans list warns on each plan a customer can take without
+paying for a cheaper step first (`ladderWarnings` on
+`GET /api/v1/tenant/applications/:id/plans`). Plans are compared in every
+currency both are priced in, and the warning names a currency where the larger
+step's lowest price is no higher than the smaller step's. It clears when the chain is set or the plan costs more than
+every cheaper step in every currency they share. The warning covers plans with
+no rank; a ranked plan is a tier, not a step, and is left out. It never blocks
+a save.
+
+Archiving a step is allowed, but a plan that requires it can then be bought
+only by customers who already hold the archived step. The Plans list warns on
+that plan too. The Application's default plan, which every signed-in customer
+gets, cannot have a requirement, and a plan that has one cannot be made the
+default: either save is refused with `DEFAULT_PLAN_HAS_REQUIREMENT` (409).
+
+`requiresPlan` gates checkout and the self-serve free tier
+(`POST /api/v1/billing/subscribe`) only. An operator grant, an import or an external
+billing system can give anyone any plan.
+
+**Refunding a middle step.** A step is a one-time purchase, so a refund that
+settles its payment in full ends it: the customer stops holding that step, its
+licence is revoked, and they can no longer buy a step that requires it. They
+keep the highest `max_devices` among the steps they still hold, so a full
+refund of `pc_3` for someone holding `pc_2`, `pc_3` and `pc_4` leaves them at 4.
+Steps already bought stay: the requirement is checked when a step is bought,
+not afterwards. A partial refund or a chargeback ends nothing; to take the step
+back then, cancel that purchase by hand
+(`POST /api/v1/tenant/applications/:id/end-users/:euid/subscriptions/:subId/cancel`
+with `{"atPeriodEnd": false}`). See [billing.md](billing.md#refunds).
 
 ## Binding a session to a device
 
@@ -217,8 +281,41 @@ revoked session), and only those: the user's sessions on other devices keep
 working without a refresh. An offline verifier cannot see a release, so a
 locally verified token stays valid until it expires. It is idempotent. A blocked device is
 not its owner's to release. `data.releasedBy` on the webhook and the
-security-events trail say who asked: `end_user`, `operator`, or `server`
-for the secret-key route.
+security-events trail say who asked: `end_user`, `operator`, `server`
+for the secret-key route, or `system` when Rekey released a device over a
+lowered limit.
+
+### Devices over a lowered limit
+
+When the only plan that granted `max_devices` is refunded in full or canceled,
+the customer has no limit at all, unless the Application's default plan sets
+one: no `max_devices` means uncapped. Put `max_devices` on the default plan to
+keep a floor.
+
+`max_devices` only refuses a new device. An end-user who registered five and
+then moved to a plan that allows two still holds five, and by default
+(`authConfig.deviceOverLimit: keep`) all five stay signed in. Set it to
+`release_oldest` or `release_newest` (panel: Methods, Verification &
+sessions, Devices over the limit) and Rekey releases the surplus itself.
+
+| Value | What is released |
+|---|---|
+| `keep` | Nothing. New devices are refused until the end-user is back under the limit. |
+| `release_oldest` | The devices first used longest ago, until the count meets the limit. |
+| `release_newest` | The devices first used most recently. |
+
+The order is by `firstSeenAt`, which a sign-in does not move, so the device
+that happens to ask has no say in which ones go. It runs the next time any of
+the end-user's devices signs in or refreshes, whatever lowered the limit: a
+downgrade, an edited plan, a subscription that ended where the default plan
+sets a lower `max_devices` (with no default limit the end-user is uncapped
+and nothing is released). Until then nothing
+changes, so a user with no active device keeps their rows as they are. Only a
+sign-in or refresh that carries a `device` triggers it, so it holds for an
+Application whose `deviceBinding` is `required`. Each
+release is an ordinary one: the sessions on that device end, and
+`device.released` goes out with `releasedBy: system`. A released device that
+asks again gets `DEVICE_LIMIT_REACHED` like any other device over the limit.
 
 ### Keeping release with your support team
 
@@ -227,7 +324,7 @@ for the secret-key route.
 `DELETE /api/v1/users/me/devices/:id` from a publishable key answers `403
 DEVICE_SELF_RELEASE_DISABLED`, whatever the device id, so the refusal says
 nothing about which devices exist. A user at the limit then asks your support
-team, who release the device under End-users, or your backend releases it
+team, who release the device under Customers, or your backend releases it
 with a secret key. Both of those, and the same `/users/me` call made with a
 secret key, keep working. The end-user can still list their devices, so they
 can tell support which one to free. `DEVICE_LIMIT_REACHED` carries
@@ -321,7 +418,7 @@ closed by design, is deliberately not applied to these routes.
 | Event | When |
 |---|---|
 | `device.registered` | A new fingerprint was registered at sign-in or refresh, or a released device came back (`data.reactivated`). A sign-in from an already-active device emits nothing; licence verification registers nothing. |
-| `device.released` | The end-user, an operator or your backend gave the slot back. `data.sessionsRevoked` says how many sessions ended with it; `data.releasedBy` is `end_user`, `operator` or `server`. |
+| `device.released` | The end-user, an operator or your backend gave the slot back. `data.sessionsRevoked` says how many sessions ended with it; `data.releasedBy` is `end_user`, `operator`, `server`, or `system` for a device Rekey released over a lowered limit. |
 | `device.blocked` | An operator blocked the device; its sessions were revoked. |
 | `device.unblocked` | An operator lifted the block. The device is RELEASED. |
 | `device.limit_reached` | A new device was refused. `data.devices` lists the active devices filling the cap. |

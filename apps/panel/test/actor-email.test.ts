@@ -49,11 +49,11 @@ describe('actorLabel, on one end-user\'s tabs', () => {
   });
 
   it('falls back to the operator id rather than a bare "operator"', () => {
-    expect(actorLabel({ actorType: 'operator', actorId: 'op1', actorEmail: null }, me)).toBe('operator op1');
+    expect(actorLabel({ actorType: 'operator', actorId: 'op1', actorEmail: null }, me)).toBe('team member op1');
   });
 
   it('calls the subject "this user", and another end-user by email', () => {
-    expect(actorLabel({ actorType: 'end_user', actorId: me, actorEmail: 'me@example.com' }, me)).toBe('this user');
+    expect(actorLabel({ actorType: 'end_user', actorId: me, actorEmail: 'me@example.com' }, me)).toBe('this customer');
     expect(actorLabel({ actorType: 'end_user', actorId: 'eu2', actorEmail: 'two@example.com' }, me)).toBe(
       'two@example.com',
     );

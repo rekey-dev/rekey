@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }): React.JSX.Element {
   return (
     <html lang="en">
-      <body className="min-h-screen text-[var(--color-fg)]">{children}</body>
+      <body className="min-h-screen bg-[var(--color-bg)] text-[var(--color-fg)]">{children}</body>
     </html>
   );
 }

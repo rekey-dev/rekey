@@ -82,6 +82,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   stripe: 'Stripe',
   paypal: 'PayPal',
   razorpay: 'Razorpay',
+  tebex: 'Tebex',
+  dodo: 'Dodo Payments',
 };
 
 function capitalize(name: string): string {

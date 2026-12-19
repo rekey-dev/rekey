@@ -167,6 +167,8 @@ In a browser, `client.validateCoupon(accessToken, input)` from
 `@rekey.dev/react` makes the same call, and `<CouponQuote quote={quote} />`
 renders the result ([react-components.md](react-components.md#couponquote)).
 
+The quote also carries `requirement`: the plan's `requiresPlan` and whether this buyer, or the `organizationId` sent, holds it (`met`), judged by the function checkout uses. It is null for a plan with no requirement. A quote is given either way; checkout refuses `met: false` with `BILLING_REQUIRED_PLAN_NOT_HELD`.
+
 `POST /api/v1/billing/coupons/validate` takes an Application key — **publishable or secret** — plus the user JWT (the JWT is what lets per-user limits be enforced). It accepts the publishable key for exactly the same reason `POST /billing/checkout` does: a pricing page applying a coupon runs in the browser.
 
 The quote is made at the price the checkout would charge for this buyer, so send the same `country`, `currency`, `onUnavailableCurrency`, `provider` and `organizationId` the checkout will send. Left out, `onUnavailableCurrency` is the Application's default here as it is at checkout. The response is:

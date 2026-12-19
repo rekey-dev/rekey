@@ -24,7 +24,7 @@ import { assertPortalDomainClaimable, normalisePortalDomain } from './portal-dom
 import { emailService, lockEmailCoupling } from '../email/email.service.js';
 import { organizationRolesService } from '../organization-roles/organization-roles.service.js';
 import { generatePublicKey } from '../../lib/keys.js';
-import { assertNominatableFreePlan } from '../billing/free-plan.js';
+import { assertDefaultPlanHasNoRequirement, assertNominatableFreePlan } from '../billing/free-plan.js';
 import { recordBillingSettingsChanges } from '../billing/billing-settings-events.js';
 import { assertProductionAppQuota } from '../../lib/tenant-limits.js';
 import {
@@ -33,9 +33,11 @@ import {
   type AuthConfig,
   type BillingConfig,
   type BillingProvider,
+  type ProductTemplate,
   type SignupRestrictions,
 } from '@rekey.dev/shared-types';
 import { Prisma, type AppEnvironment, type Application } from '@prisma/client';
+import { releasesChanged } from '../releases/release-manifest-mirror.js';
 import { activityStatsSql, parseActivityStats, type ApplicationActivity } from '../end-users/activity-stats.js';
 import { assertOperatorVerifiedForCredential } from '../tenant-auth/operator-confirmation.js';
 
@@ -75,6 +77,8 @@ export interface CreateApplicationInput {
    * later via Panel → Billing; super-admins can provision it on directly.
    */
   enableBilling?: boolean | undefined;
+  /** What the owner sells. Only picks the panel's setup checklist. */
+  productTemplate?: ProductTemplate | undefined;
 }
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -111,6 +115,7 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
   // requiring a binding is a per-app decision for native clients only.
   deviceBinding: 'optional',
   deviceRelease: 'self_service',
+  deviceOverLimit: 'keep',
   accountDeletion: 'self_service',
 };
 
@@ -122,6 +127,7 @@ function defaultBillingConfig(provider: BillingProvider): BillingConfig {
     dunningEnabled: false,
     provider,
     billingSubject: 'user',
+    externalExpiryGraceDays: null,
     trialPolicy: 'once_per_application',
     localPrices: 'trusted',
     reportingCurrency: 'USD',
@@ -271,7 +277,7 @@ export const applicationsService = {
         statusCode: 404,
         code: 'APPLICATION_NOT_FOUND',
         message: `Application slug "${slug}" not found.`,
-        fix: 'Slugs are case-sensitive. Check Panel → Applications.',
+        fix: 'Slugs are case-sensitive. Check Panel → Products.',
       });
     }
     return app;
@@ -340,6 +346,7 @@ export const applicationsService = {
             slug: input.slug,
             publicKey: generatePublicKey(input.slug),
             ...(input.environment !== undefined && { environment: input.environment }),
+            ...(input.productTemplate !== undefined && { productTemplate: input.productTemplate }),
             // Cast, Prisma's InputJsonValue is structurally narrower than our
             // domain types (it disallows `unknown`-typed values in records),
             // but at runtime any JSON-serialisable object is accepted.
@@ -435,6 +442,7 @@ export const applicationsService = {
       tokenAlg?: 'HS256' | 'RS256' | undefined;
       deviceBinding?: 'optional' | 'required' | undefined;
       deviceRelease?: 'self_service' | 'server_only' | undefined;
+      deviceOverLimit?: 'keep' | 'release_oldest' | 'release_newest' | undefined;
       accountDeletion?: 'self_service' | 'server_only' | 'off' | undefined;
     };
     /**
@@ -477,13 +485,22 @@ export const applicationsService = {
       // (`update_auth_config`) calls this service directly, a route-level check
       // would close one door and leave the other open.
       //
-      // Only evaluated when the patch actually touches one of the two coupled
+      // Only evaluated when the patch actually CHANGES one of the two coupled
       // fields, and then against the MERGED config. Both halves matter: skipping
       // it for unrelated patches means an Application that somehow reached the
       // bad state can still be edited (and repaired) rather than frozen, and
       // reading the merged config means a patch that sets one half while the
-      // other is already true is still caught.
-      if (args.patch.methods !== undefined || args.patch.requireEmailVerification !== undefined) {
+      // other is already true is still caught. "Changes", not "carries": the
+      // panel sends every field on each save, so a test for presence froze the
+      // whole form for such an Application.
+      const methodsChange =
+        args.patch.methods !== undefined &&
+        (args.patch.methods.length !== current.methods.length ||
+          args.patch.methods.some((m) => !current.methods.includes(m)));
+      const verificationChanges =
+        args.patch.requireEmailVerification !== undefined &&
+        args.patch.requireEmailVerification !== current.requireEmailVerification;
+      if (methodsChange || verificationChanges) {
         const blockers = await emailService.authConfigBlockers(args.applicationId, {
           methods: args.patch.methods ?? current.methods,
           requireEmailVerification:
@@ -570,6 +587,8 @@ export const applicationsService = {
       onUnavailableCurrency?: BillingConfig['onUnavailableCurrency'] | undefined;
       // string sets the free-tier default plan slug; null clears it.
       defaultPlanSlug?: string | null | undefined;
+      // null is a value here (never expire), stored as given.
+      externalExpiryGraceDays?: number | null | undefined;
     };
     /** The operator making the change, named in the billing log. Left out for a change no operator made. */
     operatorId?: string | undefined;
@@ -590,6 +609,9 @@ export const applicationsService = {
       const [row] = await tx.$queryRaw<Array<{ billing_config: unknown }>>`
         SELECT "billing_config" FROM "applications" WHERE "id" = ${args.applicationId} FOR NO KEY UPDATE`;
       const current = BillingConfigSchema.parse(row?.billing_config ?? {});
+      if (typeof args.patch.defaultPlanSlug === 'string') {
+        await assertDefaultPlanHasNoRequirement(tx, args.applicationId, args.patch.defaultPlanSlug);
+      }
       const merged: Record<string, unknown> = { ...current, ...cleaned };
       // Explicit null clears the optional free-tier default.
       if (cleaned.defaultPlanSlug === null) delete merged.defaultPlanSlug;
@@ -607,6 +629,8 @@ export const applicationsService = {
     });
     // The overview tile shows `billing.enabled`; do not let it lag the toggle.
     forgetDashboard(statsCacheKey(args.applicationId));
+    // Billing off stops the public update manifest, and its copy in the manifest bucket with it.
+    releasesChanged(args.applicationId);
     return updated;
   },
 
@@ -888,6 +912,7 @@ export const applicationsService = {
         disabledReason: opts?.reason ?? null,
       },
     });
+    releasesChanged(applicationId);
     return prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
   },
 
@@ -909,7 +934,7 @@ export const applicationsService = {
    * and no quota is charged for a slot it already holds.
    */
   async enable(applicationId: string): Promise<Application> {
-    return prisma.$transaction(async (tx) => {
+    const enabled = await prisma.$transaction(async (tx) => {
       const app = await tx.application.findUnique({
         where: { id: applicationId },
         select: { id: true, tenantId: true, environment: true, disabledAt: true },
@@ -933,6 +958,8 @@ export const applicationsService = {
       });
       return tx.application.findUniqueOrThrow({ where: { id: applicationId } });
     });
+    releasesChanged(applicationId);
+    return enabled;
   },
 
   /**
@@ -1145,8 +1172,8 @@ function strandsNewSignUps(
  */
 function verificationLinkUnavailable(change: 'require' | 'portal_off' = 'require'): RekeyError {
   const setAppUrl =
-    'set the Application URL or add an http(s) redirect URL (Panel → Application → Authentication → ' +
-    'Methods, or `appUrl` / `redirectUrls` in an auth-config update)';
+    'set the Product URL or add an http(s) redirect URL (Panel → your product → Developers → ' +
+    'Sign-in methods, or `appUrl` / `redirectUrls` in an auth-config update)';
   if (change === 'portal_off') {
     return new RekeyError({
       statusCode: 409,
@@ -1166,7 +1193,7 @@ function verificationLinkUnavailable(change: 'require' | 'portal_off' = 'require
       'redirect URL and no hosted portal in use, so no verification link can be built and new users could ' +
       'never confirm their address.',
     fix:
-      `Either ${setAppUrl}, or turn on the hosted portal (Panel → Application → Billing → Portal) on a ` +
+      `Either ${setAppUrl}, or turn on the hosted portal (Panel → your product → Settings → Portal; that page is hidden while billing is off, so turn billing on first (Settings → Billing setup → Status)) on a ` +
       "deployment that sets PUBLIC_PORTAL_URL, so the link goes to the portal's verify-email page. Then " +
       'require a verified email. Setting DEFAULT_APP_URL on the API also works, for every Application on ' +
       'this deployment.',

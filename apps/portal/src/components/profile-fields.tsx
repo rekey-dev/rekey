@@ -23,7 +23,7 @@ export interface ProfileFieldsProps {
 }
 
 const inputCls =
-  'w-full min-h-11 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)]';
+  'portal-input';
 
 function inputFor(
   field: ProfileField,

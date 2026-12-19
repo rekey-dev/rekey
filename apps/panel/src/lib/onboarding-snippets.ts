@@ -26,8 +26,8 @@ export function onboardingSnippets(fields: ProfileField[]): OnboardingSnippet[] 
   const answers = sample.map((f) => `    ${f.key}: ${sampleValue(f)},`).join('\n');
   return [
     {
-      label: 'Decide where a user goes',
-      when: 'Rekey never redirects anyone. Read the status on your server and choose: send pending users to your form, let skipped ones through, or not.',
+      label: 'Decide where a customer goes',
+      when: 'Rekey never redirects anyone. Read the status on your server and choose: send pending customers to your form, let skipped ones through, or not.',
       code: `// lib/rekey.ts
 import { Rekey } from '@rekey.dev/node';
 export const rekey = new Rekey({ apiUrl: process.env.REKEY_URL!, secretKey: process.env.REKEY_SECRET! });
@@ -66,7 +66,7 @@ ${answers}
 }`,
     },
     {
-      label: 'Let the user skip',
+      label: 'Let the customer skip',
       when: 'A "Skip for now" button. Nothing is checked; Rekey records when they skipped and sends user.onboarding_skipped.',
       code: `// app/welcome/actions.ts
 export async function skipOnboarding() {
@@ -82,7 +82,7 @@ export async function skipOnboarding() {
     },
     {
       label: 'Read the questions',
-      when: 'To render your form. A publishable key gets only the questions the user may answer. When the Application has allowed sites, a publishable key is refused without one of them as the Origin, which a browser sends for you.',
+      when: 'To render your form. A publishable key gets only the questions the customer may answer. When the product has allowed sites, a publishable key is refused without one of them as the Origin, which a browser sends for you.',
       code: `# Replace the Origin with one of your allowed sites (Developer, Allowed origins & IPs).
 curl "$REKEY_URL/api/v1/profile-schema" \\
   -H "Authorization: Bearer $REKEY_PUBLIC_KEY" \\

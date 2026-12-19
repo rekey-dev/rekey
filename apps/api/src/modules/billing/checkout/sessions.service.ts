@@ -460,11 +460,12 @@ export async function completeCheckoutSession(
   applicationId: string,
   providerSessionId: string,
   origin: Origin,
+  kind?: CheckoutSession['kind'],
 ): Promise<{ id: string } | null> {
   // EXPIRED too: the webhook is a verified payment, and a buyer who approved
   // just before the session ran out has paid all the same.
   const open = await tx.checkoutSession.findMany({
-    where: { applicationId, providerSessionId, status: { in: ['OPEN', 'CONFIRMING', 'EXPIRED'] } },
+    where: { applicationId, providerSessionId, status: { in: ['OPEN', 'CONFIRMING', 'EXPIRED'] }, ...(kind !== undefined && { kind }) },
     include: { subscription: { select: { plan: { select: { id: true, slug: true } } } } },
     orderBy: { createdAt: 'desc' },
   });

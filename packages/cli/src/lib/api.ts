@@ -178,17 +178,25 @@ export async function adminRequest<T>(args: RequestArgs): Promise<T> {
   return dataOrFail(args.ctx, callApi<T>(apiUrl, args.ctx.adminKey, args));
 }
 
-/** The operator scope a billing command needs, named in the fix when the token is missing. */
-export type OperatorScope = 'read' | 'applications:write';
+/** The operator scope a command needs, named in the fix when the token is missing. */
+export type OperatorScope = 'read' | 'applications:write' | 'releases:publish';
+
+type OperatorArgs = RequestArgs & { scope?: OperatorScope | readonly OperatorScope[] };
+
+function scopeText(scope: OperatorScope | readonly OperatorScope[]): string {
+  const scopes = typeof scope === 'string' ? [scope] : scope;
+  return scopes.length === 1 ? `the ${scopes[0]} scope` : `the ${scopes.join(' and ')} scopes`;
+}
 
 /**
- * A request to an operator route (`/api/v1/tenant/*`) with an operator
- * personal access token. `scope` is the scope the route asks of the token.
+ * A request to an operator route answered as a value, for a command that
+ * words a refusal itself. A missing token still stops the command.
  *
  * @example
- * const data = await operatorRequest<T>({ ctx, method: 'GET', path: '/api/v1/tenant/applications', scope: 'read' });
+ * const result = await operatorCall<T>({ ctx, method: 'PATCH', path, body, scope: ['applications:write', 'releases:publish'] });
+ * if (!result.ok && result.error.code === 'OPERATOR_SCOPE_INSUFFICIENT') fail(ctx, { ... });
  */
-export async function operatorRequest<T>(args: RequestArgs & { scope?: OperatorScope }): Promise<T> {
+export async function operatorCall<T>(args: OperatorArgs): Promise<ApiResult<T>> {
   const apiUrl = requireApiUrl(args.ctx);
   if (!args.ctx.operatorToken) {
     fail(args.ctx, {
@@ -196,9 +204,20 @@ export async function operatorRequest<T>(args: RequestArgs & { scope?: OperatorS
       message: 'This command acts as a workspace member and needs an operator personal access token.',
       fix:
         'Create one in the panel under Account, API tokens' +
-        (args.scope === undefined ? '' : `, with the ${args.scope} scope`) +
+        (args.scope === undefined ? '' : `, with ${scopeText(args.scope)}`) +
         ', then set REKEY_OPERATOR_TOKEN or pass --operator-token.',
     });
   }
-  return dataOrFail(args.ctx, callApi<T>(apiUrl, args.ctx.operatorToken, args));
+  return callApi<T>(apiUrl, args.ctx.operatorToken, args);
+}
+
+/**
+ * A request to an operator route (`/api/v1/tenant/*`) with an operator
+ * personal access token. `scope` is what the route asks of the token.
+ *
+ * @example
+ * const data = await operatorRequest<T>({ ctx, method: 'GET', path: '/api/v1/tenant/applications', scope: 'read' });
+ */
+export async function operatorRequest<T>(args: OperatorArgs): Promise<T> {
+  return dataOrFail(args.ctx, operatorCall<T>(args));
 }

@@ -1,0 +1,100 @@
+{
+  "meta": {
+    "page": {
+      "currentPage": 2,
+      "from": 3,
+      "lastPage": 2,
+      "perPage": 2,
+      "to": 5,
+      "total": 5
+    }
+  },
+  "jsonapi": {
+    "version": "1.0"
+  },
+  "links": {
+    "first": "https://api.lemonsqueezy.com/v1/license-keys?include=order-item&page%5Bnumber%5D=1&page%5Bsize%5D=100&sort=id",
+    "last": "https://api.lemonsqueezy.com/v1/license-keys?include=order-item&page%5Bnumber%5D=2&page%5Bsize%5D=100&sort=id",
+    "prev": "https://api.lemonsqueezy.com/v1/license-keys?include=order-item&page%5Bnumber%5D=1&page%5Bsize%5D=100&sort=id"
+  },
+  "data": [
+    {
+      "type": "license-keys",
+      "id": "3",
+      "attributes": {
+        "store_id": 1,
+        "customer_id": 7,
+        "order_id": 3,
+        "order_item_id": 4,
+        "product_id": 4,
+        "user_name": "Jane Roe",
+        "user_email": "Jane@Example.com",
+        "key": "c3a7e1d0-2b4f-4c6e-9a8d-5f1e2d3c4b5a",
+        "key_short": "XXXX-5f1e2d3c4b5a",
+        "activation_limit": 1,
+        "instances_count": 0,
+        "disabled": 1,
+        "status": "disabled",
+        "status_formatted": "Disabled",
+        "expires_at": null,
+        "created_at": "2024-06-01T10:00:00.000000Z",
+        "updated_at": "2024-07-01T10:00:00.000000Z"
+      },
+      "links": {
+        "self": "https://api.lemonsqueezy.com/v1/license-keys/3"
+      }
+    },
+    {
+      "type": "license-keys",
+      "id": "4",
+      "attributes": {
+        "store_id": 1,
+        "customer_id": 7,
+        "order_id": 4,
+        "order_item_id": 5,
+        "product_id": 4,
+        "user_name": "Jane Roe",
+        "user_email": "jane@example.com",
+        "key": "d4b8f2e1-3c5a-4d7f-8b9e-6a2f3e4d5c6b",
+        "key_short": "XXXX-6a2f3e4d5c6b",
+        "activation_limit": null,
+        "instances_count": 0,
+        "disabled": 0,
+        "status": "expired",
+        "status_formatted": "Expired",
+        "expires_at": "2023-01-01T00:00:00.000000Z",
+        "created_at": "2022-01-01T00:00:00.000000Z",
+        "updated_at": "2023-01-01T00:00:00.000000Z"
+      },
+      "links": {
+        "self": "https://api.lemonsqueezy.com/v1/license-keys/4"
+      }
+    },
+    {
+      "type": "license-keys",
+      "id": "5",
+      "attributes": {
+        "store_id": 1,
+        "customer_id": 8,
+        "order_id": 5,
+        "order_item_id": 6,
+        "product_id": 4,
+        "user_name": null,
+        "user_email": null,
+        "key": "e5c9a3f2-4d6b-4e8a-9c0f-7b3a4f5e6d7c",
+        "key_short": "XXXX-7b3a4f5e6d7c",
+        "activation_limit": 1,
+        "instances_count": 0,
+        "disabled": 0,
+        "status": "inactive",
+        "status_formatted": "Inactive",
+        "expires_at": null,
+        "created_at": "2024-08-01T00:00:00.000000Z",
+        "updated_at": "2024-08-01T00:00:00.000000Z"
+      },
+      "links": {
+        "self": "https://api.lemonsqueezy.com/v1/license-keys/5"
+      }
+    }
+  ]
+}

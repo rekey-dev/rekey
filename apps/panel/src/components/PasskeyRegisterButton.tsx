@@ -55,7 +55,7 @@ export function PasskeyRegisterButton({ start, complete }: Props): React.JSX.Ele
       const msg =
         e instanceof Error && e.message
           ? e.message
-          : 'Passkey registration was cancelled or failed.';
+          : 'The passkey was not added. It was cancelled, or your device could not create it.';
       setErr(msg);
     } finally {
       setPending(false);
@@ -69,9 +69,9 @@ export function PasskeyRegisterButton({ start, complete }: Props): React.JSX.Ele
           type="text"
           value={label}
           onChange={(e) => setLabel(e.target.value)}
-          placeholder="Device label (e.g. MacBook Pro)"
+          placeholder="Name it, such as MacBook Pro"
           maxLength={64}
-          aria-label="Device label"
+          aria-label="Passkey name"
           disabled={pending}
           className="flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-primary)_30%,transparent)] focus:border-[var(--color-primary)]"
         />
@@ -81,7 +81,7 @@ export function PasskeyRegisterButton({ start, complete }: Props): React.JSX.Ele
           disabled={pending}
           className="rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-fg)] disabled:opacity-60"
         >
-          {pending ? 'Waiting for authenticator…' : 'Register passkey'}
+          {pending ? 'Waiting for your device…' : 'Add passkey'}
         </button>
       </div>
       {err && (

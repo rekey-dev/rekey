@@ -63,9 +63,9 @@ async function setEventEnabled(
 
 const EVENT_ERR: Record<string, string> = {
   EMAIL_EVENT_REQUIRED_BY_AUTH_CONFIG:
-    'That email is load-bearing for a sign-in method that is currently switched on. Turn the method off first.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this Application.',
+    'A sign-in setting that is on needs this email (password sign-in, magic-link sign-in or required email verification). Turn that setting off first.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this product.',
 };
 
 export default async function EmailTemplatesPage({
@@ -90,7 +90,7 @@ export default async function EmailTemplatesPage({
     return (
       <Banner tone="error">
         The email settings could not be read. Either the request failed, or your access to this
-        Application does not cover it.
+        product does not cover it.
       </Banner>
     );
   }
@@ -101,21 +101,21 @@ export default async function EmailTemplatesPage({
     <div className="space-y-4">
       <SectionHeader
         title="Templates"
-        description="What each email says, and whether it is sent. Where the buttons in these emails point is the application URL on the Authentication tab. With no URL resolvable, the button is left out rather than sent broken."
+        description="What each email says, and whether it is sent. Buttons in these emails link to the product URL on the Sign-in methods tab, or failing that your first redirect URL or the hosted portal. If none is set, the email goes out without the button."
       />
 
       {changed && now && (
         <Banner tone="success">
-          <code className="font-mono">{changed}</code> is now {now === 'on' ? 'enabled' : 'disabled'}
-          {now === 'off' ? '. Attempted sends are still recorded, on the Delivery tab.' : '.'}
+          <code className="font-mono">{changed}</code> is now {now === 'on' ? 'on' : 'off'}
+          {now === 'off' ? '. Sends it skips are still listed on the Delivery tab.' : '.'}
         </Banner>
       )}
       {eventError && <Banner tone="error">{errorMessage(EVENT_ERR, eventError)}</Banner>}
 
       {!control.emailsEnabled && (
         <Banner tone="warning">
-          All email is switched off for this Application, so none of these are sent whatever their
-          individual state says.{' '}
+          All email is off for this product, so none of these are sent, whatever their own switch
+          says.{' '}
           <Link href={`/applications/${id}/email`} className="underline underline-offset-2">
             Settings
           </Link>
@@ -124,7 +124,7 @@ export default async function EmailTemplatesPage({
       {control.emailsEnabled && offCount > 0 && (
         <Banner tone="info">
           {offCount} of {control.events.length} events {offCount === 1 ? 'is' : 'are'} switched off.
-          Attempted sends are recorded on the Delivery tab rather than vanishing.
+          Sends they skip are still listed on the Delivery tab.
         </Banner>
       )}
 
@@ -142,8 +142,8 @@ export default async function EmailTemplatesPage({
                 )}
                 {e.systemScoped && (
                   <div className="mt-1 max-w-lg text-[11px] text-[var(--color-muted-fg)]">
-                    Sent by Rekey to your workspace, not by this Application to its end-users, so
-                    this Application&apos;s email switches do not apply to it.
+                    Sent by Rekey to your workspace, not by this product to its customers, so
+                    this product&apos;s email switches do not apply to it.
                   </div>
                 )}
               </TD>
@@ -174,7 +174,7 @@ export default async function EmailTemplatesPage({
                     // let an operator turn something "off" that keeps arriving.
                     <span
                       className="text-xs text-[var(--color-muted-fg)]"
-                      title="Sent by Rekey to your workspace; this Application's email switches do not reach it."
+                      title="Sent by Rekey to your workspace; this product's email switches do not reach it."
                     >
                       not switchable
                     </span>

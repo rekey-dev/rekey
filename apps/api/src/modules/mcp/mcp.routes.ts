@@ -996,7 +996,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           statusCode: 403,
           code: 'CLIENT_REGISTRATION_DISABLED',
           message: 'This Application does not accept dynamic client registration.',
-          fix: 'Ask the operator to register your redirect URIs and issue you a client_id, or have them set authConfig.dynamicClientRegistration = true (Panel → Application → Auth).',
+          fix: 'Ask the operator to register your redirect URIs and issue you a client_id, or have them set authConfig.dynamicClientRegistration = true (Panel → your product → Developers → OAuth clients).',
         });
       }
       const body = RegisterBody.parse(req.body);

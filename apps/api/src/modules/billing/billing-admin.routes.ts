@@ -203,7 +203,8 @@ export async function billingAdminRoutes(app: FastifyInstance): Promise<void> {
               "BILLING_SUBSCRIPTION_CURRENCY_KEPT: the subscriber's live subscription is in " +
               "another currency than `currency`, and a grant does not change it. Or " +
               "BILLING_SUBSCRIPTION_PRICE_UNSETTLED: `currency` was named for a live subscription " +
-              "that a checkout opened and that has no price recorded.",
+              "that a checkout opened and that has no price recorded." +
+              " Or BILLING_SUBSCRIPTION_PAUSED: the end-user's subscription to this plan is paused at its provider; cancel it (`details.subscriptionId`) first.",
           }),
         },
       },
@@ -313,7 +314,8 @@ export async function billingAdminRoutes(app: FastifyInstance): Promise<void> {
             404: "APPLICATION_NOT_FOUND: no application with that id.",
             409:
               "BILLING_FREE_PLAN_NOT_FREE: the plan is not free (it has a price, or it is a " +
-              "USAGE plan), and the free tier must cost nothing.",
+              "USAGE plan), and the free tier must cost nothing; or DEFAULT_PLAN_HAS_REQUIREMENT: " +
+              "the plan has a `requiresPlan`, which could never hold for a plan everyone gets.",
           }),
         },
       },

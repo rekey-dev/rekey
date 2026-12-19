@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { errorQuery, readErrorFlash, api, PanelApiError, type OrganizationDetail, type OrganizationRoleRow, type EndUserRow, type OrgBillingDto } from '@/lib/api';
 import type { Page } from '@/lib/paginate';
 import { Modal } from '@/components/Modal';
+import { MoreOptions } from '@/components/MoreOptions';
 import { ApiErrorText } from '@/components/api-error';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { Card, SectionHeader } from '@/components/Card';
@@ -32,9 +33,9 @@ import { savedStateKey } from '@/lib/saved-state-key';
 const BUILT_IN_ROLE_NAMES = ['OWNER', 'ADMIN', 'MEMBER'] as const;
 
 const ORG_TIER_CONSEQUENCE: Record<'OWNER' | 'ADMIN' | 'MEMBER', string> = {
-  OWNER: 'This role has the OWNER tier: full control of the organization, including ownership transfer.',
-  ADMIN: 'This role has the ADMIN tier: it manages members below OWNER.',
-  MEMBER: 'This role has the MEMBER tier: read-only in the organization.',
+  OWNER: 'This role has OWNER rights: full control of the team account, including handing ownership to someone else.',
+  ADMIN: 'This role has ADMIN rights: it manages members below OWNER.',
+  MEMBER: 'This role has MEMBER rights: it can only view the team account.',
 };
 
 const inputCls =
@@ -42,14 +43,14 @@ const inputCls =
 
 const ERR: Record<string, string> = {
   missing: 'Required fields are empty.',
-  metadata_invalid_json: 'Metadata must be valid JSON.',
-  metadata_not_object: 'Metadata must be a JSON object.',
-  ORGANIZATION_ALREADY_MEMBER: 'That end-user is already a member.',
-  END_USER_NOT_FOUND: 'End-user not found in this application.',
-  ORGANIZATION_MEMBER_NOT_FOUND: 'That end-user is not a member.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage organizations.',
-  LICENSE_NOT_FOUND: 'That pooled license no longer exists for this org.',
-  LICENSE_REVOKED: 'That license is revoked, so its key cannot be revealed.',
+  metadata_invalid_json: 'The extra data is not valid JSON.',
+  metadata_not_object: 'The extra data must be a JSON object, written inside { }.',
+  ORGANIZATION_ALREADY_MEMBER: 'That customer is already a member.',
+  END_USER_NOT_FOUND: 'That customer was not found in this product.',
+  ORGANIZATION_MEMBER_NOT_FOUND: 'That customer is not a member.',
+  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage team accounts.',
+  LICENSE_NOT_FOUND: 'That shared licence no longer exists for this team account.',
+  LICENSE_REVOKED: 'That licence is revoked, so its key cannot be shown.',
 };
 
 /**
@@ -184,12 +185,12 @@ async function revealOrgLicenseKey(
   const reset = result.activationsReset;
   return {
     secret: {
-      title: 'Pooled licence key',
+      title: 'Shared licence key',
       value: result.rawKey,
       notes: [
-        "Hand this to the organization. The team's machines validate with POST /api/v1/licenses/verify.",
+        "Give this to the team account. Your software on their computers checks it with POST /api/v1/licenses/verify.",
         ...(reset > 0
-          ? [`${reset} existing activation${reset === 1 ? ' was' : 's were'} reset, so any machine on the old key must re-verify.`]
+          ? [`${reset} computer${reset === 1 ? ' was' : 's were'} using the old key and must now check the new one.`]
           : []),
       ],
     },
@@ -271,12 +272,12 @@ export default async function OrganizationDetailPage({
     <div className="space-y-6">
       {/* One of four detail pages that each hand-rolled this same header with
           their own back link. The trail replaces the link, it says where you
-          are as well as how to leave, and the Organizations sub-tab above is
+          are as well as how to leave, and the Team accounts tab above is
           already highlighted, so a bare "← All organizations" was navigation
           to somewhere visible. */}
       <RecordHeader
         crumbs={[
-          { label: 'Organizations', href: `/applications/${id}/organizations` },
+          { label: 'Team accounts', href: `/applications/${id}/organizations` },
           { label: org.name },
         ]}
         title={
@@ -354,7 +355,7 @@ export default async function OrganizationDetailPage({
                   </TD>
                   <TD align="right">
                     <ActionForm action={removeMember.bind(null, id, orgId, m.endUserId)} className="inline">
-                      <ConfirmButton title="Remove organization member?" confirm={`Remove ${m.email} from "${org.name}"? Their end-user account is not deleted.`}>
+                      <ConfirmButton title="Remove team account member?" confirm={`Remove ${m.email} from "${org.name}"? Their own customer account is not deleted.`}>
                         Remove
                       </ConfirmButton>
                     </ActionForm>
@@ -365,10 +366,10 @@ export default async function OrganizationDetailPage({
         </Table>
         )}
         <p className="text-xs text-[var(--color-muted-fg)]">
-          <RoleBadge role="OWNER" tier="OWNER" /> manage org + members ·{' '}
+          <RoleBadge role="OWNER" tier="OWNER" /> manage the team account and members ·{' '}
           <RoleBadge role="ADMIN" tier="ADMIN" /> manage members ·{' '}
-          <RoleBadge role="MEMBER" tier="MEMBER" /> read-only. Custom roles inherit one of these
-          tiers. Operator changes here bypass the org role hierarchy.
+          <RoleBadge role="MEMBER" tier="MEMBER" /> view only. A role you add gets the rights of one of
+          these. Changes you make here are not limited by these roles.
         </p>
       </section>
 
@@ -426,7 +427,7 @@ export default async function OrganizationDetailPage({
             <Card className="min-w-[12rem] flex-1 px-4 py-3" padded={false}>
               <div className="mb-1 text-xs text-[var(--color-muted-fg)]">Feature flags</div>
               {Object.keys(billing.features).length === 0 ? (
-                <div className="text-xs text-[var(--color-faint-fg)]">—</div>
+                <div className="text-xs text-[var(--color-faint-fg)]">none</div>
               ) : (
                 <div className="flex flex-wrap gap-1">
                   {Object.entries(billing.features).map(([k, v]) => (
@@ -469,14 +470,15 @@ export default async function OrganizationDetailPage({
             </Table>
           ) : (
             <p className="text-xs text-[var(--color-muted-fg)]">
-              No subscriptions bill this org yet. An OWNER/ADMIN can buy a plan for it at checkout
-              with <code className="text-xs">organizationId</code> (when the app's billing subject is set to organizations).
+              No subscriptions bill this team account yet. When this product bills team accounts, an
+              OWNER or ADMIN of the team can buy a plan for it at checkout. Your app passes
+              <code className="text-xs"> organizationId</code> to the checkout to do this.
             </p>
           )}
           {billing.licenses.length > 0 && (
             <div className="space-y-2">
               <div className="text-xs text-[var(--color-muted-fg)]">
-                Pooled licenses <span className="text-[var(--color-faint-fg)]">(seats shared by the team)</span>
+                Shared licences <span className="text-[var(--color-faint-fg)]">(seats shared by the team)</span>
               </div>
               <Table minWidth="min-w-[44rem]">
                 <THead>
@@ -504,9 +506,9 @@ export default async function OrganizationDetailPage({
                       <TD align="right">
                         {l.status === 'ACTIVE' && (
                           <RevealActionForm action={revealOrgLicenseKey.bind(null, id, orgId, l.id)} className="inline">
-                            <ConfirmButton title="Reveal a new license key?"
+                            <ConfirmButton title="Show a new licence key?"
                               variant="subtle"
-                              confirm={`Reveal the key for ${l.keyPrefix}…? This mints a NEW key (shown once) and resets any existing activations, so machines on the old key must re-verify. Org keys are stored hash-only, so this is the only way to obtain one.`}
+                              confirm={`This replaces ${l.keyPrefix}… with a new key and shows it once. The old key stops working, and every computer using it loses its seat until it checks the new key. Rekey never stores a team account's key in a readable form, so this is the only way to get one.`}
                             >
                               Reveal key
                             </ConfirmButton>
@@ -518,7 +520,7 @@ export default async function OrganizationDetailPage({
                 </TBody>
               </Table>
               <p className="text-[11px] text-[var(--color-faint-fg)]">
-                Keys are stored hash-only. “Reveal key” mints a fresh key and shows it once. Use it to deliver the org its key.
+                Rekey never stores these keys in a readable form. “Reveal key” replaces the key with a new one and shows it once, so the old key stops working. Use it to give the team account its key.
               </p>
             </div>
           )}
@@ -528,7 +530,7 @@ export default async function OrganizationDetailPage({
       {/* ─── Metadata ────────────────────────────── */}
       {metadataPretty && (
         <section className="space-y-2">
-          <SectionHeader title="Metadata" />
+          <SectionHeader title="Extra data for your app" />
           <pre className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 font-mono text-xs">
             {metadataPretty}
           </pre>
@@ -558,7 +560,7 @@ function AddMemberModal({
     <Modal
       modalKey="addMember"
       title="Add member"
-      description="Add an existing end-user of this application to the organization with a role."
+      description="Add an existing customer of this product to the team account, with a role."
       trigger="+ Add member"
       triggerClassName="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)] whitespace-nowrap"
     >
@@ -570,14 +572,14 @@ function AddMemberModal({
         )}
         {candidates.length === 0 ? (
           <p className="text-sm text-[var(--color-muted-fg)]">
-            Every end-user is already a member. Create more end-users on the End-users tab first.
+            Every customer is already a member. Create more customers on the Customers tab first.
           </p>
         ) : (
           <>
             <label className="block space-y-1">
-              <span className="text-xs font-medium">End-user<span className="text-[var(--color-primary)] ml-0.5">*</span></span>
+              <span className="text-xs font-medium">Customer<span className="text-[var(--color-primary)] ml-0.5">*</span></span>
               <select name="endUserId" required defaultValue="" className={inputCls}>
-                <option value="" disabled>Select an end-user…</option>
+                <option value="" disabled>Choose a customer…</option>
                 {candidates.map((u) => (
                   <option key={u.id} value={u.id}>{u.email}</option>
                 ))}
@@ -619,8 +621,8 @@ function EditOrgModal({
   return (
     <Modal
       modalKey="editOrg"
-      title="Edit organization"
-      description="Rename the org or replace its metadata. Slug is immutable."
+      title="Edit team account"
+      description="Rename the team account or replace its extra data. The short name cannot be changed."
       trigger="Edit"
       triggerClassName="inline-block py-1.5 text-xs text-[var(--color-fg)] font-medium hover:underline cursor-pointer"
     >
@@ -634,11 +636,17 @@ function EditOrgModal({
           <span className="text-xs font-medium">Name<span className="text-[var(--color-primary)] ml-0.5">*</span></span>
           <input type="text" name="name" required defaultValue={name} className={inputCls} />
         </label>
-        <label className="block space-y-1">
-          <span className="text-xs font-medium">Metadata (JSON object)</span>
-          <textarea name="metadata" rows={5} defaultValue={metadata ?? ''} placeholder='{"plan":"team"}' className={`${inputCls} font-mono`} />
-          <span className="block text-xs text-[var(--color-muted-fg)]">Empty clears it; otherwise replaces the whole object.</span>
-        </label>
+        <MoreOptions
+          form="team-account-edit"
+          summary="Extra data"
+          mustOpen={metadata !== null || error === 'metadata_invalid_json' || error === 'metadata_not_object'}
+        >
+          <label className="block space-y-1">
+            <span className="text-xs font-medium">Extra data for your app (JSON object)</span>
+            <textarea name="metadata" rows={5} defaultValue={metadata ?? ''} placeholder='{"plan":"team"}' className={`${inputCls} font-mono`} />
+            <span className="block text-xs text-[var(--color-muted-fg)]">Leave empty to keep it as it is. Anything you enter replaces all of it.</span>
+          </label>
+        </MoreOptions>
         <SubmitButton pendingLabel="Saving…">
           Save changes
         </SubmitButton>

@@ -11,6 +11,8 @@ export const REFRESH_COOKIE = 'rekey_refresh';
  * token that raced, never the token. See `racedGuard` in `server.ts`.
  */
 export const RACED_COOKIE = 'rekey_refresh_raced';
+/** A referral token, kept between a partner's link and the visitor's sign-up. Written by the page, so not httpOnly. */
+export const REFERRAL_COOKIE = 'rekey_ref';
 
 export interface CookieOptions {
   httpOnly?: boolean;

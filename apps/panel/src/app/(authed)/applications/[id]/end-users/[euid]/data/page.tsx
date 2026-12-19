@@ -32,9 +32,9 @@ import { getEndUserDetail } from '../shared';
 import { dangerButtonClass } from '@/components/Button';
 
 const ERASE_ERR: Record<string, string> = {
-  END_USER_NOT_FOUND: 'That end-user no longer exists in this Application.',
-  TENANT_ROLE_INSUFFICIENT: 'Only the workspace owner can erase an end-user.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow this.',
+  END_USER_NOT_FOUND: 'That customer no longer exists in this product.',
+  TENANT_ROLE_INSUFFICIENT: 'Only the workspace owner can erase a customer.',
+  APP_ACCESS_DENIED: 'Your access to this product does not allow this.',
 };
 
 export default async function EndUserDataPage({
@@ -57,8 +57,8 @@ export default async function EndUserDataPage({
     <div className="space-y-4">
       {erased && (
         <Banner tone="error">
-          End-user erased. PII and credentials were deleted; financial records are retained
-          anonymized.
+          Customer erased. Their personal details and sign-in methods were deleted. Payment records
+          are kept, with nothing left that names them.
         </Banner>
       )}
       {eraseError && <Banner tone="error">{errorMessage(ERASE_ERR, eraseError)}</Banner>}
@@ -68,16 +68,16 @@ export default async function EndUserDataPage({
           <div>
             <h3 className="text-sm font-semibold text-[var(--color-fg)]">Export data (JSON)</h3>
             <p className="max-w-xl text-xs text-[var(--color-muted-fg)]">
-              OWNER / ADMIN only. Downloads everything Rekey stores about this end-user (profile,
-              identities, session metadata, billing, credits, usage, security events) as a single
-              JSON document. Use it to answer GDPR / CCPA data-subject access requests (DSARs).
-              Credential material (password hashes, token hashes, MFA secrets) is never included.
+              Owners and admins only. Downloads everything Rekey stores about this customer (profile,
+              linked sign-in accounts, sign-in history, billing, credits, usage, security events) as
+              one JSON file. Use it when someone asks for a copy of their data under GDPR or CCPA.
+              Passwords, sign-in secrets and two-step codes are never included.
             </p>
           </div>
           <a
             href={`/applications/${id}/end-users/${euid}/export`}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]"
-            title="Download this end-user's stored data as JSON (GDPR/DSAR)"
+            title="Download this customer's stored data as a JSON file"
           >
             Export data (JSON)
           </a>
@@ -89,19 +89,19 @@ export default async function EndUserDataPage({
           <div>
             <h3 className="text-sm font-semibold text-red-700 dark:text-red-400">Erase (GDPR)</h3>
             <p className="max-w-xl text-xs text-[var(--color-muted-fg)]">
-              Workspace OWNER only. Permanently erases this end-user&apos;s personal data and
-              credentials (email, profile, OAuth links, sessions, MFA, passkeys) and tombstones the
-              account so they can never sign in again. Distinct from a plain delete: financial
-              records (payments, subscriptions, licenses, credit ledger, usage) are{' '}
-              <strong>retained but anonymized</strong> to meet accounting / legal-retention
-              obligations. Any live provider subscription is cancelled first, best-effort. This
-              cannot be undone.
+              Workspace owner only. Permanently erases this customer&apos;s personal details and sign-in
+              methods (email, profile, linked accounts, sessions, two-step sign-in, passkeys). The
+              account is kept as an empty marker so they can never sign in again. This is not a plain
+              delete: payment records (payments, subscriptions, licences, credits, usage) are{' '}
+              <strong>kept, with nothing left that names them</strong>, because accounting and the
+              law require it. A live subscription with a payment provider is cancelled first, if the
+              provider allows it. This cannot be undone.
             </p>
           </div>
           {isErased ? (
             <span
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm text-[var(--color-muted-fg)] opacity-60"
-              title="This end-user has already been erased"
+              title="This customer has already been erased"
             >
               Already erased
             </span>
@@ -109,10 +109,10 @@ export default async function EndUserDataPage({
             <ActionForm action={eraseUser.bind(null, id, euid)} className="inline">
               <TypedConfirmButton
                 expected={detail.endUser.email}
-                title="Erase this end-user (GDPR)?"
+                title="Erase this customer (GDPR)?"
                 description={
-                  "This permanently deletes the user's PII and credentials and tombstones the account, so " +
-                  'they can never sign in again. Financial records are retained but anonymized. This cannot be undone.'
+                  "This permanently deletes the customer's personal details and sign-in methods, so they can " +
+                  'never sign in again. Payment records are kept, with nothing left that names them. This cannot be undone.'
                 }
                 triggerLabel="Erase (GDPR)"
                 confirmLabel="Erase permanently"

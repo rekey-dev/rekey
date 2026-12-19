@@ -12,76 +12,70 @@
 :root {
   color-scheme: light;
 
-  /* Brand: teal, matching the marketing site (rekey-* palette).
-     Semantic error/danger states stay red (red-* utilities in components). */
-  --color-primary: #0f766e;        /* rekey-700 (teal) */
-  --color-primary-hover: #115e59;  /* rekey-800, hover DARKENS in light */
-  /* Label on a --color-primary fill: white in light, ink in dark.
-     White on the old light teal (rekey-600, #0d9488) measured 3.74:1, below
-     WCAG AA (4.5:1 for text), so the label was flipped to ink, 5.29:1. That
-     passed and read wrong: every primary CTA in light mode (Create
-     application, New API key, Save changes, Mint key) was black text on a
-     colour, which operators reported as broken buttons.
-     So light mode moves the FILL instead of the label: one step darker, to
-     rekey-700, where white measures 5.47:1, and hover goes darker again to
-     rekey-800 (7.58:1) so it never loses what the resting state has. As a
-     side effect `--color-primary` used as a text or link colour on white rises
-     from 3.74:1 to 5.47:1.
-     Dark mode keeps its bright rekey-500 fill with an ink label, 7.95:1
-     (hover rekey-400, 10.64:1). White on that fill would be 2.49:1, which is
-     why dark mode sets its own label below rather than inheriting this one. */
+  /* Brand: the marketing site's ember, so the panel and rekey.dev read as one
+     product. On a light surface the fill is the deep end of the ramp so a
+     white label clears AA (#c2410c with white measures 5.18:1); hover goes
+     darker still. Errors stay red, so a destructive action never borrows the
+     brand colour. */
+  --color-primary: #c2410c;
+  --color-primary-hover: #9a3412;
   --color-primary-fg: #ffffff;
-  --color-primary-soft: #ccfbf1;   /* rekey-100 */
-  --color-primary-soft-fg: #115e59;/* rekey-800 */
+  --color-primary-soft: #ffedd5;
+  --color-primary-soft-fg: #9a3412;
 
-  /* Surfaces: cream-first, matching the marketing site. */
-  --color-bg: #f9f5f3;             /* cream (marketing surface) */
-  --color-surface: #ffffff;        /* white cards on cream */
-  --color-surface-muted: #f3ede7;  /* warm muted */
-  --color-border: #e8e0d9;         /* warm border */
+  /* Surfaces: cool neutral, matching the graphite marketing site. */
+  --color-bg: #f6f6f8;
+  --color-surface: #ffffff;
+  --color-surface-muted: #efeff2;
+  --color-border: #e2e2e8;
 
-  /* Text. */
-  --color-fg: #1d1e22;             /* marketing foreground */
-  --color-muted-fg: #6f6a66;       /* warm mid */
-  --color-faint-fg: #a59f99;       /* warm faint */
+  --color-fg: #16161b;
+  --color-muted-fg: #62626e;
+  --color-faint-fg: #9a9aa6;
+
+  /* The one light: used behind the signed-out card and on the active nav
+     marker, never on content. */
+  --color-glow: rgba(255, 122, 61, 0.18);
 
   /* Chart series, in order. Every colour, "other" included, clears 3:1
      against the surface in its theme, so a mark is visible without its
      legend. "Other" is the neutral bucket, never a named series. */
-  --chart-1: #0f766e;
+  --chart-1: #c2410c;
   --chart-2: #4f46e5;
-  --chart-3: #b45309;
+  --chart-3: #0f766e;
   --chart-4: #be123c;
   --chart-5: #0369a1;
   --chart-6: #7c3aed;
-  --chart-other: #8c8680;
+  --chart-other: #8a8a96;
 }
 
 /* Dark theme, applied when <html> has the `.dark` class (set by ThemeToggle /
    the layout init script). "system" resolves to this class via matchMedia, so
-   we don't also need a prefers-color-scheme block. */
+   we don't also need a prefers-color-scheme block. Graphite: near-black
+   ground, raised surfaces a step lighter, white-alpha hairlines. */
 .dark {
   color-scheme: dark;
-  --color-bg: #0a0a0a;           /* neutral-950 */
-  --color-surface: #111111;      /* slightly lifted from bg for card contrast */
-  --color-surface-muted: #1c1c1c;/* neutral-900-ish */
-  --color-border: #2a2a2a;       /* neutral-800 */
-  --color-fg: #f5f5f5;           /* neutral-100 */
-  --color-muted-fg: #a3a3a3;     /* neutral-400 */
-  --color-faint-fg: #6b6b6b;     /* lifted for legibility on dark */
-  /* Brand reads better a touch brighter on dark surfaces. */
-  --color-primary: #14b8a6;      /* rekey-500 */
-  --color-primary-hover: #2dd4bf;/* rekey-400 */
-  --color-primary-fg: #0a0a0a;   /* ink: 7.95:1 on rekey-500, see :root */
-  --color-primary-soft: #0f2e2a; /* deep teal tint for soft fills */
-  --color-primary-soft-fg: #5eead4;
-  --chart-1: #2dd4bf;
+  --color-bg: #08080a;
+  --color-surface: #0f0f13;
+  --color-surface-muted: #17171d;
+  --color-border: rgba(255, 255, 255, 0.09);
+  --color-fg: #f4f4f6;
+  --color-muted-fg: #a6a6b2;
+  --color-faint-fg: #6e6e7a;
+  /* Bright ember fill with an ink label: #08080a on #ff7a3d measures 8.0:1. */
+  --color-primary: #ff7a3d;
+  --color-primary-hover: #ff9459;
+  --color-primary-fg: #08080a;
+  --color-primary-soft: rgba(255, 122, 61, 0.12);
+  --color-primary-soft-fg: #ffb36b;
+  --color-glow: rgba(255, 122, 61, 0.32);
+  --chart-1: #ff9459;
   --chart-2: #818cf8;
-  --chart-3: #fbbf24;
+  --chart-3: #2dd4bf;
   --chart-4: #fb7185;
   --chart-5: #38bdf8;
   --chart-6: #a78bfa;
-  --chart-other: #737373;
+  --chart-other: #77778a;
 }
 
 body {
@@ -93,4 +87,94 @@ body {
 /* Native form-control accent (checkbox, radio, range) follows brand. */
 :root {
   accent-color: var(--color-primary);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-primary) 28%, transparent);
+}
+
+/* Raised surfaces catch a hairline of light along their top edge in dark,
+   the same way the marketing site's panels do. */
+.dark .panel-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* The signed-out shell: the marketing site's ember light behind a card whose
+   outline draws itself once on arrival. */
+.auth-backdrop {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.auth-backdrop::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 46%;
+  width: min(900px, 120vw);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--color-glow), transparent 70%);
+  filter: blur(30px);
+  pointer-events: none;
+}
+.auth-card {
+  position: relative;
+}
+.auth-trace {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.auth-trace rect {
+  x: 0.5px;
+  y: 0.5px;
+  width: calc(100% - 1px);
+  height: calc(100% - 1px);
+  rx: 12px;
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  opacity: 0.35;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .auth-trace rect {
+    animation: auth-trace 1600ms cubic-bezier(0.65, 0, 0.35, 1) 150ms backwards;
+  }
+}
+@keyframes auth-trace {
+  from {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+}
+
+/* Active navigation: a small ember light beside the label. */
+.nav-active-mark {
+  position: relative;
+}
+.nav-active-mark::before {
+  content: '';
+  position: absolute;
+  left: -0.5rem;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  translate: 0 -50%;
+  border-radius: 3px;
+  background: var(--color-primary);
+  box-shadow: 0 0 10px var(--color-glow);
 }

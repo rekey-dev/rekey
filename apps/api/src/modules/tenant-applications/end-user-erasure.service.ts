@@ -26,6 +26,8 @@
  *      sent to the address (pending ones deleted, the rest tombstoned).
  *   6. NULLS the buyer's country on their billing events, in the log and in
  *      the outbox. Amounts and ids stay.
+ *   7. DELETES the app data documents they own. Documents their organizations
+ *      own stay with the organization.
  *
  * WHY tombstone instead of hard-delete + null FKs: the retained financial
  * rows FK to EndUser with `onDelete: Cascade`. Deleting the EndUser would
@@ -78,6 +80,7 @@ export interface EraseResult {
     contactsErased: number;
     organizationInvitationsErased: number;
     billingEventsScrubbed: number;
+    appDataDocumentsDeleted: number;
   };
 }
 
@@ -259,6 +262,7 @@ export async function eraseEndUser(args: {
           emailLogsScrubbed: 0, emailSuppressionsDeleted: 0,
           webhookDeliveriesScrubbed: 0, webhookEventsScrubbed: 0,
           contactsErased: 0, organizationInvitationsErased: 0,
+          appDataDocumentsDeleted: 0,
         },
       } satisfies EraseResult;
     }
@@ -325,6 +329,7 @@ export async function eraseEndUser(args: {
       await tx.organizationMembership.findMany({ where: { endUserId }, select: { organizationId: true } })
     ).map((m) => m.organizationId);
     const devices = await tx.device.deleteMany({ where: { applicationId, endUserId } });
+    const appDataDocuments = await tx.appDataDocument.deleteMany({ where: { applicationId, endUserId } });
     const activations = await tx.licenseActivation.findMany({
       where: {
         applicationId,
@@ -387,6 +392,10 @@ export async function eraseEndUser(args: {
     ]);
     // CreditBalance carries no free-form PII (just a numeric balance), retained
     // as-is via its FK to the tombstone.
+    await tx.lemonSqueezyImportItem.updateMany({
+      where: { applicationId, OR: [{ endUserId }, { email: { in: addresses } }] },
+      data: { email: null },
+    });
     const billingLog = await eraseEndUserFromBillingLog(tx, { applicationId, endUserId });
 
     // ── 2b. EMAIL and WEBHOOK logs: the address outlives the account ────────
@@ -630,6 +639,7 @@ export async function eraseEndUser(args: {
         contactsErased: contacts.contactIds.length,
         organizationInvitationsErased: pendingInvitations.count + pastInvitations.count,
         billingEventsScrubbed: billingLog.events + billingLog.queued,
+        appDataDocumentsDeleted: appDataDocuments.count,
       },
     } satisfies EraseResult;
     // Prisma's 5-second default is sized for a handful of statements. A

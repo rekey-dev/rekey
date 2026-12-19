@@ -17,9 +17,10 @@
  * cannot take it, an amount no row can hold) is acknowledged and written to
  * the billing log as `payment.not_recorded`, so an operator sees it.
  *
- * It does not revoke what the payment bought. Clawing back credits, licences
- * and subscriptions is #413. Until then the operator reverses credits with
- * `credits.grant({ reason: 'ADJUST', amount: -n })`, which is audited.
+ * The refund that completes a one-time purchase's amount, once settled, ends
+ * that purchase in the same transaction (`refund-ends-purchase.ts`). A partial
+ * refund, a chargeback and a refund of a recurring subscription's payment end
+ * nothing; the billing log says so on a `payment.refund_outcome` entry.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -51,6 +52,7 @@ function factFor(ev: PaymentRefundedEvent, refund: ProviderRefund | null, amount
     reason: null,
     initiatedBy: 'PROVIDER',
     providerEventId: ev.providerEventId,
+    ...(ev.chargeback === true && { chargeback: true }),
   };
 }
 
@@ -165,7 +167,10 @@ export async function applyPaymentRefunded(ev: PaymentRefundedEvent, ctx: ApplyC
       applicationId: ev.applicationId,
       providerPaymentId: ev.providerPaymentId,
     });
-    if (payment === null) return { kind: 'unknown' };
+    // A provider refunds only money it took: another's report must not end what the payment bought.
+    if (payment === null || (ctx.provider !== undefined && payment.provider !== null && payment.provider !== ctx.provider)) {
+      return { kind: 'unknown' };
+    }
     if (!REFUNDABLE_STATUSES.includes(payment.status)) {
       return { kind: 'not-refundable', status: payment.status, paymentId: payment.id };
     }
@@ -188,7 +193,7 @@ export async function applyPaymentRefunded(ev: PaymentRefundedEvent, ctx: ApplyC
   switch (outcome.kind) {
     case 'recorded':
       kickDeliveries(outcome.deliveryIds);
-      ctx.log.info(logContext, 'payment.refunded: refund recorded; entitlements NOT revoked (see #413)');
+      ctx.log.info(logContext, 'payment.refunded: refund recorded');
       return;
     case 'replay':
     case 'unchanged':

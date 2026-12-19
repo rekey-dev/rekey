@@ -935,6 +935,15 @@ export const operatorWriteTools: OperatorTool[] = [
             'their own; "server_only" refuses that from a browser key, so releases go through ' +
             'the operator or a secret key. Only meaningful with deviceBinding "required".',
         },
+        deviceOverLimit: {
+          type: 'string',
+          enum: ['keep', 'release_oldest', 'release_newest'],
+          description:
+            'What happens to devices an end-user holds beyond max_devices once that limit drops. ' +
+            '"keep" (default) leaves them signed in and only refuses new ones; "release_oldest" and ' +
+            '"release_newest" release the surplus, by when each device was first seen, the next ' +
+            'time any of the end-user\'s devices signs in or refreshes.',
+        },
         accountDeletion: {
           type: 'string',
           enum: ['self_service', 'server_only', 'off'],
@@ -998,6 +1007,9 @@ export const operatorWriteTools: OperatorTool[] = [
         }),
         ...(args.deviceRelease !== undefined && {
           deviceRelease: args.deviceRelease as 'self_service' | 'server_only',
+        }),
+        ...(args.deviceOverLimit !== undefined && {
+          deviceOverLimit: args.deviceOverLimit as 'keep' | 'release_oldest' | 'release_newest',
         }),
         ...(args.accountDeletion !== undefined && {
           accountDeletion: args.accountDeletion as 'self_service' | 'server_only' | 'off',
@@ -1272,8 +1284,8 @@ export const operatorWriteTools: OperatorTool[] = [
       'SECURITY: the secret you pass travels through the MCP client, only use this from a ' +
       'trusted client. Omit a field to keep its stored value on an edit; leave webhook secrets ' +
       'blank to auto-configure them later in the panel where the provider supports it. ' +
-      '"external" is an inbound-only provider for your own billing system: it takes only ' +
-      'webhookSecret, the HMAC key that system signs events with (see docs/external-billing.md).',
+      '"external" is an inbound-only provider for your own billing system: webhookSecret is ' +
+      'the HMAC key that system signs events with (see docs/external-billing.md).',
     write: true,
     admin: true,
     inputSchema: {
@@ -1281,18 +1293,11 @@ export const operatorWriteTools: OperatorTool[] = [
       properties: {
         applicationId: { type: 'string', minLength: 1 },
         provider: { type: 'string', enum: registryNames },
-        // Stripe
-        apiKey: { type: 'string', description: 'Stripe secret key (sk_…).' },
-        // PayPal
-        clientId: { type: 'string' },
-        clientSecret: { type: 'string' },
-        // Razorpay
-        keyId: { type: 'string' },
-        keySecret: { type: 'string' },
-        // Shared webhook secret/id (provider-specific meaning; the only field
-        // the external provider takes)
-        webhookSecret: { type: 'string' },
-        webhookId: { type: 'string' },
+        // Every credential field of every module, so a new provider's fields
+        // are accepted without editing this list.
+        ...Object.fromEntries(
+          registryNames.flatMap((n) => getModule(n)!.credentialSchema.map((f) => [f.key, { type: 'string' }])),
+        ),
         mode: { type: 'string', enum: ['test', 'live'] },
         countries: { type: 'array', items: { type: 'string' } },
         currencies: {

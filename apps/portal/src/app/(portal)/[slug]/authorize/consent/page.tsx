@@ -25,8 +25,8 @@ export const dynamic = 'force-dynamic';
 
 function Expired(): React.JSX.Element {
   return (
-    <div className="mx-auto max-w-sm space-y-4 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">{AUTHORIZE_EXPIRED_HEADING}</h1>
+    <div className="portal-auth">
+      <h1 className="portal-title">{AUTHORIZE_EXPIRED_HEADING}</h1>
       <p role="status" className="text-sm text-[var(--color-muted-fg)]">
         {AUTHORIZE_EXPIRED_COPY}
       </p>
@@ -59,8 +59,8 @@ export default async function AuthorizeConsentPage({
     // back here, so a plain redirect to it would loop.
     if (isSessionRefusal(preview.code)) {
       return (
-        <div className="mx-auto max-w-sm space-y-4 pt-10">
-          <h1 className="text-lg font-semibold text-[var(--color-fg)]">Sign in again to continue</h1>
+        <div className="portal-auth">
+          <h1 className="portal-title">Sign in again to continue</h1>
           <p className="text-sm text-[var(--color-muted-fg)]">Your session has ended. Sign in again to come back to this request.</p>
           <form action={switchAccountAction.bind(null, slug, id)}>
             <SubmitButton pendingLabel="Signing out…" className="w-full">
@@ -74,8 +74,8 @@ export default async function AuthorizeConsentPage({
       const named = typeof preview.details?.client_name === 'string' ? preview.details.client_name : null;
       const client = shownClientName(named);
       return (
-        <div className="mx-auto max-w-sm space-y-4 pt-10">
-          <h1 className="text-lg font-semibold text-[var(--color-fg)]">This app cannot be approved here</h1>
+        <div className="portal-auth">
+          <h1 className="portal-title">This app cannot be approved here</h1>
           <p role="status" className="text-sm text-[var(--color-muted-fg)]">
             {appName} signs in from the app itself, so it cannot approve {client ?? 'this app'} here.
           </p>
@@ -91,8 +91,8 @@ export default async function AuthorizeConsentPage({
       return <Expired />;
     }
     return (
-      <div className="mx-auto max-w-sm space-y-4 pt-10">
-        <h1 className="text-lg font-semibold text-[var(--color-fg)]">This request could not be loaded</h1>
+      <div className="portal-auth">
+        <h1 className="portal-title">This request could not be loaded</h1>
         <Banner tone="error">
           The sign-in service did not answer. Reload this page in a moment, or start again from the app that sent you
           here.
@@ -110,7 +110,7 @@ export default async function AuthorizeConsentPage({
 
   return (
     <div className="mx-auto max-w-md space-y-5 pt-10">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Allow access to your {appName} account?</h1>
+      <h1 className="portal-title">Allow access to your {appName} account?</h1>
 
       {error && <Banner tone="error">{authorizeErrorCopy(error)}</Banner>}
 
@@ -169,7 +169,7 @@ export default async function AuthorizeConsentPage({
         <form action={allowAuthorizationAction.bind(null, slug, id, client)} className="flex-1 space-y-3">
           {request.organizations.length > 0 && (
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-[var(--color-fg)]">Act for</legend>
+              <legend className="portal-label">Act for</legend>
               <label className="flex items-center gap-2 text-sm">
                 <input type="radio" name="organization" value="personal" defaultChecked /> Your personal account
               </label>

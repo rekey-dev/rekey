@@ -9,7 +9,7 @@
 const COPY: Readonly<Record<string, (provider: string) => string>> = {
   OAUTH_STATE_MISMATCH: () =>
     'This sign-in expired or was started in another browser or tab. Start again from this page.',
-  OAUTH_CANCELED: (p) => `Sign-in with ${p} was canceled. Choose a way to sign in.`,
+  OAUTH_CANCELED: (p) => `Sign-in with ${p} was cancelled. Choose a way to sign in.`,
   OAUTH_EMAIL_NOT_VERIFIED: (p) =>
     `${p} has not confirmed the email address on that account, and an account here already uses that address. ` +
     'Sign in to that account another way.',
@@ -54,7 +54,7 @@ export function isSocialSignInCode(code: string): boolean {
 
 /**
  * @example
- * socialSignInErrorCopy('OAUTH_CANCELED', 'Google'); // 'Sign-in with Google was canceled. Choose a way to sign in.'
+ * socialSignInErrorCopy('OAUTH_CANCELED', 'Google'); // 'Sign-in with Google was cancelled. Choose a way to sign in.'
  */
 export function socialSignInErrorCopy(code: string, provider: string): string {
   const known = Object.prototype.hasOwnProperty.call(COPY, code) ? COPY[code] : undefined;

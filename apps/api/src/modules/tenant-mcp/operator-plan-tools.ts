@@ -99,6 +99,17 @@ const UpdatePlanArgs = z
     licenseDurationDays: z.number().int().min(0).max(INT_MAX).optional().describe('LICENSE plans only.'),
     creditsAmount: z.number().int().min(0).max(INT_MAX).optional().describe('CREDIT plans only. A count, not money.'),
     localPrices: PlanLocalPricesBody.optional().describe(PLAN_LOCAL_PRICES_DESCRIPTION),
+    priority: z
+      .number()
+      .int()
+      .min(0)
+      .max(1_000_000)
+      .nullable()
+      .optional()
+      .describe(
+        'Rank among the ranked plans: of the ranked plans a subject holds, only the highest number counts toward ' +
+          'features and included usage. Null makes the plan an add-on, which always counts. No two plans share one.',
+      ),
   })
   .strict();
 
@@ -127,7 +138,9 @@ export const operatorPlanTools: OperatorTool[] = [
       'Each plan also carries `checkout.ready`: false means a buyer sent to checkout for it is refused, and ' +
       '`checkout.blockers` says by which provider and how to repair it. Check it after configuring a billing ' +
       'provider: plans register with the provider when they are CREATED, so a plan created before the ' +
-      'credentials existed has no price behind it at the provider, and register_plan_with_provider repairs it.',
+      'credentials existed has no price behind it at the provider, and register_plan_with_provider repairs it. ' +
+      'A plan whose only blocker is PROVIDER_INBOUND_ONLY is sold through an external billing system that ' +
+      'activates subscriptions by posting events: that is the configuration, not a fault, and there is nothing to repair.',
     args: z.object({ applicationId: ApplicationIdArg }).strict(),
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (ctx, input) => {
@@ -202,7 +215,7 @@ export const operatorPlanTools: OperatorTool[] = [
     name: 'update_plan',
     description:
       "Edit a plan's ENTITLEMENTS and its local prices rule ONLY: its display name, LICENSE seats or " +
-      'duration, CREDIT amount, or `localPrices` (INHERIT, TRUSTED or OFF: whether a buyer\'s country ' +
+      'duration, CREDIT amount, `priority` (its rank among the plans; null for an add-on), or `localPrices` (INHERIT, TRUSTED or OFF: whether a buyer\'s country ' +
       'may select one of the plan\'s prices in another currency; a change is written to the billing ' +
       'log as plan.local_prices_changed). You CANNOT change a price or the interval here. To change pricing, ARCHIVE this plan ' +
       '(set_plan_active active=false) and CREATE a replacement (create_plan) under a DIFFERENT slug, ' +
@@ -219,6 +232,7 @@ export const operatorPlanTools: OperatorTool[] = [
         ...(input.licenseDurationDays !== undefined && { licenseDurationDays: input.licenseDurationDays }),
         ...(input.creditsAmount !== undefined && { creditsAmount: input.creditsAmount }),
         ...(input.localPrices !== undefined && { localPrices: input.localPrices }),
+        ...(input.priority !== undefined && { priority: input.priority }),
       };
       const plan = await plansService.updateEntitlements(app.id, input.slug, patch, { operatorId: ctx.tenantUserId });
       auditOperatorWrite(ctx, 'app.plan_entitlements_updated', app.id, {

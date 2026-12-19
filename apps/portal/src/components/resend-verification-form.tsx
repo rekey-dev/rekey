@@ -14,7 +14,7 @@ export function ResendVerificationForm({
   return (
     <form action={resendVerificationAction.bind(null, slug, from)} className="space-y-3">
       <label className="block space-y-1.5">
-        <span className="text-sm font-medium text-[var(--color-fg)]">Email</span>
+        <span className="portal-label">Email</span>
         <input
           name="email"
           type="email"
@@ -23,7 +23,7 @@ export function ResendVerificationForm({
           autoComplete="email"
           defaultValue={email}
           placeholder="you@example.com"
-          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm"
+          className="portal-input"
         />
       </label>
       <SubmitButton pendingLabel="Sending…" className="w-full">

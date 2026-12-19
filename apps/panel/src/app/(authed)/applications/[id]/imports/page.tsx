@@ -12,6 +12,7 @@
 
 import * as React from 'react';
 import Link from '@/components/Link';
+import { Icon } from '@/components/Icon';
 import { redirect } from 'next/navigation';
 import { errorMessage } from '@/lib/error-message';
 import { api, apiGet, getApplication, PanelApiError } from '@/lib/api';
@@ -53,7 +54,7 @@ const START_ERR: Record<string, string> = {
   PROVIDER_CANNOT_LIST_SUBSCRIPTIONS:
     'That provider has no list API, so there is nothing to import from. Only a billing system that exposes its subscriptions can be read.',
   EXTERNAL_PULL_NOT_CONFIGURED:
-    'No subscriptions endpoint is configured for the external provider. Set the URL and pull token under Billing → Setup → Providers.',
+    'No subscriptions endpoint is configured for the external provider. Set the URL and pull token under Billing setup → Providers.',
   EXTERNAL_PULL_URL_REFUSED:
     'That subscriptions endpoint is not a permitted target. It must be a public HTTPS URL.',
   EXTERNAL_PULL_UNREACHABLE: 'The subscriptions endpoint did not respond in time.',
@@ -62,7 +63,7 @@ const START_ERR: Record<string, string> = {
   EXTERNAL_PULL_MALFORMED:
     'The endpoint replied with something other than a JSON object containing an `items` array.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can import subscriptions.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
+  APP_ACCESS_DENIED: 'Your access to this product does not include billing changes.',
 };
 
 async function startImport(applicationId: string, formData: FormData): Promise<void> {
@@ -110,11 +111,19 @@ export default async function ImportsPage({
     <div className="space-y-5">
       <SectionHeader
         title="Imports"
-        description="Bring in what a billing system already sold, before it was connected to Rekey. Starting an import previews it; nothing is written until you apply."
+        description="Copy subscriptions that another billing system already sold into Rekey, so those customers keep their access. Starting an import only previews it. Nothing is written until you apply it."
         action={<StartButton applicationId={id} error={startError} />}
       />
 
       {startError && <Banner tone="error">{errorMessage(START_ERR, startError)}</Banner>}
+
+      <p className="text-sm text-[var(--color-muted-fg)]">
+        Moving licence keys off Lemon Squeezy?{' '}
+        <Link href={`/applications/${id}/lemon-squeezy-import`} className="text-[var(--color-primary)] hover:underline">
+          Use the Lemon Squeezy import
+        </Link>
+        .
+      </p>
 
       <Card className="space-y-2">
         <h3 className="text-sm font-semibold text-[var(--color-fg)]">Before you start</h3>
@@ -124,16 +133,16 @@ export default async function ImportsPage({
             between the two systems will not match, and will be reported rather than guessed at.
           </li>
           <li>
-            An end-user who already has a live subscription in Rekey is <strong>skipped</strong>.
-            An import never overwrites entitlement somebody already has.
+            A customer who already has a live subscription in Rekey is <strong>skipped</strong>.
+            An import never replaces what somebody already has.
           </li>
           <li>
             Importing <strong>announces</strong> <code className="font-mono">subscription.activated</code>{' '}
-            to your webhook endpoints for every row, the same as a real sale. If something
-            downstream provisions on that event, it will run for all of them.
+            to your webhook endpoints for every row, the same as a real sale. Anything that
+            reacts to a sale, such as a welcome email, will run for all of them.
           </li>
           <li>
-            Provider plans map to Rekey plans by slug, or by a provider id recorded on the plan.
+            Provider plans match Rekey plans by slug (the plan&apos;s short name), or by a provider id recorded on the plan.
             Unmapped rows are reported so you can fix the mapping and run again.
           </li>
           <li>
@@ -159,6 +168,7 @@ export default async function ImportsPage({
         ) : runs.items.length === 0 ? (
           <EmptyState
             variant="inline"
+            icon={<Icon name="download" size={24} />}
             title="No imports yet"
             description={`Nothing has been imported into ${application.name}.`}
           />
@@ -224,7 +234,7 @@ function StartButton({
   return (
     <Modal
       modalKey="start"
-      title="Imports"
+      title="Import subscriptions"
       description="This reads your billing system and shows you what it found. Nothing is written until you review the result and apply it."
       trigger="Import subscriptions"
     >
@@ -248,12 +258,13 @@ function StartButton({
         >
           <select name="matchStrategy" defaultValue="email" className={inputCls}>
             <option value="email">Skip them, and list them for me</option>
-            <option value="email_or_create">Create an unlinked end-user for them</option>
+            <option value="email_or_create">Create a customer account for them</option>
           </select>
         </Field>
         <Banner tone="info">
-          An unlinked end-user has no password and an unverified address. They get in through the
-          normal recovery paths: magic link, password reset, or OAuth.
+          A new account has no password, and its address is not confirmed yet. The customer gets in
+          the usual ways: an emailed sign-in link, a password reset, or signing in with Google or
+          another provider.
         </Banner>
         <SubmitButton pendingLabel="Reading…">Preview the import</SubmitButton>
       </ActionForm>

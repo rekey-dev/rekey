@@ -81,7 +81,7 @@ describe('currencyChoice', () => {
       { label: 'Razorpay', repair: 'connect' },
     ]);
     expect(unchargeableReason(inr)).toBe(
-      'No enabled provider can charge INR. To sell in it: tick INR on Stripe, or connect Razorpay.',
+      'No provider that is on can charge INR. To sell in it: tick INR on Stripe, or connect Razorpay.',
     );
   });
 

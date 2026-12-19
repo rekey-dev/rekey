@@ -73,9 +73,13 @@ export type {
   SelfCreditLedgerEntryDto,
   ContactListPublicDto,
   ListSubscribeRequest,
+  ReferralClickDto,
+  ReferralAttributionResultDto,
+  ReferralReference,
   ProfileStateDto,
   OnboardingStatus,
 } from './client.js';
+export { captureReferral, REFERRAL_COOKIE } from './referral-capture.js';
 export { mcpConnectionInfo } from './mcp.js';
 export type { McpConnectionInfo } from './mcp.js';
 

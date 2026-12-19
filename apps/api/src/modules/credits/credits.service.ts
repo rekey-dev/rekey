@@ -98,6 +98,8 @@ interface ApplyDeltaInput extends CreditSubjectInput {
   paymentId?: string | undefined;
   /** The plan price the credits were bought at. */
   planPriceId?: string | undefined;
+  /** Debit without the balance guard. Only `clawBack` sets it. */
+  mayGoNegative?: true | undefined;
 }
 
 /**
@@ -198,6 +200,19 @@ async function applyDelta(input: ApplyDeltaInput): Promise<ApplyDeltaResult> {
 
     let balanceAfter: number;
     if (input.delta >= 0) {
+      const bal = await tx.creditBalance.upsert({
+        where: balanceWhere,
+        create: {
+          applicationId: input.applicationId,
+          endUserId: subject.endUserId,
+          organizationId: subject.organizationId,
+          subjectKey: subject.subjectKey,
+          balance: input.delta,
+        },
+        update: { balance: { increment: input.delta } },
+      });
+      balanceAfter = bal.balance;
+    } else if (input.mayGoNegative) {
       const bal = await tx.creditBalance.upsert({
         where: balanceWhere,
         create: {
@@ -412,6 +427,58 @@ export const creditsService = {
       });
     }
     return result;
+  },
+
+  /**
+   * Take back the credits a refunded payment bought, in the caller's
+   * transaction. Unlike `consume` the balance may go below zero: credits
+   * already spent become a debt, and `consume` refuses while the balance is
+   * negative, so the debt blocks spending until a purchase or a grant covers
+   * it. Once per payment and subject.
+   *
+   * The caller must hold the refunded payment's row lock. That lock, and the
+   * REFUND entry naming the payment, make it once. An idempotency key would
+   * not: `consume` and operator grants store caller-chosen keys in the same
+   * namespace, so a caller could take the key first and skip the claw-back.
+   *
+   * @example
+   * await creditsService.clawBack({ tx, applicationId, endUserId, amount: 500, paymentId: 'pay_1' });
+   * // balance 120 -> -380
+   */
+  async clawBack(input: CreditSubjectInput & {
+    applicationId: string;
+    amount: number;
+    /** The refunded payment that bought the credits. */
+    paymentId: string;
+    tx: Prisma.TransactionClient;
+    onDeliveries?: ((deliveryIds: string[]) => void) | undefined;
+  }): Promise<ApplyDeltaResult> {
+    const { subjectKey } = resolveCreditSubject(input);
+    const prior = await input.tx.creditLedger.findFirst({
+      where: { applicationId: input.applicationId, subjectKey, paymentId: input.paymentId, reason: 'REFUND', delta: { lt: 0 } },
+    });
+    if (prior !== null) return { balance: prior.balanceAfter, entryId: prior.id, applied: false };
+    if (!Number.isInteger(input.amount) || input.amount <= 0) {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'CREDITS_AMOUNT_INVALID',
+        message: 'Claw-back amount must be a positive integer.',
+        fix: 'Pass the whole number of credits the refunded payment granted.',
+      });
+    }
+    return applyDelta({
+      applicationId: input.applicationId,
+      ...(input.endUserId != null && { endUserId: input.endUserId }),
+      ...(input.organizationId != null && { organizationId: input.organizationId }),
+      delta: -input.amount,
+      reason: 'REFUND',
+      description: 'Credits taken back: the payment that bought them was refunded',
+      metadata: { source: 'refund' },
+      paymentId: input.paymentId,
+      mayGoNegative: true,
+      tx: input.tx,
+      onDeliveries: input.onDeliveries,
+    });
   },
 
   /**

@@ -3,7 +3,7 @@ import { safeHttpUrl, type PortalBranding } from '@/lib/config';
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }): React.JSX.Element {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--color-fg)]">
+    <a href={href} target="_blank" rel="noopener noreferrer" className="portal-link">
       {children}
     </a>
   );

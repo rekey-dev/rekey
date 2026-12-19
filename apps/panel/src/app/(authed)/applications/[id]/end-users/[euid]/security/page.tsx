@@ -38,10 +38,10 @@ import {
 } from '../shared';
 
 const IMPERSONATE_ERR: Record<string, string> = {
-  END_USER_NOT_FOUND: 'That end-user no longer exists in this Application.',
-  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can impersonate end-users.',
-  END_USER_BANNED: 'This end-user is banned. Lift the ban on the Access tab to impersonate them.',
-  END_USER_ERASED: 'This end-user was erased. There is no account left to impersonate.',
+  END_USER_NOT_FOUND: 'That customer no longer exists in this product.',
+  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can sign in as a customer.',
+  END_USER_BANNED: 'This customer is banned. Lift the ban on the Access tab to sign in as them.',
+  END_USER_ERASED: 'This customer was erased. There is no account left to sign in to.',
 };
 
 const inputCls =
@@ -87,7 +87,7 @@ export default async function EndUserSecurityPage({
       <Card className="space-y-3">
         <SectionHeader
           title="Sign-in health"
-          description="Temporary lockouts after repeated failed sign-ins. They expire on their own and are not part of the end-user's record."
+          description="Temporary lockouts after repeated failed sign-ins. They expire on their own and are not part of the customer's record."
         />
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div>
@@ -95,7 +95,7 @@ export default async function EndUserSecurityPage({
               className="text-xs text-[var(--color-muted-fg)]"
               title={
                 lockedNow
-                  ? 'At least this many failures tripped the lockout. The counter is consumed when the lock is set, so this is the threshold, not a live count.'
+                  ? 'At least this many failures locked the account. The count is reset when the lock starts, so this is the limit, not a live count.'
                   : 'Failures in the current 15-minute window. Resets on a successful sign-in.'
               }
             >
@@ -149,14 +149,14 @@ export default async function EndUserSecurityPage({
         <SectionHeader
           title="Sessions"
           count={sessions ? `(${sessions.page.total})` : undefined}
-          description="Live refresh tokens, newest first. A session is not a device: releasing a device revokes its sessions, but a session can exist with no device when the Application does not use device binding."
+          description="Places this customer is signed in right now, newest first. A session is not a device: releasing a device ends its sessions, but a session can exist with no device when this product does not tie sign-ins to devices."
           action={
             sessions && sessions.items.length > 0 ? (
               <ActionForm action={revokeAllSessions.bind(null, id, euid)}>
                 <ConfirmButton
                   variant="subtle"
                   title="Sign out everywhere?"
-                  confirm="Revokes every live session. Access tokens already issued keep working until they expire. This stops new ones being obtained."
+                  confirm="Ends every session, so they must sign in again. An access token already issued keeps working until it expires (15 minutes by default)."
                   confirmLabel="Sign out everywhere"
                 >
                   Sign out everywhere
@@ -208,8 +208,8 @@ export default async function EndUserSecurityPage({
                         {s.deviceId.slice(0, 10)}…
                       </Link>
                     ) : (
-                      <span title="This session was created without a device fingerprint.">
-                        unbound
+                      <span title="This session was started without a device ID, so it is not tied to a device.">
+                        no device
                       </span>
                     )}
                   </TD>
@@ -236,14 +236,14 @@ export default async function EndUserSecurityPage({
         <SectionHeader
           title="Activity"
           count={`(${shown.length})`}
-          description={`Last ${AUTH_EVENTS_SHOWN} recorded events for this end-user, newest first: theirs, an operator's on them, and the system's.`}
+          description={`Last ${AUTH_EVENTS_SHOWN} recorded events for this customer, newest first: theirs, your team's on them, and Rekey's own.`}
         />
 
         <Banner tone="info">
-          Sign-ins, credential changes and operator actions, including{' '}
-          <strong>failed</strong> sign-ins and lockouts for this end-user. Attempts against an
-          address that was never registered are deliberately not recorded, so credential stuffing
-          shows in the request log rather than here. The counter above is the live lockout state
+          Sign-ins, password and sign-in changes and your team&apos;s actions, including{' '}
+          <strong>failed</strong> sign-ins and lockouts for this customer. Attempts against an
+          address that was never registered are deliberately not recorded here. Repeated guessing
+          like that shows in the request log instead. The counter above is the live lockout state
           and it resets on a successful sign-in.
         </Banner>
 
@@ -251,13 +251,13 @@ export default async function EndUserSecurityPage({
           <EmptyState
             variant="inline"
             title="Activity is not visible to your role"
-            description="Listing security events requires the OWNER or ADMIN workspace role."
+            description="Only workspace owners and admins can see security events."
           />
         ) : shown.length === 0 ? (
           <EmptyState
             variant="inline"
             title="No recorded events"
-            description="Nothing has been recorded for this user yet."
+            description="Nothing has been recorded for this customer yet."
           />
         ) : (
           <Table minWidth="min-w-[44rem]">
@@ -300,17 +300,17 @@ export default async function EndUserSecurityPage({
 
       <Card className="space-y-3">
         <div>
-          <h3 className="text-sm font-semibold text-[var(--color-fg)]">Sign in as this user (support)</h3>
+          <h3 className="text-sm font-semibold text-[var(--color-fg)]">Sign in as this customer (support)</h3>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            Owners and admins only. Creates a token that lets you act as this user in your app for 5
-            minutes, so you can see what they see. Every use is recorded in the audit log under your
-            name.
+            Owners and admins only. Creates a token that lets you act as this customer in your app for
+            5 minutes, so you can see what they see. Creating it is recorded in the audit log under your
+            name; what you do with it shows in their activity as their own.
           </p>
         </div>
         <RevealActionForm action={impersonate.bind(null, id, euid)} clearParams={['impError']} className="flex items-end gap-2">
           <label className="block flex-1 space-y-1.5">
             <span className="text-sm font-medium text-[var(--color-fg)]">
-              Reason (optional, audit-logged)
+              Reason (optional, kept in the audit log)
             </span>
             <input
               type="text"
@@ -320,7 +320,7 @@ export default async function EndUserSecurityPage({
               className={inputCls}
             />
           </label>
-          <SubmitButton pendingLabel="Creating…">Sign in as this user</SubmitButton>
+          <SubmitButton pendingLabel="Creating…">Sign in as this customer</SubmitButton>
         </RevealActionForm>
       </Card>
 
@@ -343,7 +343,7 @@ export default async function EndUserSecurityPage({
                   <TR key={p.id} hover>
                     <TD className="font-medium">
                       {p.deviceName ?? (
-                        <span className="font-normal text-[var(--color-muted-fg)]">—</span>
+                        <span className="font-normal text-[var(--color-muted-fg)]">unnamed</span>
                       )}
                     </TD>
                     <TD mono className="max-w-[14rem] truncate">
@@ -357,9 +357,9 @@ export default async function EndUserSecurityPage({
               </TBody>
             </Table>
             <p className="text-xs text-[var(--color-muted-fg)]">
-              Passkeys are managed by the end-user in your app. To remove one, the user deletes it
-              there; erasing the account removes all of them. A passkey is not a device: it is a
-              credential, and it takes no device slot.
+              Passkeys are managed by the customer in your app. To remove one, they delete it there.
+              Erasing the account removes all of them. A passkey is not a device: it is a way to
+              sign in, and it takes no device slot.
             </p>
           </>
         )}
@@ -367,30 +367,30 @@ export default async function EndUserSecurityPage({
 
       <section className="space-y-3">
         <SectionHeader
-          title="Recent impersonations"
+          title="Recent sign-ins as this customer"
           count={`(${detail.recentImpersonations.length})`}
           action={
             detail.recentImpersonations.some((r) => r.endedAt === null) ? (
               <ActionForm action={endImpersonations.bind(null, id, euid)}>
                 <ConfirmButton
-                  title="End every live impersonation?"
-                  confirm="Every open impersonation of this end-user ends now, whoever minted it, and the tokens they issued stop working immediately. The audit rows stay."
-                  confirmLabel="End impersonations"
+                  title="End every live sign-in as this customer?"
+                  confirm="Every open sign-in as this customer ends now, whoever started it, and its tokens stop working at once. The audit log entries stay."
+                  confirmLabel="End them"
                 >
-                  End live impersonations
+                  End live sign-ins as this customer
                 </ConfirmButton>
               </ActionForm>
             ) : undefined
           }
         />
         {detail.recentImpersonations.length === 0 ? (
-          <EmptyState variant="inline" title="No operator has impersonated this user" />
+          <EmptyState variant="inline" title="Nobody on your team has signed in as this customer" />
         ) : (
           <Table minWidth="min-w-[40rem]">
             <THead>
               <TR>
                 <TH>Started</TH>
-                <TH>Operator</TH>
+                <TH>Team member</TH>
                 <TH>Reason</TH>
                 <TH>IP</TH>
               </TR>
@@ -403,7 +403,7 @@ export default async function EndUserSecurityPage({
                     {r.operatorEmail ?? <span className="font-mono">{r.operatorUserId}</span>}
                   </TD>
                   <TD className="text-xs">
-                    {r.reason ?? <span className="text-[var(--color-muted-fg)]">—</span>}
+                    {r.reason ?? <span className="text-[var(--color-muted-fg)]">none</span>}
                   </TD>
                   <TD muted className="text-xs">
                     {r.ip ?? '—'}

@@ -23,7 +23,7 @@ import { ConfirmSubmit } from '@/components/confirm-submit';
 export const dynamic = 'force-dynamic';
 
 const mutedCls = 'text-sm text-[var(--color-muted-fg)]';
-const linkCls = 'underline hover:text-[var(--color-fg)]';
+const linkCls = 'portal-link';
 
 function devicesWord(n: number): string {
   return n === 1 ? '1 device' : `${n} devices`;
@@ -81,7 +81,7 @@ export default async function DevicesPage({
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-semibold text-[var(--color-fg)]">Your devices</h1>
+      <h1 className="portal-title">Your devices</h1>
       {removed && (
         <Banner tone="success">
           {deviceName(removed)} was removed. You can now sign in to {appName} on your new device.
@@ -107,7 +107,7 @@ export default async function DevicesPage({
           <p className={mutedCls}>Your devices could not be loaded right now. Reload the page to try again.</p>
         ) : devices.length === 0 ? (
           <p className={mutedCls}>
-            No devices are using {appName} right now. Devices appear here after you sign in to the app on them.
+            No devices yet. A device appears here once you sign in to {appName} on it.
           </p>
         ) : (
           <div className="space-y-4">
@@ -121,13 +121,16 @@ export default async function DevicesPage({
                 .
               </p>
             )}
-            <ul className="divide-y divide-[var(--color-border)]">
+            <ul className="-mb-3 divide-y divide-[var(--color-border)]">
               {devices.map((device) => {
                 const name = deviceName(device);
                 return (
                   <li key={device.id} className="flex items-center justify-between gap-3 py-3">
                     <span className="min-w-0 text-sm text-[var(--color-fg)]">
-                      {name} · Last used {formatDate(device.lastSeenAt, locale, PORTAL_TIME_ZONE)}
+                      <span className="block truncate font-medium">{name}</span>
+                      <span className="block text-xs text-[var(--color-muted-fg)]">
+                        Last used {formatDate(device.lastSeenAt, locale, PORTAL_TIME_ZONE)}
+                      </span>
                     </span>
                     {!selfReleaseOff && (
                       <form action={removeDeviceAction.bind(null, slug, device.id)} className="shrink-0">

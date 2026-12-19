@@ -2,7 +2,7 @@
 
 You are an AI agent reading the Rekey CLI. This file tells you how to use it correctly on the first try.
 
-**Three credentials, by command.** `init`, `apps` and `plans list|create|set-active` drive the deployment-wide admin API and need `SUPER_ADMIN_KEY`, which only whoever runs the deployment holds. If the user is on Rekey Cloud (`REKEY_URL=https://api.rekey.dev`) they do not have that key and never will: do not ask them for it. Point them at the panel for bootstrap and at the hosted operator MCP (`https://api.rekey.dev/api/v1/tenant/mcp`, see [rekey.dev/docs/mcp](https://rekey.dev/docs/mcp)) for agent access. `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics` and the money checks of `doctor` take an operator personal access token, and `lists` an Application secret key; those work anywhere, Rekey Cloud included.
+**Three credentials, by command.** `init`, `apps` and `plans list|create|set-active` drive the deployment-wide admin API and need `SUPER_ADMIN_KEY`, which only whoever runs the deployment holds. If the user is on Rekey Cloud (`REKEY_URL=https://api.rekey.dev`) they do not have that key and never will: do not ask them for it. Point them at the panel for bootstrap and at the hosted operator MCP (`https://api.rekey.dev/api/v1/tenant/mcp`, see [rekey.dev/docs/mcp](https://rekey.dev/docs/mcp)) for agent access. `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor` take an operator personal access token, and `lists` an Application secret key; those work anywhere, Rekey Cloud included.
 
 ## Two design rules
 
@@ -16,7 +16,7 @@ You are an AI agent reading the Rekey CLI. This file tells you how to use it cor
 | `REKEY_URL` | `--api-url <url>` | Where the API is. e.g. `http://localhost:3030` or `https://rekey.example.com`. |
 | `SUPER_ADMIN_KEY` | `--admin-key <hex>` | Bootstrap admin credential, for `init`, `apps`, `plans list`, `plans create`, `plans set-active`, and the `billing-outbox` check of `doctor`. |
 | `REKEY_SECRET` | `--secret-key <key>` | An Application secret key, for `lists`. |
-| `REKEY_OPERATOR_TOKEN` | `--operator-token <token>` | An operator personal access token, for `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics` and the money checks of `doctor`. Reads need the `read` scope; `plans local-prices`, `plans prices add|update|archive`, `coupons create|update` and `billing reporting-currency set` need `applications:write`. Issuing a refund and changing the unavailable-currency default need an operator session: do them in the panel. |
+| `REKEY_OPERATOR_TOKEN` | `--operator-token <token>` | An operator personal access token, for `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor`. Reads need the `read` scope; `plans local-prices`, `plans prices add|update|archive`, `coupons create|update`, `releases publish|withdraw` and `billing reporting-currency set` need `applications:write`. Issuing a refund and changing the unavailable-currency default need an operator session: do them in the panel. |
 
 `rekey doctor` checks these and returns a structured report. Read its output before invoking other commands when you're not sure of the env state.
 
@@ -45,6 +45,9 @@ rekey plans prices list <plan> --app <id>
 rekey plans prices add <plan> <currency> <amount> --app <id> [--countries IN,NP]
 rekey plans prices update <plan> <currency> --app <id> [--amount <n>] [--countries IN,NP]
 rekey plans prices archive <plan> <currency> --app <id>
+rekey releases upload <files...> --app <id> --release-version 1.4.0 [--publish]   # drafts; --publish needs releases:publish
+rekey releases publish <version> --app <id> [--rollout-percentage 10]           # needs releases:publish
+rekey releases list --app <id>
 rekey coupons list --app <id>
 rekey coupons show <code> --app <id>
 rekey coupons create --app <id> --code X

@@ -43,6 +43,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { ACCESS_COOKIE, REFRESH_COOKIE, publicPost } from '@/lib/api';
 import { clearMfaChallenge } from '@/lib/mfa-challenge';
+import { signedOutPath } from '@/lib/session-refresh';
 
 /** True when the browser says another site initiated this request. */
 function isCrossSite(req: NextRequest): boolean {
@@ -57,9 +58,9 @@ async function signOut(req: NextRequest): Promise<Response> {
     );
   }
   const reason = req.nextUrl.searchParams.get('reason');
-  const target = reason
-    ? `/login?reason=${encodeURIComponent(reason)}`
-    : '/login';
+  // A `next` is kept only alongside a reason (a session that ran out), and
+  // only once validated: see `signedOutPath`.
+  const target = reason ? signedOutPath(reason, req.nextUrl.searchParams.get('next')) : '/login';
   // Emit a RELATIVE Location so the browser resolves it against the public URL
   // it's on (panel.rekey.dev), NOT `req.url`, which behind a proxy is the
   // internal bind address (e.g. 0.0.0.0:3031). Same pattern as the magic-link /

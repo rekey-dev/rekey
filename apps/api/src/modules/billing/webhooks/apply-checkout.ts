@@ -9,8 +9,8 @@
  * case, and the subscription is left as it was.
  */
 
-import type { Subscription } from '@prisma/client';
-import { isEntitlingStatus, ENTITLING_SUBSCRIPTION_STATUSES } from '@rekey.dev/shared-types';
+import type { Prisma, Subscription } from '@prisma/client';
+import { isEntitlingStatus } from '@rekey.dev/shared-types';
 import { prisma } from '../../../lib/prisma.js';
 import { recordMoneyPathBillingEvent } from '../../billing-log/index.js';
 import { entitlementsService } from '../entitlements.service.js';
@@ -26,9 +26,20 @@ import { logNotRecorded } from './not-recorded.js';
 import { logPaymentRecorded, logSubscriptionActivated, type Origin } from '../money-events.js';
 import type { CheckoutApprovedEvent, CheckoutCompletedEvent } from '../providers/module-types.js';
 import { enqueuePaymentEvent, enqueueSubscriptionEvent } from './billing-events.js';
+import { accrueCommission } from '../../referrals/commission-ledger.js';
+import { isolatedFromMoneyPath } from '../../referrals/isolated.js';
 import { judgeCharge, type ChargeVerdict } from './charge-check.js';
 import { recordUnappliedCharge, writeSucceededPayment } from './apply-payment.js';
-import { clearedOnReactivation, redeemSessionCoupon, safeAmount, transitionAllowed, type ApplyContext } from './apply-shared.js';
+import {
+  clearedOnReactivation,
+  lockedSubscription,
+  redeemSessionCoupon,
+  reopensForNewPurchase,
+  safeAmount,
+  TERMINAL_STATUSES,
+  transitionAllowed,
+  type ApplyContext,
+} from './apply-shared.js';
 
 function originOf(ev: { providerEventId: string }, ctx: ApplyContext, provider: string | null): Origin {
   const name = ctx.provider ?? provider;
@@ -121,7 +132,14 @@ async function judgeCompletionCharge(ev: CheckoutCompletedEvent, sub: Subscripti
   }
   const verdict = await judgeCharge(
     sub,
-    { amount, currency: charge.currency, providerPaymentId: charge.providerPaymentId, providerSessionId: ev.checkoutSessionId },
+    {
+      amount,
+      currency: charge.currency,
+      providerPaymentId: charge.providerPaymentId,
+      providerSessionId: ev.checkoutSessionId,
+      ...(charge.providerPriceId !== undefined && { providerPriceId: charge.providerPriceId }),
+      ...(charge.providerProductIds !== undefined && { providerProductIds: charge.providerProductIds }),
+    },
     ctx,
   );
   if (verdict.kind === 'not_applied') {
@@ -130,6 +148,15 @@ async function judgeCompletionCharge(ev: CheckoutCompletedEvent, sub: Subscripti
     return { kind: 'refused' };
   }
   return { kind: 'verified', amount, verdict };
+}
+
+/**
+ * Whether a completion may write a live status onto `sub`. A terminal row is
+ * refused, except a CANCELED one-time purchase whose checkout session was
+ * opened on this row and never applied: that is new money for the plan.
+ */
+async function mayComplete(db: Prisma.TransactionClient, sub: Subscription, sessionId: string): Promise<boolean> {
+  return transitionAllowed(sub.status, 'ACTIVE') || reopensForNewPurchase(db, sub, sessionId);
 }
 
 /**
@@ -162,20 +189,26 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
   const before = await prisma.subscription.findFirst({ where });
   // A re-delivered completion for an old session must not resurrect a
   // subscription the buyer cancelled. A genuine re-subscribe walks the row
-  // back to PENDING before this event arrives.
-  if (before && !transitionAllowed(before.status, 'ACTIVE')) {
+  // back to PENDING before this event arrives, and a one-time purchase ended
+  // while this checkout was open is bought again.
+  const refuseTerminal = (status: Subscription['status']): void => {
     ctx.log.warn(
-      { subscriptionId: before.id, currentStatus: before.status, sessionId: ev.checkoutSessionId, providerEventId: ev.providerEventId },
+      { subscriptionId: before?.id, currentStatus: status, sessionId: ev.checkoutSessionId, providerEventId: ev.providerEventId },
       'checkout completion would reopen a terminal subscription, refusing the write',
     );
+  };
+  if (before && !(await mayComplete(prisma, before, ev.checkoutSessionId))) {
+    refuseTerminal(before.status);
     return;
   }
 
   // The discriminator is the provider subscription id, not the fact of a
   // second event: a re-delivery carries the SAME id and stays idempotent.
+  // A PENDING row that already has one is paused at the provider and resumes
+  // billing there, so it is held as firmly as a live one.
   if (
     before &&
-    isEntitlingStatus(before.status) &&
+    (isEntitlingStatus(before.status) || before.status === 'PENDING') &&
     before.providerSubId !== null &&
     ev.providerSubscriptionId !== null &&
     before.providerSubId !== ev.providerSubscriptionId
@@ -228,13 +261,19 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
       ? new Date(Date.now() + trialForSession.trialDays * 86_400_000)
       : null;
 
-  // A retry that lands after the trial converted must not put it back.
-  const trialing = trialEndsAt !== null && before?.status !== 'ACTIVE';
-  const completedStatus = trialing ? 'TRIALING' : 'ACTIVE';
-  // A retried completion finds the row already in the status it writes, and
-  // that is not a second activation.
-  const activatedFrom = before && before.status !== completedStatus ? before : null;
-  const { matched, deliveryIds, paymentId } = await prisma.$transaction(async (tx) => {
+  const { matched, deliveryIds, paymentId, activatedFrom, refused } = await prisma.$transaction(async (tx) => {
+    // Locked and read again: a refund or an operator cancel that lands after
+    // the read above is either seen here or waits for this purchase to commit.
+    const current = before === null ? null : await lockedSubscription(tx, before.id);
+    if (current !== null && !(await mayComplete(tx, current, ev.checkoutSessionId))) {
+      return { matched: 0, deliveryIds: [] as string[], paymentId: undefined, activatedFrom: null, refused: current.status };
+    }
+    // A retry that lands after the trial converted must not put it back.
+    const trialing = trialEndsAt !== null && current?.status !== 'ACTIVE';
+    const completedStatus = trialing ? 'TRIALING' : 'ACTIVE';
+    // A retried completion finds the row already in the status it writes, and
+    // that is not a second activation.
+    const activatedFrom = current !== null && current.status !== completedStatus ? current : null;
     const result = await tx.subscription.updateMany({
       where: {
         ...where,
@@ -246,8 +285,9 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
           OR: [
             { providerSubId: null },
             { providerSubId: ev.providerSubscriptionId },
-            // A PENDING row carrying a stale id is a checkout that never settled.
-            { NOT: { status: { in: [...ENTITLING_SUBSCRIPTION_STATUSES] } } },
+            // An ended row's id is history. A PENDING row's is not: it is
+            // paused at the provider and resumes billing there.
+            { status: { in: [...TERMINAL_STATUSES] } },
           ],
         }),
       },
@@ -262,7 +302,9 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
         ...(activatedFrom ? clearedOnReactivation : {}),
       },
     });
-    if (result.count === 0 || !before) return { matched: result.count, deliveryIds: [] as string[], paymentId: undefined };
+    if (result.count === 0 || !before) {
+      return { matched: result.count, deliveryIds: [] as string[], paymentId: undefined, activatedFrom, refused: null };
+    }
 
     // The session's price goes onto the subscription before anything reads
     // it: the activation announced below carries what the buyer pays.
@@ -303,6 +345,7 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
       );
       if (payment !== null) {
         await logPaymentRecorded(tx, payment, origin);
+        await isolatedFromMoneyPath(tx, 'accrue', () => accrueCommission(tx, payment), origin.log);
         ids.push(...(await enqueuePaymentEvent(tx, 'payment.succeeded', payment.id)));
         recorded = payment.id;
       }
@@ -319,8 +362,12 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
         ids.push(...(await enqueueSubscriptionEvent(tx, 'subscription.trial_started', activatedFrom.id)));
       }
     }
-    return { matched: result.count, deliveryIds: ids, paymentId: recorded };
+    return { matched: result.count, deliveryIds: ids, paymentId: recorded, activatedFrom, refused: null };
   });
+  if (refused !== null) {
+    refuseTerminal(refused);
+    return;
+  }
 
   // We lost the race: another completion got the row first and this sale is
   // live at its processor with nothing local pointing at it.
@@ -419,7 +466,7 @@ export async function applyCheckoutApproved(ev: CheckoutApprovedEvent, ctx: Appl
   }
   // Refused BEFORE the capture: taking the buyer's money for a row that must
   // not be reopened would be worse than the status write.
-  if (!transitionAllowed(sub.status, 'ACTIVE')) {
+  if (!(await mayComplete(prisma, sub, ev.checkoutSessionId))) {
     ctx.log.warn(
       { subscriptionId: sub.id, currentStatus: sub.status, orderId: ev.checkoutSessionId },
       'checkout.approved would reopen a terminal subscription, refusing to capture',
@@ -452,9 +499,14 @@ export async function applyCheckoutApproved(ev: CheckoutApprovedEvent, ctx: Appl
   // approval all read PENDING, and only the delivery whose write still sees
   // that status announces the activation.
   const deliveryIds = await prisma.$transaction(async (tx) => {
+    // The money is captured: read the row again under its lock, so a purchase
+    // ended meanwhile is bought again rather than left ended.
+    const current = (await lockedSubscription(tx, sub.id)) ?? sub;
+    const reopens = current.status !== sub.status && (await mayComplete(tx, current, ev.checkoutSessionId));
+    const from = reopens ? current.status : sub.status;
     const flipped = await tx.subscription.updateMany({
-      where: { id: sub.id, status: sub.status },
-      data: { status: 'ACTIVE', providerSubId: ev.checkoutSessionId },
+      where: { id: sub.id, status: from },
+      data: { status: 'ACTIVE', providerSubId: ev.checkoutSessionId, ...(TERMINAL_STATUSES.has(from) && clearedOnReactivation) },
     });
     const completed = await completeCheckoutSession(tx, ev.applicationId, ev.checkoutSessionId, origin);
     if (completed === null) {
@@ -465,7 +517,7 @@ export async function applyCheckoutApproved(ev: CheckoutApprovedEvent, ctx: Appl
         logged: { cause: 'checkout', ...origin },
       });
     }
-    if (flipped.count === 0 || sub.status === 'ACTIVE') return [];
+    if (flipped.count === 0 || from === 'ACTIVE') return [];
     await logSubscriptionActivated(tx, sub.id, { via: 'checkout', trial: false, checkoutSessionId: completed?.id }, origin);
     return enqueueSubscriptionEvent(tx, 'subscription.activated', sub.id);
   });

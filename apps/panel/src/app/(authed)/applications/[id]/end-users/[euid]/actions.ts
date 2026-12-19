@@ -93,11 +93,11 @@ export async function impersonate(
   revalidatePath(base);
   return {
     secret: {
-      title: `Impersonation token for ${result.impersonatedUser.email}`,
+      title: `Sign-in token for ${result.impersonatedUser.email}`,
       value: result.accessToken,
       notes: [
-        `Expires ${formatDateTime(result.accessTokenExpiresAt)}. Use it as X-Rekey-User-Token against your customer app's Rekey-backed endpoints.`,
-        'Rekey records this in impersonation_audits with your operator id.',
+        `Expires ${formatDateTime(result.accessTokenExpiresAt)}. Send it in the X-Rekey-User-Token header to the parts of your app that check sign-in with Rekey.`,
+        'Rekey records this under your name, in Recent sign-ins as this customer on the Security tab.',
       ],
     },
   };
@@ -251,8 +251,22 @@ export async function revokeSession(
  * "I changed laptop and cannot sign in", as one button. Reports the blocked
  * devices it deliberately did not touch, because a count that is quietly short
  * is how an operator concludes the feature is broken.
+ *
+ * From Overview the result stays on Overview, through the support flash: a
+ * redirect from there to the Devices tab is not always committed (rekey issue
+ * #569), which left Overview highlighted over the Devices content.
  */
-export async function releaseAllDevices(applicationId: string, euid: string): Promise<void> {
+export async function releaseAllDevices(applicationId: string, euid: string, from: 'overview' | 'devices'): Promise<void> {
+  if (from === 'overview') {
+    await supportAction(
+      applicationId,
+      euid,
+      '/devices/release-all',
+      undefined,
+      '',
+      (d) => `devices-reset:${Number(d.released) || 0}:${Number(d.sessionsRevoked) || 0}:${Number(d.skippedBlocked) || 0}`,
+    );
+  }
   const base = `${tabBase(applicationId, euid)}/devices`;
   let data: { released: number; sessionsRevoked: number; skippedBlocked: number };
   try {

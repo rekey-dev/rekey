@@ -7,7 +7,7 @@ import { grantCurrencyControl, grantRestriction, type GrantPlanOption, type Held
 /**
  * The plan and currency pickers of the grant dialog. A client component
  * because the currencies on offer are the chosen plan's, less the ones the
- * end-user's existing subscription to it switches off.
+ * customer's existing subscription to it switches off.
  *
  * Both selects are held in state. React resets a form's uncontrolled fields
  * after its action runs, and a select does not take a new default without a
@@ -20,7 +20,7 @@ export function GrantPlanFields({
   keptCurrency,
 }: {
   plans: GrantPlanOption[];
-  /** What this end-user already holds, so a grant the API would refuse is said before it is sent. */
+  /** What this customer already holds, so a grant the API would refuse is said before it is sent. */
   held: readonly HeldSubscription[];
   /** Echoed back on a refusal so the choice is not lost. */
   keptPlanSlug: string | undefined;
@@ -34,12 +34,22 @@ export function GrantPlanFields({
   const restriction = grantRestriction(held, planSlug);
   const restrictionId = React.useId();
   const control = grantCurrencyControl(prices, restriction, currency);
+  const planSelect = React.useRef<HTMLSelectElement>(null);
+  const currencySelect = React.useRef<HTMLSelectElement>(null);
+
+  // The dialog resets its forms when it opens. A controlled select marks no option as its default, so the
+  // reset would show and post the first plan while nothing was chosen.
+  React.useEffect(() => {
+    for (const option of planSelect.current?.options ?? []) option.defaultSelected = option.value === planSlug;
+    for (const option of currencySelect.current?.options ?? []) option.defaultSelected = option.value === control.value;
+  }, [planSlug, control.value]);
 
   return (
     <>
       <Field label="Plan" required hint="Active plans only. Withdrawn plans can still be granted through the API.">
         <select
           name="planSlug"
+          ref={planSelect}
           required
           value={planSlug}
           onChange={(e) => {
@@ -60,10 +70,11 @@ export function GrantPlanFields({
       </Field>
       <Field
         label="Billed in"
-        hint="What this subscriber pays, which is what MRR and subscription events report. Plan default takes the plan’s default price. A subscriber keeps their currency for the life of the subscription."
+        hint="What this subscriber pays. Revenue figures and subscription events report this amount. Plan default uses the plan’s default price. A subscriber keeps their currency for the life of the subscription."
       >
         <select
           name="currency"
+          ref={currencySelect}
           value={control.value}
           onChange={(e) => setCurrency(e.currentTarget.value)}
           aria-describedby={restriction.kind === 'none' ? undefined : restrictionId}

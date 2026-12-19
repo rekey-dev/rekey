@@ -58,8 +58,14 @@ const TenantLimitsView: JsonSchema = {
           type: "integer",
           description: "Lists that are not archived, across every Application.",
         },
+        releaseStorageBytes: {
+          type: "integer",
+          description:
+            "Bytes of installers held in the managed release storage, across every Application. " +
+            "Counts files being checked, uploads no release names yet and files waiting to be deleted.",
+        },
       },
-      required: ["activeEndUsers", "productionApps", "contacts", "contactLists"],
+      required: ["activeEndUsers", "productionApps", "contacts", "contactLists", "releaseStorageBytes"],
     },
   },
   required: ["limits", "usage"],
@@ -100,10 +106,14 @@ function parseLimitsOrThrow(value: unknown): TenantLimits {
       .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
       .join("; ")}`,
     fix:
-      "Send an object using only these keys: `maxActiveEndUsers` and `maxProductionApps` " +
-      "(a non-negative integer, or null for unlimited), `emailSendDailyCap` and " +
-      "`emailSendRecipientHourlyCap` (a positive integer, or null for the deployment " +
-      "default), and `emailAttribution` (true or false). Send `{}` to clear every limit.",
+      "Send an object using only these keys: `maxActiveEndUsers`, `maxProductionApps`, " +
+      "`maxContacts`, `maxContactLists`, `maxAppDataCollections`, `maxAppDataDocuments` and " +
+      "`maxReleaseStorageBytes` (a non-negative integer, or null for unlimited; for " +
+      "`maxReleaseStorageBytes` null leaves only the deployment's per-Application ceiling), " +
+      "`emailSendDailyCap` and `emailSendRecipientHourlyCap` (a positive integer, or null for " +
+      "the deployment default), `contactCaptureDailyCap` (a positive integer, or null for " +
+      "unlimited), and `emailAttribution` (true or false). The PUT replaces every limit, so " +
+      "send the ones to keep with it. Send `{}` to clear every limit.",
   });
 }
 
@@ -415,6 +425,15 @@ export async function tenantsRoutes(app: FastifyInstance): Promise<void> {
                 "Max Applications in this workspace with `environment: PRODUCTION`. " +
                 "Staging and development Applications are never counted and never blocked. " +
                 "Null or omitted = unlimited.",
+            },
+            maxReleaseStorageBytes: {
+              type: "integer",
+              nullable: true,
+              minimum: 0,
+              description:
+                "Max bytes of installers this workspace may hold in the deployment's managed " +
+                "release storage, across every Application. Null or omitted = no limit of its " +
+                "own, only the deployment's per-Application ceiling.",
             },
             emailAttribution: {
               type: "boolean",

@@ -106,8 +106,8 @@ export function ConfirmSubmit({
     variant === 'primary'
       ? `min-h-11 rounded-md bg-[var(--color-primary)] font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] ${pad}`
       : variant === 'danger'
-        ? `min-h-11 rounded-md border border-[var(--color-border)] font-medium text-[var(--color-danger)] hover:bg-[var(--color-bg)] ${pad}`
-        : `min-h-11 rounded-md border border-[var(--color-border)] hover:bg-[var(--color-bg)] ${pad}`;
+        ? `min-h-11 rounded-md border border-[var(--color-border)] font-medium text-[var(--color-danger)] hover:bg-[var(--color-surface-muted)] ${pad}`
+        : `min-h-11 rounded-md border border-[var(--color-border)] hover:bg-[var(--color-surface-muted)] ${pad}`;
   const confirmFill =
     variant === 'danger'
       ? 'bg-[var(--color-danger)] text-[var(--color-danger-fg)]'
@@ -149,7 +149,7 @@ export function ConfirmSubmit({
             cancelLabel={cancelLabel}
             pendingLabel={pendingLabel ?? 'Working…'}
             onCancel={close}
-            cancelClassName={`min-h-11 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-bg)]`}
+            cancelClassName={`min-h-11 rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]`}
             confirmClassName={`min-h-11 rounded-md px-3 py-1.5 text-sm font-medium ${confirmFill}`}
           />
         </div>

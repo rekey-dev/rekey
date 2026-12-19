@@ -67,7 +67,7 @@ export function applicationDisabled(): RekeyError {
     message:
       'This application is disabled. It is not serving authentication, billing or any ' +
       'other end-user request, and no data has been deleted.',
-    fix: 'A workspace operator can re-enable it in Panel → Application → Settings. If it is in the production environment, re-enabling needs a free production slot in the workspace.',
+    fix: 'A workspace operator can re-enable it in Panel → your product → Settings. If it is in the production environment, re-enabling needs a free production slot in the workspace.',
   });
 }
 
@@ -87,7 +87,7 @@ export function unknownApiKeyText(origin: string | null): RefusalText {
     message: `API key is unknown, revoked, or expired ${here}.`,
     fix:
       `Keys belong to the deployment that minted them. Confirm this key came from ${source} ` +
-      '(Panel → Application → API Keys) and not from another Rekey deployment, because a key ' +
+      '(Panel → your product → Developers → API keys) and not from another Rekey deployment, because a key ' +
       'from a local or staging instance is unknown here. If the origin is right, list your ' +
       'active keys in the panel and mint a new one if needed.',
   };
@@ -106,7 +106,7 @@ export function unknownPublishableKeyText(origin: string | null): RefusalText {
   return {
     message: `The presented publishable key is unknown ${here}, or has been rotated out.`,
     fix:
-      `Use the current publishable key (rp_pub_…) from Panel → Application on ${source}. ` +
+      `Use the current publishable key (rp_pub_…) from Panel → your product → Developers → API keys on ${source}. ` +
       'A key from another Rekey deployment is unknown here, so check the origin your client ' +
       'points at as well as the key. If you just rotated, redeploy clients with the new key ' +
       'before the grace window ends.',
@@ -138,7 +138,7 @@ export async function requireApiKey(
       statusCode: 401,
       code: 'API_KEY_INVALID',
       message: 'The presented credential is not a valid Application secret key.',
-      fix: 'Use a key starting with rp_live_ or rp_test_ from Panel → Application → API Keys. Public keys (rp_pub_) and the bootstrap admin key are not accepted here.',
+      fix: 'Use a key starting with rp_live_ or rp_test_ from Panel → your product → Developers → API keys. Public keys (rp_pub_) and the bootstrap admin key are not accepted here.',
     });
   }
 
@@ -198,7 +198,7 @@ export async function requireApiKey(
       statusCode: 403,
       code: 'IP_NOT_ALLOWED',
       message: 'This API key is restricted to an IP allowlist that does not include your address.',
-      fix: 'Call from an allowlisted IP/CIDR, or update the allowlist in Panel → Application → Access.',
+      fix: 'Call from an allowlisted IP/CIDR, or update the allowlist in Panel → your product → Settings → Allowed origins & IPs.',
     });
   }
 
@@ -311,30 +311,32 @@ export async function requirePublishableOrSecretKey(
   // allowlist check, for the same reason. See `applicationDisabled`.
   if (application.disabledAt !== null) throw applicationDisabled();
 
-  // Per-app CORS origin allowlist. When the tenant has declared origins, a
-  // publishable request must carry a matching `Origin` header, this is the
-  // browser-appropriate analogue of the secret key's IP allowlist. Empty list =
-  // open (rate-limited); tenants add origins in Panel → Application → Access.
+  // Per-app CORS origin allowlist: the browser analogue of the secret key's IP
+  // allowlist. A browser always sends `Origin` on the fetch that carries this
+  // header, so a request with an `Origin` must match. One without is a desktop
+  // or mobile app; any such client could send an allowed `Origin` anyway, so
+  // refusing it stopped only honest apps. `Origin: null` (sandboxed frames,
+  // file://) is a browser and is refused. Empty list = open (rate-limited).
   // The hosted-portal origin(s) are always allowed for portal-enabled apps
   // (additive, they don't flip an empty/open allowlist into enforcement), so
   // the portal works without the operator hand-adding its host.
   if (application.corsOrigins.length > 0) {
     const origin = request.headers.origin;
     const allowed = [...application.corsOrigins, ...portalOriginsForApp(application)];
-    if (!origin || !allowed.includes(origin)) {
+    if (origin !== undefined && !allowed.includes(origin)) {
       void recordSecurityEvent({
         type: 'app.origin_blocked',
         actorType: 'system',
         tenantId: application.tenantId,
         applicationId: application.id,
         ...requestContext(request),
-        metadata: { origin: origin ?? null },
+        metadata: { origin },
       });
       throw new RekeyError({
         statusCode: 403,
         code: 'ORIGIN_NOT_ALLOWED',
         message: 'This publishable key is restricted to an origin allowlist that does not include this request.',
-        fix: 'Call from an allowlisted browser origin, or add it in Panel → Application → Access.',
+        fix: 'Add this origin in Panel → your product → Settings → Allowed origins & IPs, or call from an origin already listed there.',
       });
     }
   }
@@ -348,9 +350,11 @@ export async function requirePublishableOrSecretKey(
  *   - `*` grants every STANDARD scope (`STANDARD_API_KEY_SCOPES`).
  *   - `auth:write` implies `auth:read`.
  *   - `billing:write` implies `billing:read`.
- *   - An ELEVATED scope (`ELEVATED_API_KEY_SCOPES`, today `credits:grant`) is
- *     implied by nothing, `*` included. A key holds one only if it was minted
- *     with that scope named.
+ *   - `data:write` implies `data:read`.
+ *   - An ELEVATED scope (`ELEVATED_API_KEY_SCOPES`, e.g. `credits:grant`,
+ *     `data:read`) is implied by nothing, `*` included. A key holds one only if
+ *     it was minted with that scope named, or with an elevated scope that
+ *     implies it.
  *
  * `*` is the default for every key minted without a `scopes` array, so it is
  * on nearly every key in every deployment. Letting it imply an authority added
@@ -362,6 +366,7 @@ const SCOPE_IMPLICATIONS: Record<string, readonly string[]> = {
   '*': STANDARD_API_KEY_SCOPES,
   'auth:write': ['auth:read'],
   'billing:write': ['billing:read'],
+  'data:write': ['data:read'],
 };
 
 function effectiveScopes(granted: ReadonlyArray<string>): Set<string> {
@@ -473,8 +478,8 @@ function scopeGuard(
           `The presented key carries: ${request.apiKey.scopes.join(', ') || '(none)'}.`,
         fix: isElevatedApiKeyScope(required)
           ? `"${required}" is an elevated scope, which "*" does not include. Mint a key with ` +
-            `"${required}" named in its scopes via Panel → Application → API Keys.`
-          : `Mint a new key that includes "${required}" (or "*") via Panel → Application → API Keys.`,
+            `"${required}" named in its scopes via Panel → your product → Developers → API keys.`
+          : `Mint a new key that includes "${required}" (or "*") via Panel → your product → Developers → API keys.`,
       });
     }
   };

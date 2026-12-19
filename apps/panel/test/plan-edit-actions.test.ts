@@ -58,7 +58,7 @@ async function redirectOf(run: () => Promise<unknown>): Promise<string> {
 }
 
 const edit = (currency: string, fields: Record<string, string>) =>
-  redirectOf(() => editPlan('app_1', { slug: 'pro', currency }, form({ name: 'Pro', ...fields })));
+  redirectOf(() => editPlan('app_1', { slug: 'pro', currency, paid: false }, form({ name: 'Pro', ...fields })));
 
 beforeEach(() => {
   calls.length = 0;
@@ -72,7 +72,7 @@ describe('editPlan', () => {
     ['HUF', '5000', 500000],
   ])('reads a %s amount typed as %s as %d minor units', async (currency, typed, minor) => {
     const to = await edit(currency, { amount: typed, currency, interval: 'MONTH' });
-    expect(to).toBe('/applications/app_1/plans');
+    expect(to).toBe('/applications/app_1/plans?planSaved=pro');
     expect(calls).toHaveLength(1);
     expect(calls[0]!.method).toBe('PATCH');
     expect(calls[0]!.body).toEqual({ name: 'Pro', price: { currency, amount: minor }, interval: 'MONTH' });
@@ -81,6 +81,27 @@ describe('editPlan', () => {
   it('sends an amount of zero as no price, which makes the plan free', async () => {
     await edit('USD', { amount: '0', currency: 'USD', interval: 'MONTH' });
     expect(calls[0]!.body).toEqual({ name: 'Pro', price: null, interval: 'MONTH' });
+  });
+
+  describe('a paid plan typed down to zero', () => {
+    const editPaid = (fields: Record<string, string>) =>
+      redirectOf(() => editPlan('app_1', { slug: 'pro', currency: 'USD', paid: true }, form({ name: 'Pro', ...fields })));
+
+    it('is refused when the submission carries no confirmation, as when the page script had not loaded', async () => {
+      const to = await editPaid({ amount: '0', currency: 'USD', interval: 'MONTH' });
+      expect(to).toBe('/applications/app_1/plans?editError=confirmFree&editSlug=pro');
+      expect(calls).toEqual([]);
+    });
+
+    it('is made free once the owner confirmed it', async () => {
+      await editPaid({ amount: '0', currency: 'USD', interval: 'MONTH', confirmFree: '1' });
+      expect(calls[0]!.body).toEqual({ name: 'Pro', price: null, interval: 'MONTH' });
+    });
+
+    it('needs no confirmation for a new non-zero price', async () => {
+      await editPaid({ amount: '39', currency: 'USD', interval: 'MONTH' });
+      expect(calls[0]!.body).toEqual({ name: 'Pro', price: { currency: 'USD', amount: 3900 }, interval: 'MONTH' });
+    });
   });
 
   it.each([

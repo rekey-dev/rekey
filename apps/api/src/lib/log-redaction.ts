@@ -11,6 +11,8 @@ import type { FastifyRequest } from 'fastify';
 export const REDACTED = '[REDACTED]';
 
 const CHECKOUT_TOKEN_IN_PATH = /chk_(test|live)_[A-Za-z0-9_-]+/g;
+// A release download token is a bearer link for its whole lifetime.
+const RELEASE_DOWNLOAD_TOKEN_IN_PATH = /(\/releases\/(?:feed\/)?download\/)[^/?#]+/g;
 
 /** Names that are a credential only when they are the whole parameter name. */
 const SECRET_PARAM_NAMES: ReadonlySet<string> = new Set(['code', 'key', 'invite']);
@@ -53,7 +55,9 @@ function isSecretParam(rawName: string): boolean {
 export function redactUrlSecrets(rawUrl: string): string {
   // Checkout page tokens travel in the PATH, so the query-only rule below
   // would log them whole. The mode prefix is kept because it is not secret.
-  const url = rawUrl.replace(CHECKOUT_TOKEN_IN_PATH, `chk_$1_${REDACTED}`);
+  const url = rawUrl
+    .replace(CHECKOUT_TOKEN_IN_PATH, `chk_$1_${REDACTED}`)
+    .replace(RELEASE_DOWNLOAD_TOKEN_IN_PATH, `$1${REDACTED}`);
   const queryStart = url.indexOf('?');
   if (queryStart === -1) return url;
   const pairs = url
@@ -98,6 +102,7 @@ export function apiLoggerOptions(level: string): Record<string, unknown> {
         'req.headers.authorization',
         'body.rawKey',
         'body.password',
+        'body.accessToken',
         '*.rawKey',
       ],
       censor: REDACTED,

@@ -8,7 +8,7 @@ import { recordSignIn, type SignInClient } from '../end-users/sign-in-stats.js';
 import { claimDailyActivity } from '../end-users/daily-activity.js';
 import { recordSecurityEventIn } from '../../lib/security-events.js';
 import { lockEndUserCredentials } from '../../lib/session-basis.js';
-import { generateLicenseKey } from '../../lib/license-keys.js';
+import { generateLicenseKey, MINTED_LICENSE_KEY_PREFIX } from '../../lib/license-keys.js';
 import { applicationEmailScope, mayMailUnattended } from '../email/auth-email-caps.js';
 
 /**
@@ -279,8 +279,16 @@ export async function claimUnverifiedAccount(
   // first registrant. The raw replacement is discarded: nobody is here to be
   // shown it, and the integrator reissues from `user.updated`. Licences pooled
   // to an organization are left alone, other members rely on those keys.
+  // So is an imported key: the old store mailed it to this address, Rekey never
+  // showed it to anyone, and replacing it would break the vendor's shipped app.
   const licences = await tx.license.findMany({
-    where: { endUserId: user.id, organizationId: null, status: 'ACTIVE', revokedAt: null },
+    where: {
+      endUserId: user.id,
+      organizationId: null,
+      status: 'ACTIVE',
+      revokedAt: null,
+      keyPrefix: { startsWith: MINTED_LICENSE_KEY_PREFIX },
+    },
     select: { id: true },
   });
   for (const licence of licences) {

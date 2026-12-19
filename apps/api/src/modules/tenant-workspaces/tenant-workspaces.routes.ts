@@ -30,6 +30,8 @@ const TENANT_SESSION_ERRORS = {
   401:
     'TENANT_SESSION_MISSING: no `Authorization: Bearer` header; or ' +
     'TENANT_SESSION_INVALID: the access token is invalid, expired, or the operator account no longer exists.',
+  // `SUPPORT_PORTAL_ONLY` is added to every operator route's 403 by the
+  // document itself (lib/swagger.ts), so it is not repeated here.
   403: 'TENANT_MEMBERSHIP_REVOKED: the operator is no longer a member of the active workspace.',
 } as const;
 
@@ -59,9 +61,16 @@ const AcceptedMembershipRow: JsonSchema = {
     tenantUserId: { type: 'string' },
     tenantId: { type: 'string' },
     role: { type: 'string', enum: ['OWNER', 'ADMIN', 'MEMBER'] },
+    kind: {
+      type: 'string',
+      enum: ['STANDARD', 'SUPPORT'],
+      description:
+        'SUPPORT when the invitation was sent for a support agent (its `kind`): the account works in ' +
+        'the support portal only. A membership that already existed keeps the kind and role it had.',
+    },
     createdAt: { type: 'string', format: 'date-time' },
   },
-  required: ['id', 'tenantUserId', 'tenantId', 'role', 'createdAt'],
+  required: ['id', 'tenantUserId', 'tenantId', 'role', 'kind', 'createdAt'],
 };
 
 /**
@@ -159,7 +168,7 @@ const appGrantsJsonSchema = {
     required: ['applicationId', 'role'],
     properties: {
       applicationId: { type: 'string' },
-      role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER'] },
+      role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER', 'APP_SUPPORT', 'APP_SUPPORT_SENIOR'] },
     },
   },
 } as const;
@@ -194,9 +203,10 @@ const MemberPatchBody = z
   .refine((b) => b.role === undefined || b.role === 'MEMBER' || b.scopes === undefined, {
     message: 'Scopes apply to MEMBER only. Send the role alone; promotion clears the member\'s scopes.',
   });
+const MemberKindBody = z.object({ kind: z.enum(['STANDARD', 'SUPPORT']) });
 const GrantBody = z.object({
   applicationId: z.string().min(1),
-  role: z.enum(['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER']),
+  role: z.enum(['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER', 'APP_SUPPORT', 'APP_SUPPORT_SENIOR']),
 });
 const GrantParam = z.object({ id: z.string().min(1), applicationId: z.string().min(1) });
 const AcceptBody = z.object({ token: z.string().min(1).max(512) });
@@ -298,8 +308,12 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
           'application list is grant-scoped precisely so a MEMBER with access to three ' +
           'applications is not told the workspace has forty, that is an existence oracle. This ' +
           'endpoint would hand them the same count plus a workspace-wide end-user headcount. ' +
-          'Nothing is lost by excluding them: every action these ceilings gate (creating, ' +
-          'promoting, disabling and re-enabling an application) already requires OWNER or ADMIN.',
+          'Most actions these ceilings gate (creating, promoting, disabling and re-enabling an ' +
+          'application) require OWNER or ADMIN anyway. Uploading installers does not: a MEMBER ' +
+          'with a grant can upload, and reads what their ' +
+          'Application may still add, and which limit is in the way, from ' +
+          '`GET /api/v1/tenant/applications/:id/release-overview` (`storage.remainingBytes` and ' +
+          '`storage.binding`), without the workspace totals.',
         response: {
           200: ok(
             {
@@ -337,6 +351,14 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
                         'Maximum lists that are not archived, across every application. Absent or ' +
                         'null means unlimited.',
                     },
+                    maxReleaseStorageBytes: {
+                      type: 'integer',
+                      nullable: true,
+                      description:
+                        'Maximum bytes of installers in the managed release storage, across every ' +
+                        'application. Absent or null means the workspace has no limit of its own, and ' +
+                        "each application is bound only by the deployment's ceiling.",
+                    },
                   },
                 },
                 usage: {
@@ -360,8 +382,15 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
                       type: 'integer',
                       description: 'Lists that are not archived, across every application.',
                     },
+                    releaseStorageBytes: {
+                      type: 'integer',
+                      description:
+                        'Bytes of installers held in the managed release storage, across every ' +
+                        'application. Counts files being checked, uploads no release names yet and ' +
+                        'files waiting to be deleted.',
+                    },
                   },
-                  required: ['productionApps', 'activeEndUsers', 'contacts', 'contactLists'],
+                  required: ['productionApps', 'activeEndUsers', 'contacts', 'contactLists', 'releaseStorageBytes'],
                 },
               },
               required: ['limits', 'usage'],
@@ -435,7 +464,8 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
             ...TENANT_SESSION_ERRORS,
             403:
               `${TENANT_SESSION_ERRORS[403]} Or WORKSPACE_CREATION_DISABLED: this deployment ` +
-              'has `WORKSPACE_CREATION=disabled`.',
+              'has `WORKSPACE_CREATION=disabled`. Or SUPPORT_PORTAL_ONLY: the active membership is a ' +
+              'support agent\'s, or the account is a support agent in every workspace it belongs to.',
           }),
         },
       },
@@ -533,10 +563,12 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
       // own permissions by listing their colleagues'. Under scopes that would
       // be every operator reading everyone's complete permission set. The two
       // fields ride only for callers who could edit them (the team floor).
+      // Whether a colleague has a second factor is account security posture,
+      // so it rides with them.
       const canSeePermissions = req.tenantRole === 'OWNER' || req.tenantRole === 'ADMIN';
       const projected = canSeePermissions
         ? items
-        : items.map(({ grants: _g, scopes: _s, legacyWorkspaceRead: _l, ...rest }) => rest);
+        : items.map(({ grants: _g, scopes: _s, legacyWorkspaceRead: _l, hasSecondFactor: _f, ...rest }) => rest);
       return { success: true, data: paged(projected, total, take, skip) };
     },
   );
@@ -620,6 +652,9 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
               'CANNOT_REMOVE_LAST_OWNER: this would demote the workspace\'s only OWNER. ' +
               'SCOPES_MEMBER_ONLY: scopes only apply to MEMBER roles. ' +
               'SCOPE_INVALID: a scope is not one the registry knows.',
+            409:
+              'SUPPORT_MEMBERSHIP_ROLE: the member is support portal only (kind SUPPORT), which is always a MEMBER. ' +
+              'Convert them with PUT /tenant/workspace/members/:id/kind first.',
           }),
         },
       },
@@ -643,6 +678,91 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
           membershipId: id,
           actorRole: req.tenantRole!,
           scopes: body.scopes,
+        });
+      }
+      return { success: true, data: member };
+    },
+  );
+
+  app.put(
+    '/members/:id/kind',
+    {
+      config: { access: { floor: true } },
+      preHandler: requireTenantRole(['OWNER', 'ADMIN']),
+      schema: {
+        tags: ['Tenant · Workspace'],
+        security: [{ tenantSession: [] }],
+        summary: 'Convert a member between a workspace member and a support agent',
+        description:
+          'Requires the **OWNER or ADMIN** workspace role; an ADMIN converts MEMBERs only.\n\n' +
+          '`SUPPORT` makes the member a support agent: their account works in the support portal ' +
+          'and nowhere else. The operator panel and API refuse it with 403 `SUPPORT_PORTAL_ONLY`, ' +
+          'a personal access token or MCP client for it is refused outright, and it cannot create a ' +
+          'workspace while every workspace it belongs to has it as a support agent. The member must ' +
+          'be a MEMBER and hold no level other than `APP_SUPPORT` and `APP_SUPPORT_SENIOR`. ' +
+          'Converting also clears `legacyWorkspaceRead`, and **revokes** the member\'s personal ' +
+          'access tokens and connected MCP clients for this workspace. They are not restored by ' +
+          'converting back; the member makes new ones. Their tokens and MCP clients for other ' +
+          'workspaces are untouched.\n\n' +
+          '`STANDARD` makes them a workspace member again, with what any MEMBER has. Always ' +
+          'allowed, and their grants stay as they are.\n\n' +
+          'A membership created from an invitation of `kind: SUPPORT` starts as `SUPPORT`; every ' +
+          'other membership starts as `STANDARD`. Removing an agent\'s last grant does not change ' +
+          'the kind.',
+        params: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+        body: {
+          type: 'object',
+          required: ['kind'],
+          properties: { kind: { type: 'string', enum: ['STANDARD', 'SUPPORT'] } },
+        },
+        response: {
+          200: ok(ref('WorkspaceMember'), "The member's updated row."),
+          ...errs({
+            400: 'VALIDATION_ERROR: `kind` is missing or not one of STANDARD, SUPPORT.',
+            ...TENANT_SESSION_ERRORS,
+            403:
+              `${TENANT_SESSION_ERRORS[403]} Or ${OWNER_ADMIN_ROLE_ERROR} Or TENANT_ROLE_INSUFFICIENT: ` +
+              'an ADMIN caller tried to convert an ADMIN or OWNER. Or EMAIL_NOT_VERIFIED: the caller ' +
+              'has not confirmed their email address.',
+            404: 'MEMBERSHIP_NOT_FOUND: no membership with that id in this workspace.',
+            409:
+              'SUPPORT_MEMBERSHIP_ROLE: to SUPPORT, and the member is an OWNER or ADMIN. ' +
+              'SUPPORT_MEMBERSHIP_HAS_OTHER_GRANTS: to SUPPORT, and the member holds a level other ' +
+              'than the two support levels on some Application.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      await assertOperatorVerifiedForCredential(req.tenantUser!.id, 'change what a member of the workspace can do');
+      const { id } = MemberIdParam.parse(req.params);
+      const body = MemberKindBody.parse(req.body);
+      const { member, previousKind, revoked } = await tenantWorkspacesService.setMemberKind({
+        tenantId: req.tenantId!,
+        membershipId: id,
+        actorRole: req.tenantRole!,
+        kind: body.kind,
+      });
+      // Opening or closing the whole panel to someone is an access change an
+      // owner looks for in the log, like a grant. A repeat that changed
+      // nothing is not recorded.
+      if (previousKind !== member.kind) {
+        void recordSecurityEvent({
+          type: 'workspace.member_kind_changed',
+          actorType: 'operator',
+          actorId: req.tenantUser!.id,
+          tenantId: req.tenantId!,
+          ...requestContext(req),
+          metadata: {
+            membershipId: id,
+            tenantUserId: member.tenantUserId,
+            from: previousKind,
+            to: member.kind,
+            // What a conversion to a support agent revoked, so the log says
+            // where the member's tokens went. Both 0 on the way back.
+            revokedApiTokens: revoked.apiTokens,
+            revokedMcpGrants: revoked.mcpGrants,
+          },
         });
       }
       return { success: true, data: member };
@@ -720,7 +840,7 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
           required: ['applicationId', 'role'],
           properties: {
             applicationId: { type: 'string', minLength: 1 },
-            role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER'] },
+            role: { type: 'string', enum: ['APP_ADMIN', 'APP_BILLING', 'APP_VIEWER', 'APP_SUPPORT', 'APP_SUPPORT_SENIOR'] },
           },
         },
         response: {
@@ -734,6 +854,10 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
             400:
               'APP_GRANT_MEMBER_ONLY: this membership is OWNER/ADMIN, which already has ' +
               'full access to every Application.',
+            409:
+              'SUPPORT_MEMBERSHIP_GRANT_ROLE: the member is support portal only (kind SUPPORT) and the role is not ' +
+              'APP_SUPPORT or APP_SUPPORT_SENIOR. Convert them with ' +
+              'PUT /tenant/workspace/members/:id/kind first.',
           }),
         },
       },
@@ -946,7 +1070,11 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
           'Requires the **OWNER or ADMIN** workspace role. Issues a new link and a new 7-day expiry for ' +
           'the same email and role, and emails it where this deployment can send mail. The previous link ' +
           'stops working. Sending `appGrants` replaces the apps a MEMBER gets on joining; leaving it out ' +
-          'keeps them.',
+          'keeps them.\n\n' +
+          'The invitation\'s `kind` is never changed by a resend. One sent for a support agent ' +
+          '(`kind: SUPPORT`) stays one when its apps are cleared, the invitee then joins as a support ' +
+          'agent who reaches nothing yet, and it refuses an app grant that is not a support level. To ' +
+          'invite the same person as a workspace member instead, revoke it and send a new invitation.',
         params: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
         body: { type: 'object', nullable: true, properties: { appGrants: appGrantsJsonSchema } },
         response: {
@@ -957,9 +1085,14 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
                 token: { type: 'string', description: 'Raw invitation token for the new link.' },
                 emailSent: { type: 'boolean' },
                 expiresAt: { type: 'string', format: 'date-time' },
+                kind: {
+                  type: 'string',
+                  enum: ['STANDARD', 'SUPPORT'],
+                  description: 'The kind of membership the invitation creates. As it was before the resend.',
+                },
                 appGrants: appGrantsJsonSchema,
               },
-              required: ['token', 'emailSent', 'expiresAt', 'appGrants'],
+              required: ['token', 'emailSent', 'expiresAt', 'kind', 'appGrants'],
             },
             'The new link token, and whether it was emailed.',
           ),
@@ -974,7 +1107,10 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
             400:
               'INVITATION_NOT_USABLE: already accepted or revoked; or APP_GRANT_MEMBER_ONLY: appGrants ' +
               'were sent on an OWNER or ADMIN invitation.',
-            409: 'INVITE_TARGET_ALREADY_MEMBER: that email has joined the workspace another way.',
+            409:
+              'INVITE_TARGET_ALREADY_MEMBER: that email has joined the workspace another way; or ' +
+              'SUPPORT_MEMBERSHIP_GRANT_ROLE: the invitation is for a support portal only account (kind SUPPORT) and appGrants ' +
+              'names a level that is not APP_SUPPORT or APP_SUPPORT_SENIOR.',
           }),
         },
       },
@@ -995,6 +1131,7 @@ export async function tenantWorkspacesRoutes(app: FastifyInstance): Promise<void
           token: result.rawToken,
           emailSent: result.emailSent,
           expiresAt: result.expiresAt.toISOString(),
+          kind: result.kind,
           appGrants: result.appGrants,
         },
       };
@@ -1169,10 +1306,24 @@ export async function tenantInvitationPublicRoutes(app: FastifyInstance): Promis
                 tenantId: { type: 'string' },
                 tenantName: { type: 'string' },
                 role: { type: 'string', enum: ['OWNER', 'ADMIN', 'MEMBER'] },
+                kind: {
+                  type: 'string',
+                  enum: ['STANDARD', 'SUPPORT'],
+                  description: 'SUPPORT: the invitee joins as a support agent and works in the support portal only.',
+                },
+                applications: {
+                  type: 'array',
+                  description: 'The Applications the invitation gives a level on. Empty for an operator invite key.',
+                  items: {
+                    type: 'object',
+                    properties: { name: { type: 'string' }, slug: { type: 'string' }, level: { type: 'string' } },
+                    required: ['name', 'slug', 'level'],
+                  },
+                },
                 invitedEmail: { type: 'string', format: 'email' },
                 expiresAt: { type: 'string', format: 'date-time' },
               },
-              required: ['tenantId', 'tenantName', 'role', 'invitedEmail', 'expiresAt'],
+              required: ['tenantId', 'tenantName', 'role', 'kind', 'applications', 'invitedEmail', 'expiresAt'],
             },
             'The workspace + role this invitation grants, without consuming it.',
           ),
@@ -1202,7 +1353,9 @@ export async function tenantInvitationAuthRoutes(app: FastifyInstance): Promise<
   app.post(
     '/accept',
     {
-      config: { access: { open: true } },
+      // Open to a support membership: an agent invited to a second workspace
+      // accepts with the session they already have.
+      config: { access: { open: true }, supportSurface: 'self' },
       schema: {
         tags: ['Tenant · Workspace'],
         security: [{ tenantSession: [] }],
@@ -1242,8 +1395,9 @@ export async function tenantInvitationAuthRoutes(app: FastifyInstance): Promise<
             400:
               'INVITATION_NOT_USABLE: missing, revoked, or already accepted; or ' +
               'INVITATION_EXPIRED: past its `expiresAt`.',
-            403: `${TENANT_SESSION_ERRORS[403]} Or INVITATION_EMAIL_MISMATCH: the signed-in ` +
-              "operator's email does not match the invitation's.",
+            403:
+              'TENANT_MEMBERSHIP_REVOKED: the operator is no longer a member of the active workspace. ' +
+              "Or INVITATION_EMAIL_MISMATCH: the signed-in operator's email does not match the invitation's.",
           }),
         },
       },

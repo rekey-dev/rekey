@@ -179,7 +179,7 @@ reads whatever zone is current when it starts.
 
 ## User insights (`GET /api/v1/tenant/applications/:id/analytics/users`)
 
-Aggregates for the panel's Users → Insights tab, also usable from a PAT. It
+Aggregates for the panel's Customers, Insights page, also usable from a PAT. It
 returns counts, rates and dates only, never a person. It needs `overview:read`;
 the plan and paying filters also need `billing:read`, the organization filter
 `organizations:read`, and `profileField` `end-users:read`.
@@ -366,7 +366,7 @@ which returns the same numbers for your own tooling. The end-user list shows
 **Last sign-in** and **Platform** columns, plus any profile field marked
 `showInList`.
 
-**Users > Insights** (`/applications/:id/users`, needs `overview:read`) is the
+**Customers, Insights** (`/applications/:id/users`, needs `overview:read`) is the
 aggregate view: total, new, daily, weekly and monthly active and paying users
 with a change against the previous period, active users over time, sign-ins by
 method and accounts created. Its filters live in the URL (`range`, `compare`,

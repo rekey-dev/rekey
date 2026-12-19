@@ -16,6 +16,6 @@ export function noCurrencyCheck(provider: string): CheckoutReadinessCheck {
     provider,
     status: 'WARN',
     message: `${label(provider)} has no currency ticked, so it is not used for any checkout.`,
-    fix: `Tick the currencies this account charges in Panel → Application → Billing → Setup → Providers → ${label(provider)} → Edit, or disable ${label(provider)} there.`,
+    fix: `Tick the currencies this account charges in Panel → your product → Settings → Billing setup → Providers → ${label(provider)} → Edit, or disable ${label(provider)} there.`,
   };
 }

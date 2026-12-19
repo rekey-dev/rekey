@@ -7,7 +7,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
-import { REFUND_BLOCKED_REASONS, TenantPaymentDtoSchema, type RefundBlockedReason } from '@rekey.dev/shared-types';
+import { REFUND_BLOCKED_REASONS, TenantPaymentDetailDtoSchema, type RefundBlockedReason } from '@rekey.dev/shared-types';
 import { buildApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { billingCredentialsService } from '../src/modules/billing/credentials.service.js';
@@ -96,7 +96,7 @@ describe('reading one payment as an operator', () => {
     const res = await get(w, `/payments/${id}`);
     expect(res.statusCode, res.body).toBe(200);
     const body = res.json().data as Record<string, unknown>;
-    expect(TenantPaymentDtoSchema.strict().parse(body)).toEqual({
+    expect(TenantPaymentDetailDtoSchema.strict().parse(body)).toEqual({
       id,
       endUserId: payer.id,
       endUserEmail: payer.email,
@@ -112,10 +112,12 @@ describe('reading one payment as an operator', () => {
       providerPaymentId: expect.stringMatching(/^in_/) as string,
       description: 'Pro, monthly',
       createdAt: expect.any(String) as string,
+      fullRefundEnds: { ends: false, reason: 'no_subscription', planName: null, subscriptionEnds: false, licences: 0, credits: 0 },
     });
 
     const listed = await get(w, '/payments');
-    expect((listed.json().data as { items: unknown[] }).items).toEqual([body]);
+    const { fullRefundEnds: _onlyOnTheRead, ...row } = body;
+    expect((listed.json().data as { items: unknown[] }).items).toEqual([row]);
   });
 
   it('follows a refund: partly refunded is still refundable, fully refunded is not', async () => {
@@ -154,7 +156,7 @@ describe('reading one payment as an operator', () => {
       const w = await stripeWorld();
       const id = await payment(w, over);
 
-      const read = (await get(w, `/payments/${id}`)).json().data as Record<string, unknown>;
+      const { fullRefundEnds: _onlyOnTheRead, ...read } = (await get(w, `/payments/${id}`)).json().data as Record<string, unknown>;
       expect(read).toMatchObject({ provider, refundable: false, refundBlockedReason: reason });
       const [row] = ((await get(w, '/payments')).json().data as { items: Array<Record<string, unknown>> }).items;
       expect(row).toEqual(read);

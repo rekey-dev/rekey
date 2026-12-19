@@ -13,6 +13,7 @@
  * keep in sync, the dropdown closes when the navigation happens.
  */
 
+import { Icon } from '@/components/Icon';
 import { roleLabel } from '@/lib/workspace-roles';
 import * as React from 'react';
 import {
@@ -104,28 +105,23 @@ export function WorkspaceSwitcher({
             title={triggerLabel}
             disabled={switching}
             aria-busy={switching}
-            className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-surface-muted)] transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+            className="flex w-full items-center gap-2.5 rounded-lg border border-[var(--color-border)] px-2 py-1.5 text-left hover:bg-[var(--color-surface-muted)] transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
           >
             <span
               aria-hidden="true"
-              className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-[var(--color-primary-soft)] text-xs font-semibold text-[var(--color-primary-soft-fg)]"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-[var(--color-fg)] text-xs font-semibold text-[var(--color-surface)]"
             >
               {triggerLabel.trim().charAt(0).toUpperCase() || 'W'}
             </span>
             <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-sm font-medium text-[var(--color-fg)]">
+              <span className="block truncate text-[13px] font-medium text-[var(--color-fg)]">
                 {switching ? 'Switching…' : triggerLabel}
               </span>
               {active && (
-                <span className="block text-[11px] capitalize text-[var(--color-muted-fg)]">
-                  {active.role.toLowerCase()}
-                </span>
+                <span className="block text-[11px] text-[var(--color-muted-fg)]">{roleLabel(active.role)}</span>
               )}
             </span>
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-[var(--color-faint-fg)]">
-              <path d="m7 15 5 5 5-5" />
-              <path d="m7 9 5-5 5 5" />
-            </svg>
+            <Icon name="chevrons-up-down" size={14} className="text-[var(--color-faint-fg)]" />
           </button>
         </DropdownMenuTrigger>
 
@@ -162,7 +158,7 @@ export function WorkspaceSwitcher({
       {createAction && (
         <Modal
           title="Create workspace"
-          description="A workspace is a separate home for a business: its own apps, team, billing and keys, kept apart from your other workspaces."
+          description="A workspace is a separate home for a business: its own products, team, billing and keys, kept apart from your other workspaces."
           trigger="open"
           triggerClassName="hidden"
           triggerRef={newModalTriggerRef}

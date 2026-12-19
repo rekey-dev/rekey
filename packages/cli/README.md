@@ -59,7 +59,7 @@ Add `--json` to any command for machine-readable output.
 
 ## Status
 
-Ships with the 2.2.0 release line. Everything below in "Implemented" is real and wired to the API; everything under "Planned" **does not exist yet**, invoking it prints commander's unknown-command error.
+Ships with the 3.0.0 release line. Everything below in "Implemented" is real and wired to the API; everything under "Planned" **does not exist yet**, invoking it prints commander's unknown-command error.
 
 ### Implemented
 
@@ -90,6 +90,11 @@ Ships with the 2.2.0 release line. Everything below in "Implemented" is real and
 | `rekey payments show <paymentId> --app <id>` | operator | One payment: amount, refunded total, provider, and whether it can be refunded through Rekey, with the reason when it cannot. |
 | `rekey refunds list <paymentId> --app <id>` | operator | The refunds of a payment, oldest first. Issue a refund in the panel. |
 | `rekey lists ls` / `rekey lists export <key> [--format csv\|jsonl] [--status subscribed\|unsubscribed\|all] [--out <file>]` | secret | Read an Application's lists and their members. `export` needs a key minted with `contacts:read`. |
+| `rekey releases upload <files...> --app <id> --release-version 1.4.0 [--platform windows] [--arch x64] [--channel latest] [--format exe] [--notes text \| --notes-file path] [--minimum-version 1.2.0] [--publish [--rollout-percentage 10]] [--wait-seconds 600]` | operator | Hash each installer, send it straight to the bucket, add it to the version as a draft, and wait for Rekey to check the stored file. Platform and architecture are read from each file name unless given. A `.sig` named after a file becomes its signature. Tauri's updater bundles (`.app.tar.gz`, `.AppImage.tar.gz`, `.nsis.zip`, `.msi.zip`) are placed by their name too, and need their `.sig` to be offered by the Tauri updater endpoint. `--publish` publishes the version once every file has passed, and needs a token with `releases:publish`. Exits non-zero when the bucket refuses a file (`CLI_RELEASES_UPLOAD_REFUSED`), a check fails (`CLI_RELEASES_FILE_CHECK_FAILED`) or does not finish in time (`CLI_RELEASES_FILE_CHECK_PENDING`). The flag is `--release-version` because `--version` prints the CLI version. |
+| `rekey releases publish <version> --app <id> [--channel latest] [--rollout-percentage 10]` | operator | Publish every draft file of a version at once. Needs a token with `releases:publish`. |
+| `rekey releases list --app <id>` | operator | Releases, newest first, with each one's status and whether its file is verified. |
+| `rekey releases withdraw <releaseId> --app <id>` | operator | Stop offering a release. Its file is kept. Needs a token with `releases:publish`. |
+| `rekey releases rollout <releaseId> --app <id> --percentage 50` | operator | Offer a version to that percentage of installs, 1 to 100. It applies to every file of the version on the same channel and platform. Lower it to stop offering a bad build to new installs; `100` releases it to everyone. Needs a token with `releases:publish`. |
 | `rekey analytics users --app <id> [--range 30d] [--sections kpis,activity]` | operator | The Insights page of one Application. |
 
 #### What `rekey doctor` checks

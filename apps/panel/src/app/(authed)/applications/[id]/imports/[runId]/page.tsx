@@ -59,8 +59,8 @@ interface RunDetail {
 
 /** Outcome → how it reads, and whether it is going to happen. */
 const OUTCOME: Record<string, { label: string; tone: BadgeTone; willImport: boolean }> = {
-  match: { label: 'existing user', tone: 'success', willImport: true },
-  create: { label: 'new user', tone: 'info', willImport: true },
+  match: { label: 'existing customer', tone: 'success', willImport: true },
+  create: { label: 'new customer', tone: 'info', willImport: true },
   skip_no_plan: { label: 'no plan mapped', tone: 'warning', willImport: false },
   skip_active: { label: 'already subscribed', tone: 'neutral', willImport: false },
   skip_invalid: { label: 'cannot import', tone: 'neutral', willImport: false },
@@ -70,11 +70,11 @@ const OUTCOME: Record<string, { label: string; tone: BadgeTone; willImport: bool
 const ORDER = ['match', 'create', 'skip_no_plan', 'skip_active', 'skip_invalid', 'error'];
 
 const APPLY_ERR: Record<string, string> = {
-  IMPORT_CONFIRM_MISMATCH: 'The confirmation did not match the application slug.',
+  IMPORT_CONFIRM_MISMATCH: 'What you typed did not match the product’s short name.',
   IMPORT_RUN_NOT_READY:
     'This run cannot be applied. It has already been applied, it is being applied right now, or it did not finish.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can apply an import.',
-  APP_ACCESS_DENIED: 'Your grant on this Application does not allow billing writes.',
+  APP_ACCESS_DENIED: 'Your access to this product does not include billing changes.',
 };
 
 async function applyImport(
@@ -146,7 +146,7 @@ export default async function ImportRunPage({
           <>
             Read from <strong>{run.provider}</strong> {formatDateTime(run.createdAt)}.{' '}
             {run.matchStrategy === 'email_or_create'
-              ? 'Unknown addresses will be created as unlinked end-users.'
+              ? 'An unknown address gets a new customer account with no password.'
               : 'Unknown addresses are skipped.'}
           </>
         }
@@ -154,9 +154,9 @@ export default async function ImportRunPage({
 
       {applied && (
         <Banner tone="success">
-          Import applied. Entitlements are live and{' '}
-          <code className="font-mono">subscription.activated</code> was announced for every imported
-          row.
+          Import applied. Customers have what their plans include, and{' '}
+          <code className="font-mono">subscription.activated</code> was sent to your webhooks for
+          every imported row.
         </Banner>
       )}
       {applyError && <Banner tone="error">{errorMessage(APPLY_ERR, applyError)}</Banner>}
@@ -203,9 +203,9 @@ export default async function ImportRunPage({
             </h3>
             <p className="max-w-2xl text-xs text-[var(--color-muted-fg)]">
               This writes <strong>{willImport}</strong> subscription{willImport === 1 ? '' : 's'} for
-              real customers, materialises the plan entitlements onto them, and announces{' '}
+              real customers, gives them what their plans include, and announces{' '}
               <code className="font-mono">subscription.activated</code> for each one to your webhook
-              endpoints, so anything downstream that provisions on a sale will run{' '}
+              endpoints, so anything that reacts to a sale, such as a welcome email, will run{' '}
               {willImport === 1 ? 'once' : `${willImport} times`}. Rows that are skipped above stay
               skipped. It cannot be undone from here.
             </p>
@@ -213,14 +213,15 @@ export default async function ImportRunPage({
           {willImport === 0 ? (
             <p className="text-xs text-[var(--color-muted-fg)]">
               Nothing in this run would be imported. Fix the plan mapping, or re-run allowing
-              unlinked users to be created, then preview again.
+              new customer accounts to be created, then preview again.
             </p>
           ) : (
             <ActionForm action={applyImport.bind(null, id, runId)}>
               <TypedConfirmButton
                 expected={application.slug}
+                name="confirm"
                 title={`Import ${willImport} subscription${willImport === 1 ? '' : 's'}?`}
-                description={`This writes real entitlement for real customers and announces a sale for each one. Type the application slug to confirm.`}
+                description={`This gives real customers what their plans include and announces a sale for each one. To confirm, type the product’s short name shown below.`}
                 triggerLabel={run.stale ? 'Resume import' : `Apply and import ${willImport}`}
                 confirmLabel="Import them"
                 triggerClassName="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-amber-400 px-3 py-1.5 text-sm text-amber-800 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950"

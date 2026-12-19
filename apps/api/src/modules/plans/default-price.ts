@@ -18,6 +18,13 @@ import { openCheckout } from './price-usage.js';
 /** The keys of `Plan.metadata` that hold a provider's registration. */
 export const PROVIDER_REGISTRATION_KEYS = ['stripe', 'paypal', 'razorpay'] as const;
 
+/**
+ * Registrations a provider writes on the price row itself rather than on the
+ * plan (Dodo Payments registers every price as its own product). A plan write
+ * keeps them while the row still charges the amount they were minted at.
+ */
+const PRICE_OWNED_REGISTRATION_KEYS = ['dodo'] as const;
+
 /** A plan with the price row its `defaultPriceId` names: null for a plan with no flat price. */
 export type PlanWithDefaultPrice = Plan & { defaultPrice: PlanPrice | null };
 
@@ -61,6 +68,17 @@ function registrationOf(plan: Plan) {
     registrationStatus: plan.registrationStatus,
     registrationError: plan.registrationError,
   };
+}
+
+/** The plan's registration plus the row's own, for a row whose amount and currency stay as they are. */
+function keepingPriceOwned(row: PlanPrice, registration: ReturnType<typeof registrationOf>) {
+  if (typeof row.metadata !== 'object' || row.metadata === null || Array.isArray(row.metadata)) return registration;
+  const metadata: Prisma.JsonObject = { ...registration.metadata };
+  for (const key of PRICE_OWNED_REGISTRATION_KEYS) {
+    const entry = row.metadata[key];
+    if (entry !== undefined) metadata[key] = entry;
+  }
+  return { ...registration, metadata };
 }
 
 function carries(row: PlanPrice, registration: ReturnType<typeof registrationOf>): boolean {
@@ -135,10 +153,11 @@ async function settle(
   const registration = registrationOf(plan);
 
   if (price === undefined || (price === null && current === null)) {
+    const kept = current === null ? registration : keepingPriceOwned(current, registration);
     const after =
-      current === null || carries(current, registration)
+      current === null || carries(current, kept)
         ? current
-        : await db.planPrice.update({ where: { id: current.id }, data: registration });
+        : await db.planPrice.update({ where: { id: current.id }, data: kept });
     return { plan: { ...plan, defaultPrice: after }, change: { before: current, after, retired: null } };
   }
 
@@ -159,10 +178,11 @@ async function settle(
   let after: PlanPrice;
   let retired: DefaultPriceChange['retired'] = null;
   if (current !== null && keepsRow && current.currency === currency) {
+    const kept = current.amount === row.amount ? keepingPriceOwned(current, registration) : registration;
     after =
-      current.amount === row.amount && carries(current, registration)
+      current.amount === row.amount && carries(current, kept)
         ? current
-        : await db.planPrice.update({ where: { id: current.id }, data: row });
+        : await db.planPrice.update({ where: { id: current.id }, data: { ...row, ...kept } });
   } else {
     if (current !== null) {
       await db.plan.update({ where: { id: plan.id }, data: { defaultPriceId: null } });
@@ -230,11 +250,14 @@ export async function updatePlanAndDefaultPrice(
   data: PlanUpdateData,
   options: {
     price?: DefaultPriceInput | null;
+    /** Runs first in the write's transaction, for a check that must hold at commit. */
+    beforeWrite?: (tx: Db) => Promise<void>;
     onChange?: (tx: Db, plan: PlanWithDefaultPrice, change: DefaultPriceChange, previous: Plan) => Promise<void>;
   } = {},
 ): Promise<PlanWithDefaultPrice> {
-  const { price, onChange } = options;
+  const { price, beforeWrite, onChange } = options;
   return prisma.$transaction(async (tx) => {
+    if (beforeWrite !== undefined) await beforeWrite(tx);
     // Locked before it is read: the "before" a caller logs has to be the row
     // this write replaced, and two writes pricing one plan must not both
     // retire the same default price. FOR NO KEY UPDATE and not FOR UPDATE: a

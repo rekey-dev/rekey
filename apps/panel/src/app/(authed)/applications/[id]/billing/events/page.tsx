@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import Link from '@/components/Link';
 import { formatDateTime } from '@/lib/date';
 import { SectionHeader } from '@/components/Card';
@@ -52,9 +53,9 @@ export default async function BillingEventsPage({
             <Link href={`/applications/${id}/billing-log`} className="underline hover:text-[var(--color-fg)]">
               Billing log
             </Link>
-            . The webhooks your app receives from Rekey are under{' '}
+            . The webhooks your server receives from Rekey are under{' '}
             <Link href={`/applications/${id}/webhooks`} className="underline hover:text-[var(--color-fg)]">
-              Developer, Webhooks
+              Developers, Webhooks
             </Link>
             .
           </>
@@ -65,6 +66,7 @@ export default async function BillingEventsPage({
       ) : events.length === 0 ? (
         <EmptyState
           variant="inline"
+          icon={<Icon name="webhook" size={24} />}
           title="No provider events yet"
           description="They appear here once a provider posts to your webhook URL. Set the webhook up on the Providers tab first."
           action={
@@ -111,7 +113,7 @@ export default async function BillingEventsPage({
                   <TD colSpan={5} className="!py-0">
                     <details className="group pb-3">
                       <summary className="cursor-pointer list-none text-xs text-[var(--color-muted-fg)] hover:text-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]">
-                        <span className="inline-block w-3 transition-transform group-open:rotate-90">›</span>{' '}
+                        <Icon name="chevron-down" size={14} className="inline -rotate-90 transition-transform group-open:rotate-0" />{' '}
                         Details
                       </summary>
                       <div className="mt-2 space-y-3 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3">

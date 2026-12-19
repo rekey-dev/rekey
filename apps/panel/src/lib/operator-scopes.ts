@@ -21,19 +21,19 @@ export type Scope = `${ScopeDomain}:${ScopeLevel}`;
 
 /** What each domain covers, in the words an admin would use. */
 export const DOMAIN_LABEL: Record<ScopeDomain, { label: string; hint: string; risk?: string }> = {
-  'end-users': { label: 'End-users', hint: 'People, sessions, devices, and the support actions on them.' },
+  'end-users': { label: 'Customers', hint: 'People, sessions, devices, and the support actions on them.' },
   billing: { label: 'Billing', hint: 'Plans, payments, subscriptions, credits, licences, usage, provider credentials.' },
   'auth-config': {
     label: 'Sign-in configuration',
     hint: 'Methods, OAuth providers and clients, redirect URLs, the portal.',
-    risk: 'Controls how every end-user signs in.',
+    risk: 'Controls how every customer signs in.',
   },
   developer: {
     label: 'Developer',
     hint: 'API keys, webhooks, email.',
-    risk: 'Write mints application secret keys, which outlive any session.',
+    risk: 'Write mints product secret keys, which outlive any session.',
   },
-  organizations: { label: 'Organizations', hint: 'Organizations, their members, and both role catalogs.' },
+  organizations: { label: 'Team accounts', hint: 'Team accounts, their members, and both role catalogs.' },
   activity: { label: 'Activity', hint: 'Request logs and security events.' },
   overview: { label: 'Overview', hint: 'The dashboard tiles: counts across every domain, never amounts.' },
   audience: {

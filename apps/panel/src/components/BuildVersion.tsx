@@ -3,7 +3,7 @@ import { getApiBuildInfo } from '@/lib/api';
 import { panelBuild, versionBadge } from '@/lib/build-info';
 
 const BADGE =
-  'inline-flex h-5 items-center gap-1 rounded-full border border-[var(--color-border)] px-1.5 font-mono text-[10px] leading-none tabular-nums text-[var(--color-muted-fg)]';
+  'inline-flex h-5 items-center gap-1 rounded-md px-1.5 font-mono text-[11px] leading-none tabular-nums text-[var(--color-muted-fg)]';
 
 /**
  * The version badge beside the logo, linking to that release's notes. Render

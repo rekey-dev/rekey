@@ -128,6 +128,11 @@ export async function tenantBillingReportingRoutes(app: FastifyInstance): Promis
           'currency selected for the buyer cannot be charged and the default price is charged instead, ' +
           '`priceFallback` says so. When checkout would refuse, `refusal` carries the error it would ' +
           'answer with. It opens no checkout, writes nothing and calls no provider.\n\n' +
+          'Each item carries `requirement`: the plan the buyer must already hold (`requiresPlan`) and ' +
+          '`met`, judged for `endUserId` alone by the function checkout uses, or null for a plan with no ' +
+          'requirement. Without `endUserId`, `met` is null. A requirement that is not met does not set ' +
+          '`refusal`, so the price and provider are still shown; checkout refuses it first with ' +
+          'BILLING_REQUIRED_PLAN_NOT_HELD.\n\n' +
           '`countrySource` says how the checkout would learn the country, which decides whether a local ' +
           'price is offered: `vouched` (a trusted proxy, the default), `hint` (the browser\'s own word) or ' +
           '`declared` (the operator\'s server with the secret key, which may also name `currency`). Omit ' +

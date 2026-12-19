@@ -52,9 +52,8 @@ const FOLLOW_UP = /(^|-)follow-ups?(-|$)/;
  * work-named file through.
  */
 const ALLOWED = [
-  // The audit LOG is a product surface: operators read it in the panel and in
-  // the super-admin dashboard, and these suites assert what is written to it.
-  ['/src/app/(authed)/audit/', 'the super-admin audit log page'],
+  // The audit LOG is a product surface: operators read it in the panel,
+  // and these suites assert what is written to it.
   ['/src/app/(authed)/audit-log/', 'the operator audit log page'],
   ['/test/audit-credential-config.test.ts', 'audit log entries for credential and auth-config changes'],
   ['/test/error-contract-and-audit.test.ts', 'the error contract and the audit log'],
@@ -67,6 +66,10 @@ const ALLOWED = [
   ['/src/modules/billing/checkout/issue.ts', 'issues a checkout session'],
   // "New" as in creating one.
   ['/src/app/(authed)/applications/new-app.tsx', 'the create-application form'],
+  // "More options" is the label on the block that holds a form's less used fields.
+  ['/src/components/MoreOptions.tsx', 'the More options block on forms'],
+  ['/src/lib/more-options.ts', 'which More options blocks a person left open'],
+  ['/test/more-options-memory.test.ts', 'which More options blocks a person left open'],
   // A published article keeps the URL it shipped under, whatever its title says.
   ['/src/app/blog/', 'published article URLs'],
 ];

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import Link from '@/components/Link';
 import type { PlanRow } from '@/lib/api';
 import { Banner } from '@/components/Banner';
@@ -20,14 +21,14 @@ export function ReturnUrlNotice({
     <Banner tone="warning">
       <p className="font-medium">
         {count === 1
-          ? `One checkout in the last ${RETURN_URL_NOTICE_DAYS} days returned the buyer to an origin this Application has not registered.`
-          : `${count} checkouts in the last ${RETURN_URL_NOTICE_DAYS} days returned buyers to origins this Application has not registered.`}
+          ? `One checkout in the last ${RETURN_URL_NOTICE_DAYS} days sent the buyer back to a site this product does not list.`
+          : `${count} checkouts in the last ${RETURN_URL_NOTICE_DAYS} days sent buyers back to sites this product does not list.`}
       </p>
       <p className="mt-1 text-xs">
-        They still work today. The next minor release refuses a checkout whose success or cancel URL
-        is on an unregistered origin, so{' '}
+        They still work today. The next minor release refuses a checkout whose success or cancel address
+        is on a site that is not listed, so{' '}
         <Link className="underline" href={`/applications/${encodeURIComponent(applicationId)}/auth`}>
-          add these to the redirect URLs or set the Application URL
+          add these to the redirect URLs or set the Product URL under Sign-in methods
         </Link>{' '}
         before upgrading.
       </p>
@@ -61,7 +62,7 @@ export function UnbuyablePlansNotice({
     return (
       <p
         role="status"
-        className="rounded-md border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-xs text-[var(--color-fg)]"
+        className="rounded-md border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs text-[var(--color-fg)]"
       >
         {plans.length === 1 ? 'One live plan has' : `${plans.length} live plans have`} no price at your
         payment provider, so buyers cannot pay for{' '}
@@ -89,7 +90,7 @@ export function UnbuyablePlansNotice({
   return (
     <div
       role="status"
-      className="rounded-md border border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2.5 text-sm text-[var(--color-fg)]"
+      className="rounded-md border border-red-500/25 bg-red-500/10 px-3 py-2.5 text-sm text-[var(--color-fg)]"
     >
       <p className="font-medium">
         {plans.length === 1
@@ -122,7 +123,8 @@ export function BillingOffState({
 }): React.JSX.Element {
   return (
     <EmptyState
-      title="Billing is off for this application"
+      icon={<Icon name="credit-card" size={24} />}
+      title="Billing is off for this product"
       description={`Turn billing on to set up ${what}.`}
       action={
         <Link

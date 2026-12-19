@@ -51,6 +51,8 @@ import {
   getEndUserDetail,
   getEndUserDeviceCounts,
   getEndUserEvents,
+  getEndUserLicenceSeats,
+  machineCount,
   provenanceFrom,
   readSupportFlash,
   LOGIN_LOCK_THRESHOLD,
@@ -65,7 +67,7 @@ const OVERVIEW_EVENTS_SHOWN = 5;
 
 const ONBOARDING_ERROR_COPY: Record<string, string> = {
   PROFILE_INCOMPLETE: 'Onboarding cannot be marked complete while a required answer is missing. Fill it in with Edit under Onboarding answers first.',
-  END_USER_ERASED: 'This end-user has been erased, so their onboarding cannot be changed.',
+  END_USER_ERASED: 'This customer has been erased, so their onboarding cannot be changed.',
 };
 
 const NOT_VISIBLE = 'not visible to your role';
@@ -88,11 +90,12 @@ export default async function EndUserOverviewPage({
   const application = await getApplication(id);
   const scopes = application.access.scopes;
   const canReadBilling = hasScope(scopes, 'billing:read');
-  const [detail, billing, credits, devices, events, insights] = await Promise.all([
+  const [detail, billing, credits, devices, seats, events, insights] = await Promise.all([
     getEndUserDetail(id, euid),
     canReadBilling ? getEndUserBilling(id, euid) : Promise.resolve(null),
     canReadBilling ? getEndUserCredits(id, euid) : Promise.resolve(null),
     getEndUserDeviceCounts(id, euid),
+    canReadBilling ? getEndUserLicenceSeats(id, euid) : Promise.resolve(null),
     getEndUserEvents(id, euid),
     getEndUserInsights(id, euid),
   ]);
@@ -100,6 +103,7 @@ export default async function EndUserOverviewPage({
   const erased = detail.endUser.erasedAt !== null;
 
   const base = `/applications/${id}/end-users/${euid}`;
+  const seatsInUse = seats === null ? null : { count: seats.total, names: seats.seats.map((s) => s.label).filter((l): l is string => l !== null), href: `${base}/devices` };
   const provenance = provenanceFrom(events);
 
   const lockedUntil = detail.endUser.lockedUntil ? new Date(detail.endUser.lockedUntil) : null;
@@ -125,7 +129,7 @@ export default async function EndUserOverviewPage({
       : billing === null
         ? 'billing could not be read'
         : defaultPlanSlug
-          ? "the application's default plan, no subscription"
+          ? "the product's default plan, no subscription"
           : 'no subscription and no default plan';
 
   return (
@@ -184,8 +188,8 @@ export default async function EndUserOverviewPage({
                   className="text-xs text-[var(--color-muted-fg)]"
                   title={
                     events === null
-                      ? 'Listing security events requires the OWNER or ADMIN workspace role, so this cannot be determined for your role.'
-                      : `No creation event among this user's ${AUTH_EVENT_SCAN} most recent events. Older events may be pruned by log retention, so this is not evidence of how the account was made.`
+                      ? 'Only workspace owners and admins can see security events, so this cannot be shown for your role.'
+                      : `No sign-up event among this customer's ${AUTH_EVENT_SCAN} most recent events. Older events may have been deleted after a while, so this does not show how the account was made.`
                   }
                 >
                   {events === null ? 'not visible to your role' : 'not on record'}
@@ -222,6 +226,7 @@ export default async function EndUserOverviewPage({
         emailVerified={detail.endUser.emailVerified}
         done={done}
         error={supportError}
+        seatsInUse={seatsInUse}
       />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -236,15 +241,20 @@ export default async function EndUserOverviewPage({
             statement about the account; the request having failed is not. */}
         <StatTile
           title="Devices"
-          value={devices === null ? '—' : String(devices.active)}
+          value={devices === null ? '—' : String(machineCount(devices.activeIds, seats?.seats ?? []))}
           footer={
             devices === null
               ? 'device list could not be read'
-              : devices.total === devices.active
-                ? plural(devices.active, 'active device')
-                : `${devices.active} active of ${devices.total} known${
-                    devices.blocked > 0 ? ` · ${devices.blocked} blocked` : ''
-                  }`
+              : [
+                  seats === null
+                    ? canReadBilling
+                      ? 'computers using a licence could not be read'
+                      : null
+                    : `${plural(seats.total, 'computer')} using a licence`,
+                  `${plural(devices.active, 'sign-in device')}${devices.blocked > 0 ? ` · ${devices.blocked} blocked` : ''}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
           }
           href={`${base}/devices`}
           tone={devices !== null && devices.blocked > 0 ? 'warn' : undefined}
@@ -270,7 +280,7 @@ export default async function EndUserOverviewPage({
               ? `locked until ${formatDateTime(lockedUntil)}`
               : detail.endUser.failedSignInAttempts > 0
                 ? `${detail.endUser.failedSignInAttempts} of ${LOGIN_LOCK_THRESHOLD} failures this window`
-                : `no failed sign-ins · ${LOGIN_LOCK_THRESHOLD} in a row lock it for ${LOGIN_LOCK_MINUTES} min`
+                : `no failed sign-ins · ${LOGIN_LOCK_THRESHOLD} within ${LOGIN_LOCK_MINUTES} min lock it for ${LOGIN_LOCK_MINUTES} min`
           }
           href={`${base}/security`}
           tone={lockedNow ? 'warn' : undefined}
@@ -295,7 +305,7 @@ export default async function EndUserOverviewPage({
       <section className="space-y-3">
         <SectionHeader
           title="Recent activity"
-          description="Newest first, across events this user caused and events an operator caused on them."
+          description="Newest first: what this customer did, and what your team did to their account."
           action={
             <Link
               href={`${base}/security`}
@@ -309,13 +319,13 @@ export default async function EndUserOverviewPage({
           <EmptyState
             variant="inline"
             title="Activity is not visible to your role"
-            description="Listing security events requires the OWNER or ADMIN workspace role."
+            description="Only workspace owners and admins can see security events."
           />
         ) : events.length === 0 ? (
           <EmptyState
             variant="inline"
             title="No recorded events"
-            description="Nothing for this user in the application's most recent events."
+            description="Nothing for this customer in this product's most recent events."
           />
         ) : (
           <Card padded={false}>
@@ -362,6 +372,7 @@ function SupportBar({
   emailVerified,
   done,
   error,
+  seatsInUse,
 }: {
   applicationId: string;
   euid: string;
@@ -369,6 +380,8 @@ function SupportBar({
   emailVerified: boolean;
   done?: string | undefined;
   error?: string | undefined;
+  /** Computers using one of the customer's licences. Null when they could not be read. */
+  seatsInUse: { count: number; names: string[]; href: string } | null;
 }): React.JSX.Element | null {
   // Every one of these is refused on a tombstone by the API. Rendering them
   // would offer an operator a row of buttons that all answer 410.
@@ -379,12 +392,12 @@ function SupportBar({
       <div>
         <h3 className="text-sm font-semibold text-[var(--color-fg)]">Support actions</h3>
         <p className="text-xs text-[var(--color-muted-fg)]">
-          The common remedies, applied to this end-user. Each one is recorded in the activity trail
-          with your operator id.
+          The common remedies, applied to this customer. Each one is recorded in the activity trail
+          under your name.
         </p>
       </div>
 
-      <SupportFeedback done={done} error={error} />
+      <SupportFeedback done={done} error={error} seatsInUse={seatsInUse} />
 
       <div className="flex flex-wrap items-center gap-2">
         <ActionForm action={unlockAccount.bind(null, applicationId, euid)}>
@@ -396,7 +409,7 @@ function SupportBar({
         {!emailVerified && (
           <Modal
             title="Re-send the verification email"
-            description="Mints a fresh verification token and sends the email again, through this Application's configured transport."
+            description="Makes a new verification link and sends the email again, through this product's email settings."
             trigger="Resend verification"
             triggerClassName={supportBtnCls}
           >
@@ -420,7 +433,7 @@ function SupportBar({
 
         <Modal
           title="Send a password-reset email"
-          description="Starts the same reset the end-user's own forgot-password link starts. The token goes to them, never to you."
+          description="Starts the same reset the customer's own forgot-password link starts. The token goes to them, never to you."
           trigger="Send password reset"
           triggerClassName={supportBtnCls}
         >
@@ -430,7 +443,7 @@ function SupportBar({
           >
             <Banner tone="warning">
               They did not ask for this. At their inbox it is indistinguishable from someone who got
-              into your panel, so the reason below is recorded against your operator id.
+              into your panel, so the reason below is recorded under your name.
             </Banner>
             <Field label="Reason" required hint="Recorded in the activity trail.">
               <input
@@ -446,13 +459,13 @@ function SupportBar({
           </ActionForm>
         </Modal>
 
-        <ActionForm action={releaseAllDevices.bind(null, applicationId, euid)}>
+        <ActionForm action={releaseAllDevices.bind(null, applicationId, euid, 'overview')}>
           <ConfirmButton
             variant="subtle"
             triggerClassName={supportBtnCls}
-            title="Release every device?"
-            confirm="Frees every active device slot and signs them out on those machines, so their next sign-in from any machine is admitted. Blocked devices are left blocked."
-            confirmLabel="Release all devices"
+            title="Release every sign-in device?"
+            confirm={resetDevicesText(seatsInUse)}
+            confirmLabel="Release all sign-in devices"
           >
             Reset devices
           </ConfirmButton>
@@ -463,7 +476,7 @@ function SupportBar({
             variant="subtle"
             triggerClassName={supportBtnCls}
             title="Sign out everywhere?"
-            confirm="Revokes every live session. Access tokens already issued keep working until they expire. This stops new ones being obtained."
+            confirm="Ends every session, so they must sign in again. An access token already issued keeps working until it expires (15 minutes by default)."
             confirmLabel="Sign out everywhere"
           >
             Sign out everywhere
@@ -472,6 +485,15 @@ function SupportBar({
       </div>
     </Card>
   );
+}
+
+/** What "Reset devices" does, and what it leaves alone when the customer has computers using a licence. */
+function resetDevicesText(seatsInUse: { count: number; names: string[] } | null): string {
+  const base =
+    'Frees every active sign-in device slot and signs them out on those devices, so their next sign-in from any device is admitted. Blocked devices are left blocked.';
+  if (seatsInUse === null || seatsInUse.count === 0) return base;
+  const named = seatsInUse.names.length > 0 ? ` (${seatsInUse.names.slice(0, 3).join(', ')})` : '';
+  return `${base} It does not free licence seats: ${plural(seatsInUse.count, 'computer')}${named} keep${seatsInUse.count === 1 ? 's' : ''} using a licence. To free one of those, use Free this seat on the Devices tab.`;
 }
 
 const supportBtnCls =

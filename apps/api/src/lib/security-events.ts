@@ -137,6 +137,8 @@ export interface SecurityEventQuery {
   applicationId?: string | undefined;
   type?: string | undefined;
   actorType?: SecurityActorType | undefined;
+  /** Events PERFORMED by this operator or end-user id. */
+  actorId?: string | undefined;
   /**
    * Events ABOUT this end-user, from any actor, see `subjectEndUserIdOf`.
    * Not the same as `actorType=end_user` plus an actor id: that misses every
@@ -215,6 +217,9 @@ async function securityEventWhere(query: SecurityEventQuery) {
     ...(query.applicationId !== undefined && { applicationId: query.applicationId }),
     ...(query.type !== undefined && { type: query.type }),
     ...(query.actorType !== undefined && { actorType: query.actorType }),
+    // There is no (application_id, actor_id) index; this filters the
+    // application's rows by scan. Add the index if one actor's log gets slow.
+    ...(query.actorId !== undefined && { actorId: query.actorId }),
     ...(query.endUserId !== undefined && { subjectEndUserId: query.endUserId }),
     ...((query.from || query.to) && {
       createdAt: {

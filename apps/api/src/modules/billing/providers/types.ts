@@ -88,6 +88,12 @@ export interface CheckoutSessionInput {
    * see checkout-trial.ts.
    */
   trial?: { days: number };
+  /**
+   * The buyer's IP address, when the request that started the checkout came
+   * from an address Rekey can vouch for (see lib/client-ip.ts). Tebex requires
+   * it on a basket a server creates; the other providers do not read it.
+   */
+  buyerIp?: string;
 }
 
 export interface CheckoutSessionResult {

@@ -28,13 +28,19 @@ export async function createPlan(applicationId: string, formData: FormData): Pro
   const licenseSeatsAllowed = Number(formData.get('licenseSeatsAllowed') ?? 0);
   const meterSlug = String(formData.get('meterSlug') ?? '').trim();
   const creditsAmount = Number(formData.get('creditsAmount') ?? 0);
+  const priorityText = String(formData.get('priority') ?? '').trim();
+  const priorityOk = priorityText === '' || (/^\d{1,7}$/.test(priorityText) && Number(priorityText) <= 1_000_000);
 
-  if (!slug || !name || !typedAmount.ok) {
+  if (!slug || !name || !typedAmount.ok || !priorityOk) {
     redirect(`/applications/${applicationId}/plans?error=missing&newPlan=1`);
   }
   // An amount of zero is a plan with no flat price: free, or usage with no base fee.
   const body: Record<string, unknown> = { slug, name, interval, kind };
   if (typedAmount.minor > 0) body.price = { currency, amount: typedAmount.minor };
+  // Only the kinds that can be ranked; the form hides the field for the others.
+  if (priorityText !== '' && (kind === 'SUBSCRIPTION' || kind === 'USAGE')) body.priority = Number(priorityText);
+  const requiresPlan = String(formData.get('requiresPlan') ?? '');
+  if (requiresPlan !== '') body.requiresPlan = requiresPlan;
   if (kind === 'LICENSE') {
     if (licenseKind) body.licenseKind = licenseKind;
     if (licenseKind === 'TIMED' && licenseDurationDays > 0) body.licenseDurationDays = licenseDurationDays;
@@ -80,7 +86,7 @@ export async function createPlan(applicationId: string, formData: FormData): Pro
       });
     } catch (err) {
       if (err instanceof PanelApiError) {
-        redirect(`/applications/${applicationId}/plans?created=${slug}&entError=${encodeURIComponent(err.code)}`);
+        redirect(`/applications/${applicationId}/plans?${await errorQuery(err, { created: slug, entError: err.code })}`);
       }
       throw err;
     }
@@ -102,8 +108,11 @@ export async function createPlan(applicationId: string, formData: FormData): Pro
  */
 export async function editPlan(
   applicationId: string,
-  /** `currency` is the default price's, or the reporting currency for a plan with no flat price. */
-  plan: { slug: string; currency: string },
+  /**
+   * `currency` is the default price's, or the reporting currency for a plan with no flat price.
+   * `paid` says it has a flat price now, so a zero needs `confirmFree` in the submission.
+   */
+  plan: { slug: string; currency: string; paid: boolean },
   formData: FormData,
 ): Promise<void> {
   const { slug } = plan;
@@ -120,6 +129,8 @@ export async function editPlan(
   if (amountRaw !== '') {
     const typed = readTypedPlanAmount(amountRaw, currency);
     if (!typed.ok) redirect(back('amount'));
+    // The browser asks first, but a form sent before its script loaded skips that question.
+    if (typed.minor === 0 && plan.paid && formData.get('confirmFree') !== '1') redirect(back('confirmFree'));
     body.price = typed.minor === 0 ? null : { currency, amount: typed.minor };
   } else if (currency !== plan.currency.toUpperCase()) {
     // The stored integer means something else in another currency: 1999 is
@@ -127,6 +138,16 @@ export async function editPlan(
     redirect(back('amount'));
   }
   if (intervalRaw) body.interval = intervalRaw;
+  // Empty is a value here: it takes the plan out of the ranking.
+  const priorityRaw = formData.get('priority');
+  if (priorityRaw !== null) {
+    const text = String(priorityRaw).trim();
+    if (text !== '' && (!/^\d{1,7}$/.test(text) || Number(text) > 1_000_000)) redirect(back('priority'));
+    body.priority = text === '' ? null : Number(text);
+  }
+  // Empty is a value here too: "Any time" clears the requirement.
+  const requiresPlan = formData.get('requiresPlan');
+  if (requiresPlan !== null) body.requiresPlan = String(requiresPlan) === '' ? null : String(requiresPlan);
 
   try {
     await api({
@@ -145,7 +166,7 @@ export async function editPlan(
     }
     throw err;
   }
-  redirect(`/applications/${applicationId}/plans`);
+  redirect(`/applications/${applicationId}/plans?planSaved=${encodeURIComponent(slug)}`);
 }
 
 /**

@@ -43,6 +43,7 @@
  *     existing primary/secondary look without losing semantic button-ness.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 import { useSearchParams } from 'next/navigation';
 import { shouldReopen } from '@/lib/modal-reopen';
@@ -63,6 +64,23 @@ import { committedRender, subscribeCommittedRender } from '@/lib/render-stamp';
  */
 function useModalId(): string {
   return `rekey-modal-${React.useId()}`;
+}
+
+/**
+ * `showModal()` focuses the first focusable element, which is the header's
+ * close button. Move focus to the field the operator came to fill in: one
+ * marked invalid first, else the first field that is not inside a closed
+ * `<details>`. Focus stays put when it is already inside `body`.
+ */
+export function focusFirstField(body: HTMLElement | null): void {
+  if (!body || body.contains(document.activeElement)) return;
+  const fields = [
+    ...body.querySelectorAll<HTMLElement>('[aria-invalid="true"]'),
+    ...body.querySelectorAll<HTMLElement>('input:not([type="hidden"]), select, textarea'),
+  ];
+  const field = fields.find((f) => !f.matches(':disabled') && !f.closest('details:not([open])'));
+  // Only a refused field is worth scrolling to. Scrolling to the first field hid the top of the form under the header.
+  field?.focus({ preventScroll: !field.matches('[aria-invalid="true"]') });
 }
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
@@ -127,9 +145,7 @@ export function ModalHeader({
         aria-label="Close"
         className="shrink-0 rounded-md p-1 text-neutral-600 dark:text-neutral-400 hover:text-[var(--color-fg)] hover:bg-neutral-100 dark:hover:bg-neutral-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-primary)]"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <path d="M18 6L6 18M6 6l12 12" />
-        </svg>
+        <Icon name="x" />
       </button>
     </div>
   );
@@ -175,6 +191,7 @@ export function Modal({
   size?: ModalSize;
 }): React.JSX.Element {
   const ref = React.useRef<HTMLDialogElement>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
   const search = useSearchParams();
   const baseId = useModalId();
   const titleId = `${baseId}-title`;
@@ -201,6 +218,7 @@ export function Modal({
       try {
         ref.current.showModal();
         lockScroll();
+        focusFirstField(bodyRef.current);
       } catch {
         /* already-open or detached, safe to ignore */
       }
@@ -265,6 +283,7 @@ export function Modal({
       resetForms();
       ref.current?.showModal();
       lockScroll();
+      focusFirstField(bodyRef.current);
     } catch {
       /* see above */
     }
@@ -401,7 +420,9 @@ export function Modal({
           description={description}
           onClose={close}
         />
-        <div className="p-6 max-h-[70vh] overflow-y-auto">{children}</div>
+        <div ref={bodyRef} className="p-6 max-h-[70vh] overflow-y-auto">
+          {children}
+        </div>
       </dialog>
     </>
   );

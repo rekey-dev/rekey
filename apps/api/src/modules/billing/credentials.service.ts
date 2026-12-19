@@ -19,6 +19,8 @@
  *   stripe   → { apiKey: 'sk_live_…', webhookSecret: 'whsec_…' }
  *   paypal   → { clientId, clientSecret, webhookId }
  *   razorpay → { keyId, keySecret, webhookSecret }
+ *   tebex    → { projectId, privateKey, publicToken, webhookSecret }
+ *   dodo     → { apiKey, webhookSecret, previousWebhookSecret?, previousWebhookSecretExpiresAt? }
  *   external → { webhookSecret }
  *
  * Backwards-compat: rows backfilled from the legacy
@@ -41,8 +43,10 @@ import { RekeyError } from '../../lib/error.js';
 import { recordBillingEvent } from '../billing-log/index.js';
 import { getModule, credentialRulesSchema } from './providers/registry.js';
 import type { ProviderModule } from './providers/module-types.js';
+import type { TebexCredentials } from './providers/tebex.js';
+import type { DodoCredentials } from './providers/dodo.js';
 
-export type BillingProviderName = 'stripe' | 'paypal' | 'razorpay' | 'external';
+export type BillingProviderName = 'stripe' | 'paypal' | 'razorpay' | 'tebex' | 'dodo' | 'external';
 
 /**
  * Typed handles on the built-in credential shapes. The *authoritative*
@@ -71,6 +75,8 @@ export type RazorpayCredentials = {
   webhookSecret: string;
 };
 
+export type { TebexCredentials, DodoCredentials };
+
 /** The external billing system holds one secret: what it signs events with. */
 export type ExternalCredentials = {
   webhookSecret: string;
@@ -80,6 +86,8 @@ export type CredentialsByProvider = {
   stripe: StripeCredentials;
   paypal: PaypalCredentials;
   razorpay: RazorpayCredentials;
+  tebex: TebexCredentials;
+  dodo: DodoCredentials;
   external: ExternalCredentials;
 };
 
@@ -549,6 +557,10 @@ export const billingCredentialsService = {
       });
     }
     module.validateCredentials?.(merged);
+    const stored = module.stampCredentials
+      ? ((await this.loadDecrypted(applicationId, provider).catch(() => null)) as Record<string, unknown> | null)
+      : null;
+    const toStore = module.stampCredentials?.(merged, stored, new Date()) ?? merged;
     // Preserve the stored mode on a partial edit. `resolveMode` falls back to
     // 'test' for any provider without `detectMode` (PayPal has none), so an
     // edit that omits `mode` used to relabel a live account as sandbox and
@@ -562,7 +574,7 @@ export const billingCredentialsService = {
       });
       if (existing) opts.mode = existing.mode === 'live' ? 'live' : 'test';
     }
-    await this.upsertRaw(applicationId, provider, merged, opts);
+    await this.upsertRaw(applicationId, provider, toStore, opts);
   },
 
   /**

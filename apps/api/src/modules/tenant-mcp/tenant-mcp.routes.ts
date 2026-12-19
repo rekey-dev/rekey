@@ -43,6 +43,7 @@
  *     a convention to uphold, not a structural guarantee.
  */
 
+import { RELEASE_PUBLISH_SCOPE } from '../releases/release-publish-guard.js';
 import type { FastifyInstance } from 'fastify';
 import { RekeyError } from '../../lib/error.js';
 import { requestContext } from '../../lib/security-events.js';
@@ -191,6 +192,7 @@ export async function tenantMcpRoutes(app: FastifyInstance): Promise<void> {
           tenantMembershipId: req.tenantMembershipId,
           canWrite,
           canAdmin,
+          canPublishReleases: req.operatorMcpClaims ? canWrite : (req.operatorTokenScopes ?? []).includes(RELEASE_PUBLISH_SCOPE),
           // Membership ceiling ∩ token authority. The PAT path already
           // intersected in bearer-auth; the OAuth path's authority is its
           // write flag, applied here where that flag is computed.

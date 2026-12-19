@@ -25,11 +25,24 @@ export async function joinOrCreateWorkspace(
 ): Promise<{ tenantId: string; role: TenantRole }> {
   const bound = input.invite?.workspace;
   if (bound) {
+    // A teammate invitation says what kind of membership it creates, decided
+    // when it was sent (`TenantInvitation.kind`). An operator invite key
+    // always makes a workspace member.
+    const fromInvitation = input.invite?.kind === 'workspace-invitation' ? input.invite.inviteId : null;
+    const invitation =
+      fromInvitation === null
+        ? null
+        : await tx.tenantInvitation.findUniqueOrThrow({ where: { id: fromInvitation }, select: { kind: true } });
     const membership = await tx.tenantMembership.create({
-      data: { tenantUserId: input.userId, tenantId: bound.tenantId, role: bound.role },
+      data: {
+        tenantUserId: input.userId,
+        tenantId: bound.tenantId,
+        role: bound.role,
+        ...(invitation !== null && { kind: invitation.kind }),
+      },
     });
-    if (input.invite?.kind === 'workspace-invitation') {
-      await applyInvitationGrants(tx, input.invite.inviteId, membership.id);
+    if (fromInvitation !== null) {
+      await applyInvitationGrants(tx, fromInvitation, membership.id);
     }
     return { tenantId: bound.tenantId, role: bound.role };
   }

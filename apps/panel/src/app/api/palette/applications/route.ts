@@ -22,6 +22,8 @@ export interface PaletteApplication {
   billingEnabled: boolean;
   /** The caller's effective scopes on this application; null = unrestricted. */
   scopes: string[] | null;
+  /** How the caller reaches the application (`access.level`). */
+  level: string;
 }
 
 export async function GET(): Promise<Response> {
@@ -38,8 +40,9 @@ export async function GET(): Promise<Response> {
       id: a.id,
       name: a.name,
       slug: a.slug,
-      billingEnabled: a.billingConfig.enabled,
+      billingEnabled: a.billingConfig?.enabled === true,
       scopes: a.access.scopes,
+      level: a.access.level,
     }));
     return NextResponse.json(slim, { headers: { 'cache-control': 'no-store' } });
   } catch (err) {

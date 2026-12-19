@@ -72,7 +72,7 @@ function ensureOrgsEnabled(application: { authConfig: unknown }): void {
       statusCode: 400,
       code: 'ORGANIZATIONS_NOT_ENABLED',
       message: 'Organizations are not enabled for this Application.',
-      fix: 'Flip `authConfig.organizationsEnabled = true` on the Application (Panel → Application → Auth).',
+      fix: 'Flip `authConfig.organizationsEnabled = true` on the Application (Panel → your product → Settings → Sign-in methods → Team accounts).',
     });
   }
 }

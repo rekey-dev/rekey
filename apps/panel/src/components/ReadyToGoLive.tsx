@@ -11,6 +11,7 @@
  * operator already dismissed.
  */
 
+import { Icon } from '@/components/Icon';
 import * as React from 'react';
 import Link from '@/components/Link';
 
@@ -57,21 +58,7 @@ export function ReadyToGoLive({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--color-fg)]">
-            <svg
-              aria-hidden="true"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="shrink-0 text-[var(--color-primary)]"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <path d="m8.5 12.5 2.5 2.5 4.5-5.5" />
-            </svg>
+            <Icon name="circle-check" className="text-[var(--color-primary)]" />
             You&rsquo;re ready to go live
           </h2>
           <p className="mt-1 text-xs text-[var(--color-muted-fg)]">

@@ -58,7 +58,7 @@ export async function OnboardingStatusCounts({ applicationId }: { applicationId:
         <Link href={`/applications/${applicationId}/users`} className="underline underline-offset-2 hover:text-[var(--color-fg)]">
           The funnel and answers by sign-up date
         </Link>{' '}
-        are on Users &gt; Insights.
+        are on Customers, Insights.
       </p>
     </section>
   );

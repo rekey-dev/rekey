@@ -29,6 +29,11 @@ process.env.NODE_ENV ??= 'development';
 // pins the Cloud origin. Override `API_URL` to regenerate it for somewhere else.
 process.env.API_URL ??= 'https://api.rekey.dev';
 
+// Assigned, not defaulted: the published document describes the default
+// surface, so a shell or `.env` that turns the deployment-wide metrics on must
+// not put those routes back into it.
+process.env.ADMIN_DEPLOYMENT_METRICS_ENABLED = 'false';
+
 // Dynamic import AFTER the env defaults above, a static import would evaluate
 // the env loader before they're set.
 const { buildApp } = await import('../src/app.js');

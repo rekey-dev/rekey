@@ -34,7 +34,7 @@ export default async function PriceFallbacksPage({
   return (
     <div className="space-y-5">
       <p className="max-w-prose text-sm text-[var(--color-muted-fg)]">
-        A buyer here was selected a price in their own currency, no enabled provider could charge
+        A buyer here was selected a price in their own currency, no provider that is on could charge
         it, and they were charged the plan&rsquo;s default price instead. They were told before
         paying. Each row is a buyer who may have paid more or less than you priced for their
         country.
@@ -50,7 +50,7 @@ export default async function PriceFallbacksPage({
         <EmptyState
           variant="inline"
           title="No buyer was charged the default price in this period"
-          description="Every price selected for a buyer could be charged by an enabled provider."
+          description="Every price selected for a buyer could be charged by a provider that is on."
         />
       ) : (
         <>
@@ -91,7 +91,7 @@ export default async function PriceFallbacksPage({
                       ) : reason === null ? (
                         <>
                           {wanted} can be charged now, so this should not recur. If it does, check that the
-                          provider is enabled in the mode buyers check out in.
+                          provider is on in the mode buyers check out in.
                         </>
                       ) : (
                         <>

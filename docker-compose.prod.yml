@@ -211,7 +211,9 @@ services:
       # of them (they could then claim an ADMIN_IP_ALLOWLIST address). Traefik
       # is not trusted by address (it has no fixed one); it proves itself with
       # API_PROXY_SECRET below. docs/rate-limits.md.
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${REKEY_PANEL_EDGE_IP:-10.203.53.10},${REKEY_PORTAL_EDGE_IP:-10.203.53.11}}
+      # The third address is the support portal's (`support` profile); it is
+      # fixed on the same private network whether or not that service runs.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-${REKEY_PANEL_EDGE_IP:-10.203.53.10},${REKEY_PORTAL_EDGE_IP:-10.203.53.11},${REKEY_SUPPORT_EDGE_IP:-10.203.53.12}}
       # --- Traefik proxy secret (rate limiting; see docs/rate-limits.md) ---
       # Traefik sends this as X-Rekey-Proxy-Secret on every request (label
       # below), overwriting any client copy; only then does the API believe
@@ -296,6 +298,9 @@ services:
       # Operator/tenant MCP HTTP surface. Empty = enabled; only the literal
       # "false" turns it off (it exposes the mint_api_key write tool).
       OPERATOR_MCP_ENABLED: ${OPERATOR_MCP_ENABLED:-}
+      # Deployment-wide rollups under /api/v1/admin/metrics (overview, services,
+      # locked-accounts and the like). Off unless "true".
+      ADMIN_DEPLOYMENT_METRICS_ENABLED: ${ADMIN_DEPLOYMENT_METRICS_ENABLED:-}
       # RFC 7591 dynamic client registration on the operator MCP authorization
       # server: empty/`open` = anyone may register a client (how Claude Desktop
       # / Code / Cursor connect); `disabled` closes it. Worth closing once your
@@ -340,6 +345,19 @@ services:
       LOG_ARCHIVE_S3_ACCESS_KEY_ID: ${LOG_ARCHIVE_S3_ACCESS_KEY_ID:-}
       LOG_ARCHIVE_S3_SECRET_ACCESS_KEY: ${LOG_ARCHIVE_S3_SECRET_ACCESS_KEY:-}
       LOG_ARCHIVE_S3_PREFIX: ${LOG_ARCHIVE_S3_PREFIX:-}
+      # Optional managed storage for release installers, and a second, public
+      # bucket for the signed update manifests. Endpoint, bucket and both keys
+      # together, or none; the two manifest settings together, or neither. A
+      # partial set stops the API from booting. See docs/releases.md.
+      RELEASE_STORAGE_S3_ENDPOINT: ${RELEASE_STORAGE_S3_ENDPOINT:-}
+      RELEASE_STORAGE_S3_BUCKET: ${RELEASE_STORAGE_S3_BUCKET:-}
+      RELEASE_STORAGE_S3_REGION: ${RELEASE_STORAGE_S3_REGION:-}
+      RELEASE_STORAGE_S3_ACCESS_KEY_ID: ${RELEASE_STORAGE_S3_ACCESS_KEY_ID:-}
+      RELEASE_STORAGE_S3_SECRET_ACCESS_KEY: ${RELEASE_STORAGE_S3_SECRET_ACCESS_KEY:-}
+      RELEASE_STORAGE_MANIFEST_BUCKET: ${RELEASE_STORAGE_MANIFEST_BUCKET:-}
+      RELEASE_STORAGE_MANIFEST_PUBLIC_URL: ${RELEASE_STORAGE_MANIFEST_PUBLIC_URL:-}
+      RELEASE_STORAGE_MAX_FILE_BYTES: ${RELEASE_STORAGE_MAX_FILE_BYTES:-}
+      RELEASE_STORAGE_MAX_APPLICATION_BYTES: ${RELEASE_STORAGE_MAX_APPLICATION_BYTES:-}
       # Rate limits, per RATE_LIMIT_WINDOW_MS (60s). Empty = the defaults:
       # 100 per client IP unauthenticated, 600 per operator or signed-in end
       # user, 3000 per IP across those, 30000 per secret API key (and for
@@ -349,6 +367,7 @@ services:
       # IP. Sizing: docs/rate-limits.md.
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-}
+      RATE_LIMIT_BILLING_WEBHOOK_MAX: ${RATE_LIMIT_BILLING_WEBHOOK_MAX:-}
       RATE_LIMIT_AUTHENTICATED_MAX: ${RATE_LIMIT_AUTHENTICATED_MAX:-}
       RATE_LIMIT_API_KEY_MAX: ${RATE_LIMIT_API_KEY_MAX:-}
       RATE_LIMIT_AUTH_CEILING_MAX: ${RATE_LIMIT_AUTH_CEILING_MAX:-}
@@ -356,6 +375,7 @@ services:
       RATE_LIMIT_AUTHENTICATED_IP_MAX: ${RATE_LIMIT_AUTHENTICATED_IP_MAX:-}
       RATE_LIMIT_AUTH_FAILURE_MAX: ${RATE_LIMIT_AUTH_FAILURE_MAX:-}
       RATE_LIMIT_REFRESH_MAX: ${RATE_LIMIT_REFRESH_MAX:-}
+      RATE_LIMIT_SIGN_UP_KEY_MAX: ${RATE_LIMIT_SIGN_UP_KEY_MAX:-}
       RATE_LIMIT_USAGE_MAX: ${RATE_LIMIT_USAGE_MAX:-}
       # Prisma connection-pool sizing. Empty = 20 connections / 10s timeout;
       # read the docblock in apps/api/src/lib/prisma.ts before lowering it, as
@@ -433,6 +453,10 @@ services:
       PANEL_SIGNUP_HELP_URL: ${PANEL_SIGNUP_HELP_URL:-}
       PANEL_INVITE_HELP_URL: ${PANEL_INVITE_HELP_URL:-}
       PANEL_INVITE_HELP_TEXT: ${PANEL_INVITE_HELP_TEXT:-}
+      # Public origin of the support portal (the `support` profile below), e.g.
+      # https://support.example.com. Set, the Support team page shows each
+      # Application's portal address; unset, it shows none.
+      SUPPORT_PORTAL_URL: ${SUPPORT_PORTAL_URL:-}
     labels:
       - traefik.enable=true
       - traefik.http.routers.rekey-panel.rule=Host(`${PANEL_HOST:?set PANEL_HOST in .env, e.g. panel.example.com}`)
@@ -515,10 +539,161 @@ services:
       rekey-edge:
         ipv4_address: ${REKEY_PORTAL_EDGE_IP:-10.203.53.11}
 
+  # Support portal at <SUPPORT_HOST>/<slug>: where a support team looks a
+  # customer up and helps them, with a workspace sign-in and a per-Application
+  # support grant. ONE deployment serves every Application that switched it on
+  # in Panel → Application → Support team. See docs/support-portal.md.
+  #
+  # Behind the `support` profile, so it does not start unless you name it:
+  #   COMPOSE_PROFILES=support docker compose -f docker-compose.prod.yml up -d
+  # Set SUPPORT_HOST and SUPPORT_PROXY_SECRET with it, and SUPPORT_PORTAL_URL on
+  # the panel. Neither is marked `${VAR:?}` here, unlike the other services'
+  # values: compose interpolates every service, profile or not, so a required
+  # one would stop a stack that does not run the portal from starting. Instead
+  # the container itself refuses to start without SUPPORT_HOST (`command`
+  # below), so a stack that asks for the portal and forgets the host fails
+  # where you look, rather than routing to an address nothing resolves.
+  support:
+    profiles: ["support"]
+    build:
+      context: .
+      target: support-runtime
+    image: rekey-support:prod
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    depends_on:
+      - api
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -z "$$SUPPORT_HOST" ]; then
+        echo "[support] SUPPORT_HOST is not set. Set it in .env (e.g. support.example.com) or leave the support profile off." >&2;
+        exit 1;
+        fi;
+        exec node apps/support/server.js
+    healthcheck:
+      # Liveness only, like the api's: /healthz answers without the API or a
+      # session, so an API outage does not restart the portal.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3051/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    environment:
+      NODE_ENV: production
+      # Read only by the start check in `command` above.
+      SUPPORT_HOST: ${SUPPORT_HOST:-}
+      # Server-side support → API calls stay on the private rekey-edge network,
+      # from the fixed address the API trusts (see TRUSTED_PROXIES).
+      REKEY_URL: http://rekey-api-edge:3030
+      # Traefik is the one proxy in front. It presents SUPPORT_PROXY_SECRET on
+      # every request (label below), and the portal believes X-Forwarded-For
+      # only when it does. Without it every support user shares Traefik's
+      # address for sign-in limits, and the portal says so in its boot log.
+      # Generate with: openssl rand -hex 32
+      SUPPORT_TRUSTED_PROXIES: ${SUPPORT_TRUSTED_PROXIES:-1}
+      SUPPORT_PROXY_SECRET: ${SUPPORT_PROXY_SECRET:-}
+      # The panel's public address. The portal links an agent to the panel's
+      # Account, Security page, where two-factor sign-in and passkeys are set
+      # up: the portal has no such pages of its own.
+      PANEL_URL: ${PANEL_URL:-https://${PANEL_HOST}}
+      # Optional here, as on the panel. When set, must match the API's value.
+      INTERNAL_CALLER_SECRET: ${INTERNAL_CALLER_SECRET:-}
+      # Leave empty — see the panel service above.
+      REKEY_COOKIE_SECURE: ${REKEY_COOKIE_SECURE:-}
+    labels:
+      - traefik.enable=true
+      # The placeholder only lets compose read the file with the profile off;
+      # with it on, the start check in `command` stops an unset SUPPORT_HOST.
+      - traefik.http.routers.rekey-support.rule=Host(`${SUPPORT_HOST:-support.invalid}`)
+      - traefik.http.routers.rekey-support.entrypoints=websecure
+      - traefik.http.routers.rekey-support.tls.certresolver=letsencrypt
+      - traefik.http.services.rekey-support.loadbalancer.server.port=3051
+      # Proxy secret (see SUPPORT_PROXY_SECRET above).
+      - traefik.http.middlewares.rekey-support-proxy-secret.headers.customrequestheaders.X-Rekey-Proxy-Secret=${SUPPORT_PROXY_SECRET:-}
+      - traefik.http.routers.rekey-support.middlewares=rekey-support-proxy-secret
+    networks:
+      dokploy-network: {}
+      rekey-edge:
+        ipv4_address: ${REKEY_SUPPORT_EDGE_IP:-10.203.53.12}
+
+  # Managed storage for release installers: MinIO at <STORAGE_HOST>, holding a
+  # private installer bucket and a public-read manifest bucket
+  # (docs/releases.md, "Managed storage"). Behind the `storage` profile, so a
+  # deployment that brings R2 or S3 skips it:
+  #   COMPOSE_PROFILES=storage docker compose -f docker-compose.prod.yml up -d
+  # Then point the api's RELEASE_STORAGE_* at https://<STORAGE_HOST>: a browser
+  # uploads to that address and customers download from it, so it must be
+  # public. Community build of MinIO (MinIO stopped publishing images), pinned
+  # by digest. To use R2 or AWS S3 instead, leave the profile off and set
+  # RELEASE_STORAGE_* to that bucket. Like the support portal, nothing here is `${VAR:?}`, so the stack
+  # still starts with the profile off; with it on, MinIO refuses to start
+  # without STORAGE_ROOT_USER and STORAGE_ROOT_PASSWORD.
+  release-storage:
+    profiles: ["storage"]
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    command: ["server", "/data"]
+    environment:
+      # The administrator account. The api gets its own key, made by
+      # release-storage-init below, so this one never leaves the stack.
+      MINIO_ROOT_USER: ${STORAGE_ROOT_USER:-}
+      MINIO_ROOT_PASSWORD: ${STORAGE_ROOT_PASSWORD:-}
+      # The panel uploads straight from the browser.
+      MINIO_API_CORS_ALLOW_ORIGIN: ${PANEL_URL:-https://${PANEL_HOST}}
+    volumes:
+      - rekey_release_storage:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.rekey-storage.rule=Host(`${STORAGE_HOST:-storage.invalid}`)
+      - traefik.http.routers.rekey-storage.entrypoints=websecure
+      - traefik.http.routers.rekey-storage.tls.certresolver=letsencrypt
+      - traefik.http.services.rekey-storage.loadbalancer.server.port=9000
+    networks: [rekey-internal, dokploy-network]
+
+  # One-shot: creates both buckets, makes the manifest bucket public-read, gives
+  # the api its own key, and expires abandoned uploads under incoming/ after two
+  # days. Safe to run again on every deploy.
+  release-storage-init:
+    profiles: ["storage"]
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    depends_on:
+      release-storage: { condition: service_healthy }
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mc alias set store http://release-storage:9000 "$$ROOT_USER" "$$ROOT_PASSWORD" &&
+        mc mb --ignore-existing "store/$$BUCKET" "store/$$MANIFESTS" &&
+        mc anonymous set download "store/$$MANIFESTS" &&
+        mc admin user add store "$$KEY" "$$SECRET" &&
+        { mc admin policy attach store readwrite --user "$$KEY" || mc admin user info store "$$KEY" | grep -q readwrite; } &&
+        echo '{"Rules":[{"ID":"expire-incoming","Status":"Enabled","Filter":{"Prefix":"incoming/"},"Expiration":{"Days":2}}]}' | mc ilm import "store/$$BUCKET"
+    environment:
+      ROOT_USER: ${STORAGE_ROOT_USER:-}
+      ROOT_PASSWORD: ${STORAGE_ROOT_PASSWORD:-}
+      KEY: ${RELEASE_STORAGE_S3_ACCESS_KEY_ID:-}
+      SECRET: ${RELEASE_STORAGE_S3_SECRET_ACCESS_KEY:-}
+      BUCKET: ${RELEASE_STORAGE_S3_BUCKET:-}
+      MANIFESTS: ${RELEASE_STORAGE_MANIFEST_BUCKET:-}
+    networks: [rekey-internal]
+
 
 volumes:
   rekey_postgres:
   rekey_valkey:
+  rekey_release_storage:
 
 networks:
   dokploy-network:

@@ -56,6 +56,24 @@ const WRITE_TIER_RULINGS: Readonly<Record<string, Ruling>> = {
   remove_plan_price: { tier: 'write', why: 'Billing configuration.' },
   create_coupon: { tier: 'write', why: 'Can cost money (a 100% coupon). Financial configuration, not escalation.' },
   update_coupon: { tier: 'write', why: 'Same as create_coupon.' },
+  create_release: {
+    tier: 'write',
+    why:
+      'Published at once, it puts a binary from any address behind auto-update for every install of the app, so a ' +
+      'stolen write token is a route to running code on customer machines. Still write tier: it grants no operator ' +
+      'or admin power and returns no credential, which is what this tier separates, and the owner chose to let ' +
+      'tokens ship releases. An app that checks downloads against the signed manifest still installs this file, ' +
+      'because the manifest names whatever was published.',
+  },
+  publish_release: {
+    tier: 'write',
+    why: 'Same reach as create_release for a release already registered: every install is offered its file on its next check.',
+  },
+  withdraw_release: { tier: 'write', why: 'Stops an offer. Undone by publishing again.' },
+  set_release_rollout: {
+    tier: 'write',
+    why: 'Raising it to 100 offers a published build to every install, the same reach as publish_release.',
+  },
   set_reporting_currency: { tier: 'write', why: 'Changes how reports are totalled.' },
   set_profile_schema: { tier: 'write', why: 'Changes the onboarding questions. A field with answers keeps its key and type.' },
   update_end_user_profile: { tier: 'write', why: 'Sets profile answers. Sign-in and OIDC claims never read them.' },

@@ -1,6 +1,6 @@
 import { stripeKeyMode } from '../providers/stripe-key-mode.js';
 
-const STRIPE_EDIT = 'Panel → Application → Billing → Setup → Providers → Stripe → Edit';
+const STRIPE_EDIT = 'Panel → your product → Settings → Billing setup → Providers → Stripe → Edit';
 
 /**
  * Why the Stripe payment form cannot load with these credentials, or null

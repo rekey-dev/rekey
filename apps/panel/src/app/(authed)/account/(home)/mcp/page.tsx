@@ -138,11 +138,11 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
     {
       name: 'get_workspace_overview',
       summary:
-        'Workspace rollup: app count, end-user count, org count, active subs, MRR (per-currency).',
+        'Workspace totals: products, customers, team accounts, active subscriptions and monthly revenue per currency.',
     },
     {
       name: 'list_applications',
-      summary: 'All Applications in the workspace, with end-user count, active subs, 24h request volume.',
+      summary: 'Every product in the workspace, with its customers, active subscriptions and requests in the last 24 hours.',
     },
     {
       name: 'list_members',
@@ -175,7 +175,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
     {
       name: 'application_health',
       summary:
-        'Per-app payment success rate (30d) + outbound webhook success rate (24h), sorted by failure count.',
+        'For each product: payment success over 30 days and webhook delivery success over 24 hours, most failures first.',
     },
   ];
 
@@ -183,7 +183,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
     <section className="space-y-6">
       <PageHeader
         title="AI assistants (MCP)"
-        description="Connect Claude Desktop, Claude Code, or Cursor to a workspace via a hosted MCP server. The agent reads applications, end-users, payments, and webhook health (write and admin tools exist but need explicitly granted scopes) and never sees any customer's individual data."
+        description="Connect an AI assistant such as Claude Code, Claude Desktop or Cursor to a workspace through MCP (Model Context Protocol), so it can look up products, customers, payments and webhook health for you. Tools that change things work only with the extra permission you grant."
         level={2}
       />
 
@@ -233,7 +233,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
           <div className="text-sm font-medium text-[var(--color-fg)]">OAuth endpoints</div>
           <p className="text-xs text-[var(--color-muted-fg)]">Resolved by discovery. Copy for curl-level debugging.</p>
           <DefRow label="Client self-registration" value={registerUrl} method="POST" />
-          <DefRow label="Authorization (login + workspace pick + consent)" value={authorizeUrl} method="GET / POST" />
+          <DefRow label="Authorization (sign-in, workspace choice and consent)" value={authorizeUrl} method="GET / POST" />
           <DefRow label="Token (auth-code + refresh)" value={tokenUrl} method="POST" />
           <DefRow label="Token check" value={introspectUrl} method="POST" />
         </div>
@@ -290,12 +290,12 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
         <div className="space-y-2 p-5">
           <div className="text-sm font-medium text-[var(--color-fg)]">PAT-Bearer (headless / non-browser)</div>
           <p className="text-xs text-[var(--color-muted-fg)]">
-            Useful when you can&apos;t drive the browser flow: CI agents, sealed containers, etc.
-            Mint a PAT on{' '}
+            For a client that cannot open a browser, such as a CI agent or a sealed container.
+            Create a PAT (personal access token) with the <code>read</code> scope on{' '}
             <Link href="/account/api-tokens" className="underline">
               Account → API tokens
             </Link>
-            , then paste it into either snippet below.
+            , then paste it into either snippet below. A token without <code>read</code> is refused.
           </p>
           <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {claudeCodePat}
@@ -339,7 +339,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
         </ul>
         <p className="mt-3 text-xs text-[var(--color-faint-fg)]">
           The tools above are read-only and available to every credential. Write tools (create
-          applications, edit plans, prices and coupons, invite and remove members) additionally
+          products, edit plans, prices and coupons, invite and remove members) additionally
           require the <code>mcp:operator:write</code> OAuth scope, or a PAT carrying{' '}
           <code>applications:write</code>. Admin tools (sign-in settings, webhook endpoints,
           owner and admin roles, API keys, billing-provider credentials, subscription cancel,
@@ -390,7 +390,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
           <li>
             Client opens <code>/oauth/authorize</code> with PKCE{' '}
             <code>code_challenge</code>, <code>state</code>, and{' '}
-            <code>redirect_uri</code>. Your browser sees the login form.
+            <code>redirect_uri</code>. Your browser shows the sign-in form.
           </li>
           <li>
             You sign in with your panel email + password and pick a workspace at the consent page.
@@ -419,17 +419,23 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
         <h2 className="text-sm font-semibold">Troubleshooting</h2>
         <dl className="mt-2 space-y-3 text-sm">
           <div>
-            <dt className="font-medium text-[var(--color-fg)]">401 OPERATOR_TOKEN_INVALID</dt>
+            <dt className="font-medium text-[var(--color-fg)]">401 OPERATOR_MCP_UNAUTHORIZED</dt>
             <dd className="text-[var(--color-muted-fg)]">
-              Missing, revoked, expired, or wrong workspace. Re-mint on the API tokens page; paste
-              the full <code className="font-mono">rp_op_…</code> string including the prefix.
+              The token is missing, revoked, expired or without the <code>read</code> scope, or its
+              owner is no longer in the workspace it was made for. All of these get the same answer.
+              Create a new token on the API tokens tab and paste the full{' '}
+              <code className="font-mono">rp_op_…</code> string, prefix included.
             </dd>
           </div>
           <div>
-            <dt className="font-medium text-[var(--color-fg)]">403 TENANT_MEMBERSHIP_REVOKED</dt>
+            <dt className="font-medium text-[var(--color-fg)]">403 OPERATOR_MCP_DISABLED</dt>
             <dd className="text-[var(--color-muted-fg)]">
-              The operator behind this PAT is no longer a member of the workspace it was minted for.
-              Mint a fresh token from the workspace you currently belong to.
+              The token is valid, but AI assistants are switched off for this workspace. An owner or
+              admin can turn them back on in{' '}
+              <Link href="/workspace#operator-mcp" className="underline">
+                Workspace settings
+              </Link>
+              .
             </dd>
           </div>
           <div>
@@ -442,7 +448,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
           <div>
             <dt className="font-medium text-[var(--color-fg)]">Tool returns empty array</dt>
             <dd className="text-[var(--color-muted-fg)]">
-              The PAT is bound to a workspace that has no Applications, or the tool&apos;s filter
+              The token belongs to a workspace that has no products, or the tool&apos;s filter
               (e.g. <code>onlyFailed: true</code>) matches nothing. Try <code>tools/list</code> to
               confirm the connection, then call <code>get_workspace_overview</code> for a sanity
               check.

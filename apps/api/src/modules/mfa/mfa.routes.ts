@@ -70,7 +70,7 @@ function assertMfaEnabled(application: Application): void {
       statusCode: 403,
       code: 'MFA_NOT_ENABLED',
       message: 'Two-factor authentication is not enabled for this Application.',
-      fix: 'An operator can enable it in the panel: Application → Auth → Two-factor (set to Optional or Required).',
+      fix: 'An operator can enable it in the panel: your product → Settings → Sign-in methods → Two-factor authentication (set to Optional or Required).',
     });
   }
 }

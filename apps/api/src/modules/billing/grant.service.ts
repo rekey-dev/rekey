@@ -76,6 +76,7 @@ import { claimGrantedTrial, trialSubjectKey } from './trial-eligibility.service.
 import {
   defaultPriceColumns, grantCurrencyUnavailable, planPriceIn, priceIfUnpriced, replacePrice } from './unpriced-subscription.js';
 import { withGrantedPrice } from './grant-live-price.js';
+import { assertHoldsRequiredPlan } from './checkout-required-plan.js';
 import { organizationFreeRowUnderLock, recordOrganizationClaim, settleFreeTierClaim } from './free-tier-claims.js';
 import {
   logSubscriptionActivated,
@@ -407,9 +408,10 @@ export const subscriptionGrantsService = {
     endUserId: string;
     /** Beneficiary org, when the Application bills per organization. */
     organizationId?: string;
+    planSlug?: string;
   }): Promise<FreePlanActivation> {
     const billingConfig = BillingConfigSchema.parse(input.application.billingConfig);
-    const slug = billingConfig.defaultPlanSlug;
+    const slug = input.planSlug ?? billingConfig.defaultPlanSlug;
     if (!slug) {
       throw new RekeyError({
         statusCode: 404,
@@ -420,7 +422,21 @@ export const subscriptionGrantsService = {
     }
 
     const plan = await plansService.getBySlug(input.application.id, slug);
+    if (!plan.active) {
+      throw new RekeyError({
+        statusCode: 404,
+        code: 'PLAN_NOT_FOUND',
+        message: `Plan "${slug}" is not on offer.`,
+        fix: 'Pick an active free plan from GET /api/v1/billing/plans.',
+      });
+    }
     if (!costsNothing(plan)) throw freePlanNotFree(plan.slug, 'activate');
+    await assertHoldsRequiredPlan({
+      applicationId: input.application.id,
+      plan,
+      endUserId: input.endUserId,
+      beneficiaryOrgId: input.organizationId,
+    });
 
     // Mirrors the conditions under which `entitlementsService.provision`
     // actually writes something, so the claim is required exactly when an
@@ -536,7 +552,7 @@ export const subscriptionGrantsService = {
         statusCode: 400,
         code: 'BILLING_ORGANIZATION_REQUIRED',
         message: 'This Application bills per organization, but no organization was named for the grant.',
-        fix: "Pass `organizationId` of a team in this Application, or change the model in Panel → Application → Billing → Setup → Defaults.",
+        fix: "Pass `organizationId` of a team in this Application, or change the model in Panel → your product → Settings → Billing setup → Defaults.",
       });
     }
     if (input.organizationId !== undefined) {
@@ -625,6 +641,22 @@ export const subscriptionGrantsService = {
           return { subscription: await withGrantedPrice(tx, existing, plan, price, priced), activated: false, deliveryIds: [] as string[] };
         }
 
+        // A paused provider subscription resumes billing at its provider. A
+        // grant over it would drop the only id that can cancel it there.
+        if (
+          existing?.status === 'PENDING' &&
+          existing.providerSubId !== null &&
+          existing.providerSubId !== input.providerBinding?.providerSubId
+        ) {
+          throw new RekeyError({
+            statusCode: 409,
+            code: 'BILLING_SUBSCRIPTION_PAUSED',
+            message: `This buyer's subscription to "${plan.slug}" is paused at ${existing.provider ?? 'the payment provider'}, so a grant would leave it able to resume billing there.`,
+            fix: `Cancel subscription ${existing.id} first with POST /api/v1/tenant/applications/:id/end-users/${existing.endUserId}/subscriptions/${existing.id}/cancel (it cancels it at ${existing.provider ?? 'the payment provider'} too), then grant again.`,
+            details: { subscriptionId: existing.id },
+          });
+        }
+
         // The ledger is consulted INSIDE the transaction that writes the row,
         // so a TRIALING subscription and the redemption that justifies it
         // commit together and roll back together, and the loser of the
@@ -678,6 +710,9 @@ export const subscriptionGrantsService = {
           // would read the stale `cancelAt`, find it in the past, and cancel
           // the grant on the very next portal load.
           cancelAt: null,
+          // A lease the row carried from an earlier life as an external
+          // subscription is not this grant's. Whoever activates it sets its own.
+          accessEndsAt: null,
           canceledAt: null,
           beneficiaryOrgId: input.organizationId ?? null,
           metadata: grantMetadata(

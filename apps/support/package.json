@@ -1,0 +1,32 @@
+{
+  "name": "@rekey.dev/support",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Support portal: support agents of any Application that switched it on sign in at /<slug> with their operator account and help that Application's customers. Every permission is enforced by the API.",
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev -p 3051",
+    "start": "next start -p 3051",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "lint:fix": "eslint . --fix --fix-type problem,suggestion,layout"
+  },
+  "dependencies": {
+    "@rekey.dev/shared-types": "workspace:*",
+    "next": "^15.5.28",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.5"
+  }
+}

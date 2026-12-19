@@ -40,7 +40,7 @@
  */
 
 import jwt from 'jsonwebtoken';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, createSecretKey, randomUUID, type KeyObject } from 'node:crypto';
 import type { Application } from '@prisma/client';
 import { AuthConfigSchema } from '@rekey.dev/shared-types';
 import { env } from '../config/env.js';
@@ -73,10 +73,21 @@ import {
  * access token is short-lived and refresh tokens survive). A one-time
  * blip, not a logout storm.
  */
-function appSigningKey(applicationId: string, tokenGeneration: number): string {
-  return createHmac('sha256', env.JWT_SECRET)
-    .update(`${applicationId}:${tokenGeneration}`)
-    .digest('hex');
+// jsonwebtoken, handed a string, first tries to parse it as a PEM public or
+// private key and only then falls back to an HMAC secret. That failed parse
+// ran on every sign and verify; a KeyObject skips it.
+const APP_SIGNING_KEYS_REMEMBERED = 5_000;
+const appSigningKeys = new Map<string, KeyObject>();
+
+function appSigningKey(applicationId: string, tokenGeneration: number): KeyObject {
+  const cacheKey = `${applicationId}:${tokenGeneration}`;
+  const cached = appSigningKeys.get(cacheKey);
+  if (cached) return cached;
+  const derived = createHmac('sha256', env.JWT_SECRET).update(cacheKey).digest('hex');
+  const key = createSecretKey(Buffer.from(derived, 'utf8'));
+  if (appSigningKeys.size >= APP_SIGNING_KEYS_REMEMBERED) appSigningKeys.clear();
+  appSigningKeys.set(cacheKey, key);
+  return key;
 }
 
 /**

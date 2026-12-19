@@ -116,6 +116,18 @@ describe('Portal V2 API', () => {
     expect(JSON.stringify(res.json())).not.toContain('rp_live_');
   });
 
+  it('GET /portal/config/:slug → offers the affiliate page while a referral program is not archived', async () => {
+    await enablePortal();
+    const referrals = async () => (await app.inject({ method: 'GET', url: '/api/v1/portal/config/portal-v2' })).json().data.referrals;
+    expect(await referrals()).toBe(false);
+    const program = await prisma.referralProgram.create({
+      data: { applicationId, key: 'partners', name: 'Partners', commissionKind: 'PERCENT', basisPoints: 1000, appliesTo: 'RECURRING', status: 'PAUSED' },
+    });
+    expect(await referrals()).toBe(true);
+    await prisma.referralProgram.update({ where: { id: program.id }, data: { status: 'ARCHIVED' } });
+    expect(await referrals()).toBe(false);
+  });
+
   describe('GET /portal/config/:slug auth facts', () => {
     async function authFacts(authConfig?: Record<string, unknown>): Promise<unknown> {
       await enablePortal();

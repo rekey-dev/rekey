@@ -27,7 +27,8 @@ export const OPERATOR_TOKEN_PREFIX = 'rp_op';
  *   - `keys:mint`         , mint Application API keys (the highest-privilege
  *                            scope; what the MCP `mint_api_key` tool needs).
  */
-export const OPERATOR_TOKEN_SCOPES = ['read', 'applications:write', 'keys:mint'] as const;
+/** `releases:publish` lets a token put a release in front of customers; `applications:write` alone only drafts one. */
+export const OPERATOR_TOKEN_SCOPES = ['read', 'applications:write', 'keys:mint', 'releases:publish'] as const;
 export type OperatorTokenScope = (typeof OPERATOR_TOKEN_SCOPES)[number];
 
 /** Default scope when a mint request supplies none, read only (default-deny for writes). */

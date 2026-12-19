@@ -15,9 +15,9 @@ export const SECURITY_DONE = {
 
 const DONE_COPY: Readonly<Record<string, string>> = {
   [SECURITY_DONE.passwordCodeSent]: 'We emailed you a code. Enter it below with your new password. It works for 10 minutes.',
-  [SECURITY_DONE.twoFactorOn]: 'Two-factor authentication is on.',
+  [SECURITY_DONE.twoFactorOn]: 'Two-factor is on.',
   [SECURITY_DONE.twoFactorOff]:
-    'Two-factor authentication is off. Signing in now needs only your password or an emailed link.',
+    'Two-factor is off. Signing in now needs only your password or an emailed link.',
   [SECURITY_DONE.sessionRevoked]: 'That session was signed out.',
   [SECURITY_DONE.providerRemoved]: 'The sign-in provider was removed from your account.',
 };
@@ -90,7 +90,7 @@ export function backupCodesErrorCopy(code: string, retryAfterSeconds?: number): 
     case 'MFA_CODE_REUSED':
       return 'That code was already used. Wait for the next code from your app, then enter it.';
     case 'MFA_NOT_ENROLLED':
-      return 'Two-factor authentication is off, so there are no backup codes to replace. Reload the page.';
+      return 'Two-factor is off, so there are no backup codes to replace. Reload the page.';
     case 'SESSION_EXPIRED':
       return 'Your session ended. Sign in again, then get new backup codes.';
     default:

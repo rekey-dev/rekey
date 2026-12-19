@@ -71,7 +71,7 @@ describe('a typed amount, to the minor units that are sent', () => {
     ['HUF', '5000.50', 'HUF is priced in whole units, so type a whole number.'],
     ['MGA', '0.20', 'MGA is priced in whole units, so type a whole number.'],
     ['USD', '0', 'A price is greater than zero.'],
-    ['USD', '-5', 'Type the amount as a plain number, such as 19.99.'],
+    ['USD', '-5', 'A price cannot be negative. Type it as a plain number, such as 39 or 39.00.'],
     ['USD', '1e3', 'Type the amount as a plain number, such as 19.99.'],
     ['USD', '1,499', 'Type the amount as a plain number, such as 19.99.'],
     ['ABC', '5', 'ABC is not a currency Rekey knows.'],

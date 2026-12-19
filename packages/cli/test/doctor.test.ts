@@ -199,6 +199,7 @@ describe('rekey doctor', () => {
     expect(r.code).toBe(1);
     expect(r.stdout).toContain('✓ plan-currencies [app_1] 1 active plan, every price in a sellable currency\n');
     expect(r.stdout).toContain('✗ provider-currencies [app_1] A provider stores currencies it cannot charge: stripe stores KWD\n  fix: Remove them');
+    expect(r.stdout).toContain('Billing setup → Providers → Edit');
     expect(r.stdout).toContain('- billing-outbox not checked: it needs the super-admin key\n  fix: Set SUPER_ADMIN_KEY');
   });
 
@@ -418,6 +419,8 @@ describe('rekey doctor', () => {
       message: '3 open unapplied payments, net of refunds: ¥5,000 (1), $49.00 (2)',
     });
     expect(named('unapplied-payments').fix).toContain('/api/v1/tenant/applications/app_1/unapplied-payments?status=OPEN');
+    // Where the panel shows them: the Unapplied tab under Payments.
+    expect(named('unapplied-payments').fix).toContain('Payments → Unapplied');
   });
 
   // ---------- reconciliation ----------

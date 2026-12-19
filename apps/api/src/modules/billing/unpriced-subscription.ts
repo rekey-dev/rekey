@@ -79,7 +79,7 @@ export function grantCurrencyUnavailable(plan: PricedPlanRow, currency: string, 
     statusCode: 400,
     code: 'BILLING_PLAN_CURRENCY_UNAVAILABLE',
     message: `Plan "${plan.slug}" has no price in ${wanted}, so a subscription to it cannot be granted in ${wanted}.`,
-    fix: `Pass one of the currencies this plan is priced in (${sold.join(', ')}), or omit \`currency\` and the subscription takes the plan's default price. To grant in ${wanted}, first add that price in Panel → Application → Plans → Edit, or with PUT /api/v1/tenant/applications/${plan.applicationId}/plans/${plan.slug}/prices/${wanted}.`,
+    fix: `Pass one of the currencies this plan is priced in (${sold.join(', ')}), or omit \`currency\` and the subscription takes the plan's default price. To grant in ${wanted}, first add that price in Panel → your product → Products and pricing → Plans → Edit, or with PUT /api/v1/tenant/applications/${plan.applicationId}/plans/${plan.slug}/prices/${wanted}.`,
   });
 }
 

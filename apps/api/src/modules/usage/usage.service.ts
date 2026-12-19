@@ -319,7 +319,7 @@ export const usageService = {
         statusCode: 404,
         code: 'USAGE_METER_NOT_FOUND',
         message: `Meter "${args.meterSlug}" not found in this application.`,
-        fix: 'Create the meter first via the admin panel or POST /tenant/applications/:id/usage-meters.',
+        fix: 'Create the meter first in the panel (your product → Developers → Meters) or with POST /tenant/applications/:id/usage-meters.',
       });
     }
     if (!meter.active) {

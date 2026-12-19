@@ -1,0 +1,93 @@
+{
+  "description": "What an install does with a manifest from ../release-manifest/. offeredVersion is the version the manifest offers that install (null: none). update compares it with installedVersion: none when the offered version is not above the installed one, mandatory when the installed version is below the offered version's minimumVersion, optional otherwise.",
+  "cases": [
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0005",
+      "installedVersion": "1.4.0",
+      "offeredVersion": "1.5.0",
+      "update": "optional",
+      "why": "Inside the rollout and not below the floor the staged version sets."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0043",
+      "installedVersion": "1.3.0",
+      "offeredVersion": "1.5.0",
+      "update": "mandatory",
+      "why": "Bucket 24 is the last one inside a rollout of 25. Below the floor of 1.4.0 that the staged version sets."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0024",
+      "installedVersion": "1.3.0",
+      "offeredVersion": "1.4.0",
+      "update": "optional",
+      "why": "Bucket 25 is the first one outside a rollout of 25. The floor the staged version sets does not reach an install outside the rollout."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0001",
+      "installedVersion": "1.1.0",
+      "offeredVersion": "1.4.0",
+      "update": "mandatory",
+      "why": "Outside the rollout, and below the floor of 1.2.0 that holds for everyone."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0001",
+      "installedVersion": "1.4.0",
+      "offeredVersion": "1.4.0",
+      "update": "none",
+      "why": "Outside the rollout and already on the version everyone is offered."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0005",
+      "installedVersion": "1.5.0",
+      "offeredVersion": "1.5.0",
+      "update": "none",
+      "why": "Already on the staged version."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0005",
+      "installedVersion": "1.6.0",
+      "offeredVersion": "1.5.0",
+      "update": "none",
+      "why": "Never an update to a lower version."
+    },
+    {
+      "manifest": "rollout.json",
+      "installId": "install-0001",
+      "installedVersion": "1.5.0",
+      "offeredVersion": "1.4.0",
+      "update": "none",
+      "why": "Outside the rollout, which was lowered after this install updated to the staged version. The version offered is below the installed one, so this is not an update."
+    },
+    {
+      "manifest": "staged-only.json",
+      "installId": "install-0005",
+      "installedVersion": "1.0.0",
+      "offeredVersion": "1.5.0",
+      "update": "mandatory",
+      "why": "No version is fully rolled out; inside the rollout and below its floor."
+    },
+    {
+      "manifest": "staged-only.json",
+      "installId": "install-0001",
+      "installedVersion": "1.0.0",
+      "offeredVersion": null,
+      "update": "none",
+      "why": "No version is fully rolled out and the install is outside the rollout, so it is offered nothing and no floor reaches it."
+    },
+    {
+      "manifest": "valid.json",
+      "installId": "install-0001",
+      "installedVersion": "1.4.0-rc.1",
+      "offeredVersion": "1.4.0",
+      "update": "optional",
+      "why": "A pre-release is below its release."
+    }
+  ]
+}

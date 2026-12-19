@@ -239,6 +239,39 @@ describe('razorpay module translate', () => {
     ).toBeNull();
   });
 
+  // Shaped per Razorpay's published refund webhook payload; not checked against a live account.
+  it('refund.processed and refund.failed → payment.refunded for the refund, settled or failed', () => {
+    const refundEvent = (event: string, status: string) =>
+      translate(
+        {
+          entity: 'event',
+          event,
+          contains: ['refund', 'payment'],
+          created_at: 1_700_000_000,
+          payload: {
+            refund: {
+              entity: { id: 'rfnd_1', entity: 'refund', amount: 49_900, currency: 'INR', payment_id: 'pay_1', status, speed_processed: 'normal' },
+            },
+            payment: { entity: { id: 'pay_1', amount: 49_900, currency: 'INR', status: 'refunded' } },
+          },
+        },
+        ctx(),
+      );
+    const expected = {
+      type: 'payment.refunded',
+      providerEventId: EVENT_ID,
+      applicationId: APP_ID,
+      providerPaymentId: 'pay_1',
+      providerRefundId: 'rfnd_1',
+      amount: 49_900,
+      currency: 'INR',
+    };
+    expect(refundEvent('refund.processed', 'processed')).toMatchObject([{ ...expected, refundStatus: 'succeeded' }]);
+    expect(refundEvent('refund.failed', 'failed')).toMatchObject([{ ...expected, refundStatus: 'failed' }]);
+    expect(translate({ event: 'refund.created', payload: {} }, ctx())).toBeNull();
+    expect(translate({ event: 'refund.processed', payload: { refund: { entity: { id: 'rfnd_2' } } } }, ctx())).toEqual([]);
+  });
+
   // The header is OUTSIDE the HMAC, so preferring it meant one captured signed
   // body replayed forever under fresh header ids, defeating the
   // (applicationId, provider, providerEventId) uniqueness that stops replays.

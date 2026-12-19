@@ -6,8 +6,8 @@
 import { RekeyError } from '../../../lib/error.js';
 import type { VariableIssue } from './variables.js';
 
-const TEMPLATES_PAGE = 'Panel → Application → Email → Custom templates';
-const SETTINGS_PAGE = 'Panel → Application → Email → Settings';
+const TEMPLATES_PAGE = 'Panel → your product → Emails → Custom templates';
+const SETTINGS_PAGE = 'Panel → your product → Settings → Email sending';
 
 export function templateNotFound(key: string): RekeyError {
   return new RekeyError({
@@ -106,7 +106,7 @@ export function recipientNotEndUser(): RekeyError {
     statusCode: 403,
     code: 'EMAIL_RECIPIENT_NOT_END_USER',
     message: 'This application only sends custom email to its own end users, and that address is not one.',
-    fix: `Send to the address of an existing end user, or turn off "Only send to end users" in ${TEMPLATES_PAGE}.`,
+    fix: `Send to the address of an existing end user, or turn off "Only send to customers" in ${TEMPLATES_PAGE}.`,
   });
 }
 
@@ -125,7 +125,7 @@ export function recipientBanned(endUserId: string): RekeyError {
     statusCode: 409,
     code: 'EMAIL_RECIPIENT_BANNED',
     message: `End user "${endUserId}" is banned, so they are not sent custom email by id.`,
-    fix: 'Stop this send. If the ban was a mistake, unban them in Panel → Users first. Nothing was sent.',
+    fix: 'Stop this send. If the ban was a mistake, lift the ban in Panel → your product → Customers → the customer → Access first. Nothing was sent.',
   });
 }
 
@@ -188,7 +188,7 @@ export function sendInFlight(): RekeyError {
     statusCode: 409,
     code: 'EMAIL_SEND_IN_FLIGHT',
     message: 'A send with this idempotency key has started and has not finished.',
-    fix: 'Retry with the same key after Retry-After. If this persists for more than a minute the first attempt was interrupted and its outcome is unknown: check Panel → Application → Email → Logs before sending again with a new key.',
+    fix: 'Retry with the same key after Retry-After. If this persists for more than a minute the first attempt was interrupted and its outcome is unknown: check Panel → your product → Emails → Delivery before sending again with a new key.',
     retryAfterSeconds: 1,
   });
 }

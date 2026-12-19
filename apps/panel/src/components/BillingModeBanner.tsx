@@ -30,8 +30,8 @@ export function BillingModeNotice({
         role="status"
         className="rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:text-red-300"
       >
-        <strong className="font-semibold">Live billing configuration</strong>: changes affect
-        real customers.
+        <strong className="font-semibold">Live payments</strong>: a payment provider is on with live
+        keys, so changes here affect real customers.
       </p>
     );
   }
@@ -40,7 +40,7 @@ export function BillingModeNotice({
       role="status"
       className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-muted-fg)]"
     >
-      Test mode: billing providers are using sandbox credentials; no real money moves.
+      Test mode: no payment provider is on with live keys, so no real money moves.
     </p>
   );
 }

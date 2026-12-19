@@ -148,6 +148,59 @@ export RAZORPAY_TEST_KEY_ID=rzp_test_...
 export RAZORPAY_TEST_KEY_SECRET=...
 ```
 
+### Tebex: `TEBEX_TEST_PROJECT_ID`, `TEBEX_TEST_PRIVATE_KEY`, `TEBEX_TEST_PUBLIC_TOKEN`
+
+Tebex has no sandbox and no test key. Use a store kept only for testing.
+
+1. In the creator panel, turn on **Settings → Checkout → Test Mode**. It adds a
+   "Test Payments" method that always succeeds, and it still creates real
+   records and sends real webhooks.
+2. **Developers → API Keys**: copy the project id, the private key and the
+   public token.
+3. Caller-priced plans use the Checkout API, which Tebex enables per store
+   after approval from a Tebex account manager. Without it the suite still
+   passes on the documented refusal, and the basket checks below do not run.
+
+```bash
+export TEBEX_TEST_PROJECT_ID=...
+export TEBEX_TEST_PRIVATE_KEY=...
+export TEBEX_TEST_PUBLIC_TOKEN=abcd-...
+```
+
+The suite also checks that Tebex echoes Rekey's checkout proof in a real
+payment webhook. Tebex cannot reach a laptop, so this one step is by hand:
+
+1. In the Tebex panel, add a webhook endpoint pointing at a request inspector
+   you control, subscribed to `payment.completed` and
+   `recurring-payment.started`.
+2. Run the suite once. It prints `Tebex test checkout: <url>`.
+3. Open that URL, pay with **Test Payments**, and save the raw body of the
+   webhook Tebex sends to a file.
+4. Run the suite again with `export TEBEX_TEST_WEBHOOK_BODY_FILE=/path/to/body.json`.
+
+With `REKEY_SANDBOX_REQUIRE` naming `tebex`, a store not approved for the
+Checkout API, or a missing body file, fails the run instead of passing it.
+Tebex must not be offered to buyers until this run passes.
+
+### Dodo Payments: `DODO_TEST_API_KEY`
+
+1. Switch the Dodo dashboard to **Test Mode**.
+2. **Developer → API Keys → Add API key**. A test key works only against
+   `test.dodopayments.com`; a `dodo_live_` key is refused by the harness.
+
+```bash
+export DODO_TEST_API_KEY=...
+```
+
+The run needs no webhook secret: no webhook reaches a laptop, and signatures
+are covered offline in `test/dodo-webhook-signature.test.ts`.
+
+### Run Tebex and Dodo only
+
+```bash
+REKEY_SANDBOX_REQUIRE=tebex,dodo pnpm --filter @rekey.dev/api run test:providers tebex-test-mode dodo-test-mode
+```
+
 ---
 
 ## What it covers
@@ -164,6 +217,8 @@ export RAZORPAY_TEST_KEY_SECRET=...
 | Cancellation, both shapes | `stripe-cancellation.test.ts` | At period end: Stripe records the schedule, the buyer keeps the period, and — via a **test clock advanced past the period end** — Stripe genuinely emits the termination that a provider-backed row waits for. Immediately: cancelled on the spot. This is the half of PR #336 that had never been exercised. |
 | PayPal | `paypal-sandbox.test.ts` | Plan + subscription created in the sandbox, a real approval URL, and the online signature verifier refusing a forged event. |
 | Razorpay | `razorpay-sandbox.test.ts` | Plan + subscription created in test mode, and that "cancel at period end" leaves the subscription live — the argument that was inverted on the wire. |
+| Tebex | `tebex-test-mode.test.ts` | A caller-priced basket opened through the Checkout API, or the documented refusal for a store not approved for it. When it opens, the basket is read back with the private key to show the checkout proof was kept on the package, and through the Headless API with the public token alone to show the proof is not readable there. |
+| Dodo Payments | `dodo-test-mode.test.ts` | A subscription and a one-time plan registered as test-mode products, read back at the exact price, tax-inclusive, at the right interval; a checkout opened for each; cancelling an unknown subscription treated as done; a refused refund reported as `BILLING_PROVIDER_REFUSED`. |
 
 ### What is real, and what is not
 
@@ -216,6 +271,9 @@ What cannot be removed, and will accumulate slowly in a long-lived sandbox:
 - **PayPal** — sandbox Plans and Products cannot be deleted through the REST
   API, only deactivated.
 - **Razorpay** — Plans cannot be deleted. Subscriptions are cancelled.
+- **Tebex**: baskets nobody pays expire at Tebex. Nothing is paid.
+- **Dodo Payments**: products cannot be deleted through the API. They stay
+  in the test account under the `rekey-harness-` name.
 
 Point the harness at a sandbox you are happy to accumulate archived objects in.
 

@@ -23,6 +23,8 @@ import { RekeyError } from '../../../lib/error.js';
 import { RealStripeProvider } from './stripe-real.js';
 import { RealPaypalProvider } from './paypal.js';
 import { RealRazorpayProvider } from './razorpay.js';
+import { RealTebexProvider } from './tebex.js';
+import { RealDodoProvider } from './dodo.js';
 import { ExternalBillingProvider } from './external.js';
 import { getModule } from './registry.js';
 import {
@@ -32,6 +34,8 @@ import {
   type PaypalCredentials,
   type RazorpayCredentials,
   type StripeCredentials,
+  type TebexCredentials,
+  type DodoCredentials,
   canCharge,
   providerSupportsCurrency,
 } from '../credentials.service.js';
@@ -46,7 +50,7 @@ export function credentialsNotConfigured(
     statusCode: 400,
     code: 'BILLING_CREDENTIALS_NOT_CONFIGURED',
     message: `Billing provider "${provider}" has no credentials configured for this Application.`,
-    fix: `Store the ${provider} API keys in Panel → Application → Billing → Setup → Providers (/applications/${application.id}/billing/providers). A non-production Application takes the provider's sandbox/test keys; a PRODUCTION one takes live keys.`,
+    fix: `Store the ${provider} API keys in Panel → your product → Settings → Billing setup → Providers (/applications/${application.id}/billing/providers). A non-production Application takes the provider's sandbox/test keys; a PRODUCTION one takes live keys.`,
   });
 }
 
@@ -66,7 +70,7 @@ function inboundOnly(
     message: `Provider "${provider}" only receives events from an external billing system; it cannot host a checkout.`,
     fix: hostedProviderEnabled
       ? 'Omit `provider` to let the router pick a hosted provider, or sell through the external system.'
-      : `Sell through the external billing system, which posts subscription events to Rekey, or connect a hosted payment provider in Panel → Application → Billing → Setup → Providers (/applications/${application.id}/billing/providers).`,
+      : `Sell through the external billing system, which posts subscription events to Rekey, or connect a hosted payment provider in Panel → your product → Settings → Billing setup → Providers (/applications/${application.id}/billing/providers).`,
   });
 }
 
@@ -89,6 +93,17 @@ export async function getProviderForApplication(
       const creds = await billingCredentialsService.loadDecrypted(application.id, 'razorpay');
       if (!creds) throw credentialsNotConfigured(application, 'razorpay');
       return new RealRazorpayProvider(creds as RazorpayCredentials);
+    }
+    case 'tebex': {
+      const creds = await billingCredentialsService.loadDecrypted(application.id, 'tebex');
+      if (!creds) throw credentialsNotConfigured(application, 'tebex');
+      return new RealTebexProvider(creds as TebexCredentials);
+    }
+    case 'dodo': {
+      // The recorded mode picks Dodo's test or live host; a key works only on its own.
+      const row = await billingCredentialsService.loadDecryptedWithMode(application.id, 'dodo');
+      if (!row) throw credentialsNotConfigured(application, 'dodo');
+      return new RealDodoProvider(row.data as DodoCredentials, row.mode);
     }
     case 'external': {
       // Every outbound call on this provider refuses with a named error (see
@@ -164,7 +179,7 @@ export async function pickProvider(args: {
     args.configured ?? (await billingCredentialsService.listCheckoutEnabled(args.application.id, args.country));
   const currency = args.currency;
   const enabled = currency === undefined ? configured : configured.filter((p) => canCharge(p, currency));
-  const where = `Panel → Application → Billing → Setup → Providers (/applications/${args.application.id}/billing/providers)`;
+  const where = `Panel → your product → Settings → Billing setup → Providers (/applications/${args.application.id}/billing/providers)`;
 
   const namedCannotCharge =
     args.preferred !== undefined &&

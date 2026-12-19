@@ -278,7 +278,7 @@ export function twoFactorSetUpErrorCopy(code: string, retryAfterSeconds?: number
   if (code === 'MFA_CODE_REUSED') return 'That code was already used. Wait for the next code from your app, then enter it.';
   if (TWO_FACTOR_RESTART_CODES.has(code)) return 'This setup timed out. Reload the page to start again.';
   if (code === 'EMAIL_NOT_VERIFIED') {
-    return 'Confirm your email address before you set up two-factor authentication. Use the confirmation link sent to your inbox.';
+    return 'Confirm your email address before you set up two-factor. Use the confirmation link sent to your inbox.';
   }
   if (isThrottle(code)) return throttleCopy(code, retryAfterSeconds);
   if (isServiceFailure(code)) {
@@ -287,7 +287,7 @@ export function twoFactorSetUpErrorCopy(code: string, retryAfterSeconds?: number
       'and if it keeps happening, contact the business that runs this account.'
     );
   }
-  return 'Could not set up two-factor authentication. Reload the page and try again.';
+  return 'Could not set up two-factor. Reload the page and try again.';
 }
 
 /** Shown when password sign-in was turned off between loading a reset page and submitting it. */

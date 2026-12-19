@@ -18,6 +18,7 @@
 
 import * as React from 'react';
 import { usePathname } from 'next/navigation';
+import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { boundaryCopy } from '@/lib/error-boundary-copy';
 
@@ -35,15 +36,11 @@ export default function SlugError({
 
   return (
     <Card className="text-center">
-      <h1 className="text-base font-semibold text-[var(--color-fg)]">{copy.title}</h1>
+      <h1 className="portal-title">{copy.title}</h1>
       <p className="mx-auto mt-3 max-w-sm text-sm text-[var(--color-muted-fg)]">{copy.body}</p>
-      <button
-        type="button"
-        onClick={() => reset()}
-        className="mt-5 min-h-11 rounded-md bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)]"
-      >
+      <Button type="button" onClick={() => reset()} className="mt-5">
         Try again
-      </button>
+      </Button>
     </Card>
   );
 }

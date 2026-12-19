@@ -32,6 +32,7 @@ import { intersectScopes, patTokenScopes, resolveMembershipScopes } from '../../
 import type { TenantRole } from '@prisma/client';
 import { RekeyError } from '../../lib/error.js';
 import { prisma } from '../../lib/prisma.js';
+import { refuseSupportMembership } from '../../lib/support-membership.js';
 import { hashOperatorToken, isOperatorToken } from '../../lib/operator-token.js';
 import { shouldWriteLastUsed } from '../../lib/last-used-throttle.js';
 import { unanchoredTokenEnded } from '../../lib/session-stamp.js';
@@ -117,12 +118,15 @@ async function resolveByPat(request: FastifyRequest, raw: string): Promise<void>
   });
   if (!membership) throw unauthorized();
   if (!membership.tenant.operatorMcpEnabled) throw operatorMcpDisabled();
+  // A support membership works from a browser session only, never an MCP client.
+  refuseSupportMembership(request, { kind: membership.kind, tenantUserId: user.id, tenantId: token.tenantId }, 'mcp');
 
   const { passwordHash, ...publicUser } = user;
   request.tenantUser = publicUser;
   request.tenantId = token.tenantId;
   request.tenantRole = membership.role as TenantRole;
   request.tenantMembershipId = membership.id;
+  request.tenantMembershipKind = membership.kind;
   request.operatorTokenScopes = token.scopes;
   request.tenantScopes = intersectScopes(
     resolveMembershipScopes(membership.scopesRestricted, membership.scopes),
@@ -163,12 +167,15 @@ async function resolveByOAuthJwt(request: FastifyRequest, token: string): Promis
   // switch, so an ended token gets the generic 401 and learns nothing.
   if (unanchoredTokenEnded(claims, user.sessionsInvalidBefore)) throw unauthorized();
   if (!membership.tenant.operatorMcpEnabled) throw operatorMcpDisabled();
+  // A support membership works from a browser session only, never an MCP client.
+  refuseSupportMembership(request, { kind: membership.kind, tenantUserId: user.id, tenantId: claims.tid }, 'mcp');
 
   const { passwordHash, ...publicUser } = user;
   request.tenantUser = publicUser;
   request.tenantId = claims.tid;
   request.tenantRole = membership.role as TenantRole;
   request.tenantMembershipId = membership.id;
+  request.tenantMembershipKind = membership.kind;
   request.operatorMcpClaims = claims;
   request.tenantScopes = resolveMembershipScopes(membership.scopesRestricted, membership.scopes);
 }

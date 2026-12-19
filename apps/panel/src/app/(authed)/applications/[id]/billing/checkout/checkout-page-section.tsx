@@ -142,7 +142,7 @@ export async function CheckoutPageSection({ applicationId }: { applicationId: st
       <EmptyState
         variant="inline"
         title="Checkout page settings are not available"
-        description="The API did not return this Application's checkout settings. Reload the page, and check the API logs if it keeps happening."
+        description="The API did not return this product's checkout settings. Reload the page, and check the API logs if it keeps happening."
       />
     );
   }
@@ -229,7 +229,7 @@ export async function CheckoutPageSection({ applicationId }: { applicationId: st
             <p>Live: {status.lastEmbeddedCompleted.live ? formatDateTime(status.lastEmbeddedCompleted.live) : 'none'}</p>
           </div>
           <div>
-            <p className="text-xs font-medium text-[var(--color-muted-fg)]">Fallbacks, last 7 days</p>
+            <p className="text-xs font-medium text-[var(--color-muted-fg)]">Sent to the provider’s page instead, last 7 days</p>
             <p className="tabular-nums">{status.fallbackCount}</p>
             {status.recentFallbacks.slice(0, 5).map((f) => (
               <p key={f.at} className="text-xs text-[var(--color-muted-fg)]">

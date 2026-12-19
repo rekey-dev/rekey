@@ -142,7 +142,7 @@ describe('end-user Support mode tab', () => {
   it('offers a writer the open form, with the reason hint, when no case is open', async () => {
     const { html, text } = await render();
     expect(text).toContain('Open support case');
-    expect(text).toContain('Only operators see it');
+    expect(text).toContain('Only your team sees it');
     expect(html).toMatch(/<textarea[^>]*name="reason"[^>]*required/);
     expect(text).not.toContain('End support mode');
   });
@@ -166,7 +166,7 @@ describe('end-user Support mode tab', () => {
   it('does not offer a banned end-user a case', async () => {
     bannedAt = '2026-10-02T00:00:00Z';
     const { html, text } = await render();
-    expect(text).toContain('A banned end-user cannot get a support case');
+    expect(text).toContain('A banned customer cannot get a support case');
     expect(html).not.toContain('<form');
   });
 

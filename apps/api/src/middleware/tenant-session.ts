@@ -24,7 +24,7 @@
  */
 
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import type { TenantRole } from '@prisma/client';
+import type { TenantMembershipKind, TenantRole } from '@prisma/client';
 import { RekeyError } from '../lib/error.js';
 import { verifyTenantAccessToken, type TenantSessionClaims } from '../lib/tenant-jwt.js';
 import { prisma } from '../lib/prisma.js';
@@ -37,6 +37,7 @@ import {
   storeAuth,
   type AuthEntry,
 } from '../lib/operator-auth-cache.js';
+import { refuseSupportMembership } from '../lib/support-membership.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -51,6 +52,15 @@ declare module 'fastify' {
     tenantRole?: TenantRole;
     /** Membership row id for (tenantUser, tenant), used by per-app grant checks. */
     tenantMembershipId?: string;
+    /**
+     * The active membership's kind, set by all three operator auth paths. A
+     * SUPPORT membership only gets this far on a session, on a route it may
+     * call, see `lib/support-membership.ts`; a token or MCP credential for one
+     * is refused before any of these fields are set. `applicationAccess`
+     * reads it as well and refuses a SUPPORT membership that is not what one
+     * may be (`lib/access-context.ts`).
+     */
+    tenantMembershipKind?: TenantMembershipKind;
     /**
      * The caller's effective scopes: the membership's ceiling, already
      * intersected with the token's scopes on the PAT and MCP paths. Read by
@@ -108,7 +118,12 @@ export async function requireTenantSession(
   // Use the LIVE role from DB, not the token, mirrors role downgrades.
   request.tenantRole = membership.role;
   request.tenantMembershipId = membership.id;
+  request.tenantMembershipKind = membership.kind;
   request.tenantScopes = resolveMembershipScopes(membership.scopesRestricted, membership.scopes);
+  // A support membership reaches its own account and routes under one
+  // Application, nothing else. Checked on a cache hit too: which route this is
+  // differs per request.
+  refuseSupportMembership(request, { kind: membership.kind, tenantUserId: user.id, tenantId: claims.tid }, 'session');
 }
 
 function sessionEndedEverywhere(): RekeyError {
@@ -173,7 +188,7 @@ async function loadAuth(claims: TenantSessionClaims): Promise<AuthEntry> {
     where: {
       tenantUserId_tenantId: { tenantUserId: claims.sub, tenantId: claims.tid },
     },
-    select: { id: true, role: true, scopesRestricted: true, scopes: true },
+    select: { id: true, role: true, kind: true, scopesRestricted: true, scopes: true },
   });
   if (!membership) {
     throw new RekeyError({

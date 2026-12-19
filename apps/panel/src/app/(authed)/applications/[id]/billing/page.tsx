@@ -78,7 +78,7 @@ export default async function BillingStatusPage({
   return (
     <div className="space-y-5">
       {saved === 'billing' && (
-        <SavedBanner message={`Billing ${billingEnabled ? 'enabled' : 'disabled'} for this application.`} />
+        <SavedBanner message={`Billing ${billingEnabled ? 'turned on' : 'turned off'} for this product.`} />
       )}
       {error && (
         <Banner tone="error">
@@ -98,7 +98,7 @@ export default async function BillingStatusPage({
       />
 
       {/* The master switch. Off gates the whole public billing surface on the
-          API and hides the Billing tab group. */}
+          API and hides the billing tabs. */}
       <Card className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -109,25 +109,25 @@ export default async function BillingStatusPage({
           </div>
           <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
             {billingEnabled
-              ? 'Plans, checkout, subscriptions, coupons, credits, licenses and usage are live for this application.'
-              : 'The public billing API returns 403 and every billing tab except Setup stays hidden until you turn billing on. You can connect providers first.'}
+              ? 'Plans, checkout, subscriptions, coupons, credits, licences and usage are live for this product.'
+              : 'Your software cannot sell or check anything yet: the billing API refuses every call. Every billing page except this one stays hidden until you turn billing on. You can connect providers first.'}
           </p>
         </div>
         {canWrite ? (
           <ActionForm action={setBillingEnabled.bind(null, id, !billingEnabled)} className="shrink-0">
             {billingEnabled ? (
-              <ConfirmButton title="Disable billing?"
-                confirm="Disable billing? The public billing API (checkout, subscriptions, plans, coupons, credits, licenses, usage) will immediately return 403 and the Billing tab group will be hidden. Existing subscriptions are not cancelled, and you can re-enable any time."
+              <ConfirmButton title="Turn off billing?"
+                confirm="Turn off billing? From now on your software cannot open a checkout, read plans or subscriptions, or check coupons, credits, licences or usage. The billing pages are hidden. Current subscriptions are not cancelled, and you can turn billing back on at any time."
                 variant="danger"
               >
-                Disable billing
+                Turn off billing
               </ConfirmButton>
           ) : (
             <SubmitButton
-              pendingLabel="Enabling…"
+              pendingLabel="Turning on…"
               className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
             >
-              Enable billing
+              Turn on billing
             </SubmitButton>
           )}
         </ActionForm>

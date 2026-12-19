@@ -12,7 +12,13 @@ import { requireUserSession } from '../../middleware/user-session.js';
 import { assertStepUp } from '../../lib/step-up.js';
 import { refuseWhileImpersonating } from '../../middleware/impersonation.js';
 import { mfaService } from '../mfa/mfa.service.js';
-import { authRateLimit, passkeyStartRateLimit, signUpRateLimit } from '../../lib/rate-limit.js';
+import { env } from '../../config/env.js';
+import {
+  DEFAULT_SIGN_UP_KEY_MAX,
+  authRateLimit,
+  passkeyStartRateLimit,
+  signUpRateLimit,
+} from '../../lib/rate-limit.js';
 import type { SecurityEventType } from '@rekey.dev/shared-types';
 import { recordSecurityEvent, requestContext } from '../../lib/security-events.js';
 import { accountCredentialRoutes, emailChangeConfirmRoutes } from './account-credential.routes.js';
@@ -373,9 +379,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     '/sign-up',
     {
       bodyLimit: SIGN_UP_BODY_LIMIT,
-      // 10 per (Application, IP): each account is a fresh identity budget, so
-      // an uncapped sign-up let one address multiply its allowance.
-      config: { rateLimit: signUpRateLimit(10) },
+      // 10 a minute per (Application, visitor address), or per secret key at
+      // RATE_LIMIT_SIGN_UP_KEY_MAX when the key names no visitor: each account
+      // is a fresh identity budget, so an uncapped sign-up let one caller
+      // multiply its allowance.
+      config: { rateLimit: signUpRateLimit(10, env.RATE_LIMIT_SIGN_UP_KEY_MAX ?? DEFAULT_SIGN_UP_KEY_MAX) },
       schema: {
         tags: ['Public · Auth'],
         summary: 'Create an end-user via email + password',
@@ -1039,7 +1047,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           'Application has no email transport configured (the same contract /forgot-password ' +
           'uses).\n\n' +
           'Nothing is sent when no verification link can be built, pass `verifyUrl`, set ' +
-          'the Application URL (Panel → Application → Auth) or turn on the hosted portal. An already-verified address is ' +
+          'the Product URL (Panel → your product → Settings → Sign-in methods) or turn on the hosted portal. An already-verified address is ' +
           'a no-op rather than an error.',
         security: [{ apiKey: [] }, { publishableKey: [] }],
         body: {

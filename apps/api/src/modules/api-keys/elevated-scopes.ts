@@ -9,8 +9,8 @@
  * does: for `credits:grant`, the panel credit grant's own gate (billing-write
  * access to the Application AND the `billing:write` operator scope), and for
  * `contacts:read` the `audience:read` scope that lists themselves need.
- * `email:send` carries developer authority, which the mint route already
- * checks.
+ * `email:send`, `data:read` and `data:write` carry developer authority, which
+ * the mint route already checks.
  *
  * Every operator path that sets key scopes calls this: the tenant route, the
  * operator-PAT route and the MCP `mint_api_key` tool. The super-admin route
@@ -49,6 +49,10 @@ const MINT_GATES: Record<ElevatedApiKeyScope, MintGate> = {
     await applicationAccess(ctx, applicationId, 'read', { scope: 'audience:read' });
     if (!ctx.scopes.has('audience:read')) throw scopeDenied('audience:read');
   },
+  // App data collections are defined and switched on with developer authority,
+  // which the mint route checks; there is no separate panel gate to match.
+  'data:read': async () => undefined,
+  'data:write': async () => undefined,
 };
 
 export async function assertMayMintScopes(

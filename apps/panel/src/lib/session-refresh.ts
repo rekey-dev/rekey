@@ -67,6 +67,28 @@ export function refreshRouteFor(returnTo: string | null | undefined): string {
   return `${REFRESH_ROUTE}?next=${encodeURIComponent(refreshDestination(returnTo))}`;
 }
 
+/**
+ * Where a refused session goes: `/login` with the reason, and with the page
+ * the operator was on as `next` so signing in again resumes it (a support
+ * portal sign-in that met an expired panel session, say). `next` is validated
+ * and is never one of the paths that sign a session in or out, so it cannot
+ * send the browser round in a loop; the login page itself never forwards on
+ * its own while it shows a reason.
+ *
+ * @example
+ * signedOutPath('expired', '/support-agent/handoff?slug=acme&binding=x');
+ * // '/login?reason=expired&next=%2Fsupport-agent%2Fhandoff%3Fslug%3Dacme%26binding%3Dx'
+ * signedOutPath('expired', '/login?next=/x'); // '/login?reason=expired'
+ */
+export function signedOutPath(reason: string, returnTo: string | null | undefined, base = '/login'): string {
+  const params = new URLSearchParams({ reason });
+  const next = refreshDestination(returnTo);
+  if (next !== '/' && !EXEMPT_PREFIXES.some((p) => next === p || next.startsWith(`${p}?`) || next.startsWith(`${p}/`))) {
+    params.set('next', next);
+  }
+  return `${base}?${params.toString()}`;
+}
+
 function jwtClaims(token: string): { iat?: unknown; exp?: unknown } | null {
   try {
     const part = token.split('.')[1];

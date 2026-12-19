@@ -80,8 +80,8 @@ async function removeSuppression(applicationId: string, address: string): Promis
 const ERR: Record<string, string> = {
   ADDRESS_REQUIRED: 'Enter an email address.',
   VALIDATION_ERROR: 'That does not look like an email address.',
-  APP_ACCESS_DENIED: 'Your access to this Application is read-only.',
-  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this Application.',
+  APP_ACCESS_DENIED: 'This change needs Full access to this product. Ask a workspace owner or admin.',
+  TENANT_ROLE_INSUFFICIENT: 'Your role cannot change email settings on this product.',
 };
 
 const inputCls = `${fieldInputCls} text-[var(--color-fg)]`;
@@ -107,11 +107,11 @@ export default async function EmailSuppressionsPage({
       <SectionHeader
         title="Suppressions"
         count={page ? `(${page.page.total})` : undefined}
-        description="Addresses this Application will not email, whatever it is trying to send. This outranks every other setting, including a password reset."
+        description="Addresses this product never emails, such as ones that bounced or filed a spam complaint. This overrides every other setting, password resets included."
       />
 
       {sp.added === '1' && <Banner tone="success">Address suppressed.</Banner>}
-      {sp.removed === '1' && <Banner tone="success">Address removed; email resumes to it.</Banner>}
+      {sp.removed === '1' && <Banner tone="success">Address removed. This product can email it again.</Banner>}
       {err && <Banner tone="error">{errorMessage(ERR, err)}</Banner>}
 
       <Card className="space-y-3">
@@ -138,21 +138,21 @@ export default async function EmailSuppressionsPage({
           Rekey adds an address itself, with reason unsubscribe, when a recipient uses the one-click
           unsubscribe in a custom notification email. That entry stops notification emails only:
           password resets, sign-in links and critical emails still go out. An address you add here
-          stops all email, and replaces an unsubscribe entry. Every other row was added by a
-          person: no provider bounce webhooks are consumed yet.
+          stops all email, and replaces an unsubscribe entry. Rekey does not read bounce or
+          complaint reports from your provider, so every other entry was added by a person.
         </p>
       </Card>
 
       {page === null ? (
         <Banner tone="error">
           The suppression list could not be read. Either the request failed, or your access to this
-          Application does not cover it. This is <strong>not</strong> an empty list.
+          product does not cover it. This is <strong>not</strong> an empty list.
         </Banner>
       ) : page.items.length === 0 ? (
         <EmptyState
           variant="inline"
           title="Nothing suppressed"
-          description="Every address this Application knows about can receive email."
+          description="Every address this product knows about can receive email."
         />
       ) : (
         <Table minWidth="min-w-[44rem]">

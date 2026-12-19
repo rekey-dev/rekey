@@ -28,6 +28,7 @@ import { CLIENT_IP_SOURCE_HEADER, clientIpFrom } from '@/lib/client-ip';
 import { publicHttpUrl } from '@/lib/public-url';
 import { DEFAULT_RETRY_AFTER_SECONDS, busyDigest, isApiBusyStatus, parseRetryAfter } from '@/lib/api-busy';
 import { neverConnected } from '@rekey.dev/shared-types/transport';
+import type { PlanLadderWarning, ProductTemplate } from '@rekey.dev/shared-types';
 import {
   RACED_COOKIE,
   RACED_MARK_MAX_AGE_SECONDS,
@@ -38,6 +39,7 @@ import {
   mayRotateFrom,
   racedMark,
   refreshRouteFor,
+  signedOutPath,
   wasIssuedRecently,
 } from '@/lib/session-refresh';
 
@@ -691,12 +693,11 @@ export async function api<T>(args: RequestArgs): Promise<T> {
         // components can't (Next 15), bounce through /sign-out which is a
         // Route Handler that does the clear and then redirects to /login.
         const cleared = await clearSessionCookiesSafe();
+        // The page asked for rides along as `next`, so signing in again
+        // resumes it (see `signedOutPath`).
         const reason = interrupted ? SESSION_INTERRUPTED_REASON : 'expired';
-        if (cleared) {
-          redirect(`/login?reason=${reason}`);
-        } else {
-          redirect(`/sign-out?reason=${reason}`);
-        }
+        const returnTo = (await headers()).get(RETURN_TO_HEADER);
+        redirect(signedOutPath(reason, returnTo, cleared ? '/login' : '/sign-out'));
       }
     }
     // 404 → "this doesn't exist (or isn't yours)"; 403 → "you can't see this".
@@ -780,8 +781,33 @@ export function apiGet<T>(path: string, opts?: { interruptOnAccessError?: boolea
 
 /** The application record behind `/applications/[id]/*`. Memoised per request. */
 export function getApplication(id: string): Promise<ApplicationRow> {
-  return apiGet<ApplicationRow>(`/api/v1/tenant/applications/${encodeURIComponent(id)}`);
+  return applicationOrInterrupt(id);
 }
+
+/**
+ * True for the API's refusal of a support-level grant (`SUPPORT_*`, 403). Such
+ * a member reaches the Application through the support portal, not the panel.
+ */
+export function isSupportOnlyRefusal(err: unknown): boolean {
+  return err instanceof PanelApiError && err.statusCode === 403 && err.code.startsWith('SUPPORT_');
+}
+
+// Same interrupts `api()` raises for a GET, except that a support-only
+// refusal is thrown as the error it is, so the layout can say where to go
+// instead of showing a bare "forbidden".
+const applicationOrInterrupt = cache(async (id: string): Promise<ApplicationRow> => {
+  try {
+    return await apiGet<ApplicationRow>(`/api/v1/tenant/applications/${encodeURIComponent(id)}`, {
+      interruptOnAccessError: false,
+    });
+  } catch (err) {
+    if (err instanceof PanelApiError && !isSupportOnlyRefusal(err)) {
+      if (err.statusCode === 404) notFound();
+      if (err.statusCode === 403) forbidden();
+    }
+    throw err;
+  }
+});
 
 /**
  * The active workspace's ceilings and what is used against them.
@@ -805,6 +831,8 @@ export interface WorkspaceLimitsDto {
     maxActiveEndUsers?: number | null;
     maxContacts?: number | null;
     maxContactLists?: number | null;
+    /** Bytes of installers in the storage this deployment provides, across every product. */
+    maxReleaseStorageBytes?: number | null;
   };
   usage: {
     /** Production applications that are RUNNING, not disabled. */
@@ -812,6 +840,7 @@ export interface WorkspaceLimitsDto {
     activeEndUsers: number;
     contacts: number;
     contactLists: number;
+    releaseStorageBytes?: number;
   };
 }
 
@@ -916,6 +945,13 @@ export function getSubscriptionGrantsMode(): Promise<'enabled' | 'disabled'> {
 
 // ---------- DTOs ----------
 
+/**
+ * What a workspace membership is for. STANDARD: a member of the workspace, who
+ * uses this panel. SUPPORT: a support agent, whose account works in the
+ * support portal only; always a Member holding support levels and nothing else.
+ */
+export type MembershipKind = 'STANDARD' | 'SUPPORT';
+
 export interface MeDto {
   user: { id: string; email: string; name: string | null; emailVerified: boolean };
   /**
@@ -927,6 +963,8 @@ export interface MeDto {
     tenantId: string;
     tenantName: string;
     role: 'OWNER' | 'ADMIN' | 'MEMBER';
+    /** SUPPORT: a support agent there. The API refuses the panel's routes, so the panel sends them to their portal. */
+    kind: MembershipKind;
     /** Resolved scopes in that workspace, or null when unrestricted (always null for OWNER/ADMIN). */
     scopes: string[] | null;
   }>;
@@ -1001,6 +1039,11 @@ export interface ApplicationRow {
      * on apps saved before it existed: `self_service`.
      */
     deviceRelease?: 'self_service' | 'server_only';
+    /**
+     * What happens to devices an end-user holds beyond their limit once it
+     * drops. Absent on apps saved before it existed: `keep`.
+     */
+    deviceOverLimit?: 'keep' | 'release_oldest' | 'release_newest';
     /** Who may erase an account with DELETE /users/me. Absent on apps saved before it existed: `self_service`. */
     accountDeletion?: 'self_service' | 'server_only' | 'off';
   };
@@ -1032,6 +1075,12 @@ export interface ApplicationRow {
      * refuse. A request that names its own choice wins.
      */
     onUnavailableCurrency: 'fallback' | 'refuse';
+    /**
+     * Days of access an externally billed subscription keeps after the period
+     * end its billing system last sent. Null: such a subscription never lapses
+     * on its own. Absent on apps saved before it existed.
+     */
+    externalExpiryGraceDays?: number | null;
     provider: string;
     /**
      * The currency the Application reports in. Set with PUT
@@ -1040,7 +1089,16 @@ export interface ApplicationRow {
     reportingCurrency: string;
     metadata: Record<string, unknown>;
   };
-  oauthConfig: Record<string, { clientId: string; redirectUri: string; scopes?: string[] }>;
+  oauthConfig: Record<
+    string,
+    {
+      clientId: string;
+      redirectUri: string;
+      scopes?: string[];
+      tokenExchangeAudiences?: string[];
+      trustIssuerEmails?: boolean;
+    }
+  >;
   /** Per-app network access controls (CIDRs/IPs for secret keys; CORS origins). */
   ipAllowlist?: string[];
   corsOrigins?: string[];
@@ -1069,6 +1127,8 @@ export interface ApplicationRow {
   access: { level: string; scopes: string[] };
   /** IANA zone the Insights page counts days in. */
   reportingTimezone: string;
+  /** What the owner sells, chosen at create; picks the Home setup checklist. Null on older products. */
+  productTemplate?: ProductTemplate | null;
   /**
    * Only on list rows fetched with `include=summary`. Each field is left out
    * when the caller may not read it, so absent means "unknown", not zero.
@@ -1225,6 +1285,12 @@ export interface PlanRow {
   interval: 'MONTH' | 'YEAR';
   kind: 'SUBSCRIPTION' | 'LICENSE' | 'USAGE' | 'CREDIT';
   trialDays: number | null;
+  /** Rank among the ranked plans: the highest one a customer holds applies. Null for an add-on. */
+  priority: number | null;
+  /** Slug of the plan a customer must hold before buying this one, or null. */
+  requiresPlan: string | null;
+  /** Cheaper plans granting less of a number that a customer can skip by buying this one. Plan list only. */
+  ladderWarnings?: PlanLadderWarning[];
   licenseKind: 'PERPETUAL' | 'TIMED' | 'SEATS' | null;
   licenseSeatsAllowed: number | null;
   licenseDurationDays: number | null;
@@ -1355,7 +1421,7 @@ export type RefundBlockedReason =
   | 'provider_cannot_refund'
   | 'provider_not_configured';
 
-/** One row of GET /tenant/applications/:id/payments, and the whole of GET .../payments/:paymentId. */
+/** One row of GET /tenant/applications/:id/payments; GET .../payments/:paymentId adds `fullRefundEnds` ({@link PaymentDetail}). */
 export interface PaymentRow {
   id: string;
   endUserId: string | null;
@@ -1377,6 +1443,31 @@ export interface PaymentRow {
   providerPaymentId: string | null;
   description: string | null;
   createdAt: string;
+}
+
+/** What a settled full refund of a payment would end, as the API works it out. */
+export interface FullRefundEnds {
+  ends: boolean;
+  reason:
+    | 'full_refund'
+    | 'recurring_plan'
+    | 'other_payment'
+    | 'already_ended'
+    | 'no_subscription'
+    | 'plan_changed'
+    | 'credits_not_traced'
+    | 'partial_refund'
+    | 'dispute'
+    | 'refund_failed';
+  planName: string | null;
+  subscriptionEnds: boolean;
+  licences: number;
+  credits: number;
+}
+
+/** GET /tenant/applications/:id/payments/:paymentId. */
+export interface PaymentDetail extends PaymentRow {
+  fullRefundEnds: FullRefundEnds;
 }
 
 /** One row of GET /tenant/applications/:id/payments/:paymentId/refunds. */
@@ -1584,7 +1675,7 @@ export interface ApiKeyRow {
 }
 
 /** Per-application role a workspace MEMBER can be granted (roadmap #8). */
-export type ApplicationGrantRole = 'APP_ADMIN' | 'APP_BILLING' | 'APP_VIEWER';
+export type ApplicationGrantRole = 'APP_ADMIN' | 'APP_BILLING' | 'APP_VIEWER' | 'APP_SUPPORT' | 'APP_SUPPORT_SENIOR';
 
 export interface MemberGrantRow {
   applicationId: string;
@@ -1600,6 +1691,7 @@ export interface MemberRow {
   email: string;
   name: string | null;
   role: 'OWNER' | 'ADMIN' | 'MEMBER';
+  kind: MembershipKind;
   joinedAt: string;
   /**
    * Per-application grants. Only meaningful for MEMBER roles. ≥1 grant = the
@@ -1618,6 +1710,12 @@ export interface MemberRow {
    * just accepted an invitation.
    */
   legacyWorkspaceRead?: boolean;
+  /**
+   * The account has an authenticator app or a passkey, the same test the
+   * support portal's "Require two-factor" rule applies. OWNER/ADMIN callers
+   * only: absent means not told, never "no".
+   */
+  hasSecondFactor?: boolean;
 }
 
 export interface InvitationRow {
@@ -1628,7 +1726,13 @@ export interface InvitationRow {
   createdAt: string;
   invitedById: string;
   status: 'pending' | 'accepted' | 'expired' | 'revoked';
-  appGrants: { applicationId: string; role: 'APP_ADMIN' | 'APP_BILLING' | 'APP_VIEWER' }[];
+  /**
+   * What accepting makes of someone who is not in the workspace yet: a
+   * workspace member, or a support agent. Fixed when the invitation is sent.
+   * Someone already in the workspace keeps what they are.
+   */
+  kind: 'STANDARD' | 'SUPPORT';
+  appGrants: { applicationId: string; role: ApplicationGrantRole }[];
 }
 
 export interface BillingCredentialsStatus {
@@ -1669,6 +1773,8 @@ export interface BillingProviderCapabilities {
   autoWebhookRegister: boolean;
   periodRotationEvents: boolean;
   onlineVerify: boolean;
+  /** Which checkouts take a Rekey coupon. Absent → none (Tebex runs its own coupons). */
+  discounts?: { oneTime: boolean; recurring: boolean };
 }
 
 /** One credential form field, as declared by the provider module (never a stored value). */

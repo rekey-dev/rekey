@@ -1,5 +1,6 @@
 'use client';
 
+import { keepSelectDefault } from '@/lib/select-default';
 import * as React from 'react';
 import type { CustomEmailVariableDef, CustomEmailVariableType } from '@rekey.dev/shared-types';
 import { fieldInputCls } from './Field';
@@ -78,7 +79,7 @@ export function VariableSchemaEditor({
             onChange={(e) => update(r.id, { name: e.target.value })}
             className={`${inputCls} font-mono`}
           />
-          <select
+          <select ref={keepSelectDefault(r.type)}
             aria-label="Type"
             value={r.type}
             onChange={(e) => update(r.id, { type: e.target.value as CustomEmailVariableType })}

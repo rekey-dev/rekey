@@ -7,7 +7,7 @@ import { SubmitButton } from '@/components/SubmitButton';
 import { AuthCard } from '@/components/AuthCard';
 import { Banner } from '@/components/Banner';
 import { PasswordConfirmFields } from '@/components/PasswordConfirmFields';
-import { API_URL_MISSING_MESSAGES, normalizeErrorCode } from '@/lib/error-code';
+import { API_URL_MISSING_MESSAGES, PASSWORD_BREACHED_MESSAGES, normalizeErrorCode } from '@/lib/error-code';
 
 export const metadata: Metadata = { title: 'Set a new password · Rekey' };
 
@@ -42,6 +42,7 @@ const ERR: Record<string, string> = {
   PASSWORD_RESET_TOKEN_USED: 'This reset link was already used. Request a fresh one.',
   PASSWORD_RESET_TOKEN_EXPIRED: 'This reset link expired. Request a fresh one.',
   PASSWORD_TOO_SHORT: 'Password must be at least 8 characters.',
+  ...PASSWORD_BREACHED_MESSAGES,
   RATE_LIMITED: 'Too many attempts. Please wait a minute and try again.',
   INTERNAL_ERROR: 'Something went wrong saving your password. Please try again.',
   BAD_REQUEST: 'Password must be at least 8 characters.',

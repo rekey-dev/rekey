@@ -114,7 +114,9 @@ export {
   diagnosticReasonOf,
   BOUNDED_DIAGNOSTIC_TYPES,
   NOT_RECORDED_REASONS,
+  REFUND_OUTCOME_REASONS,
   type NotRecordedReason,
+  type RefundOutcomeReason,
   type BoundedDiagnosticType,
   type ReconciliationFindingKind,
   type BillingEvent,
@@ -139,6 +141,7 @@ export { RekeyError } from './error.js';
 export type { RekeyErrorShape } from './error.js';
 import { type RekeyErrorShape } from './error.js';
 import { RefundBlockedReasonSchema } from './billing-operator.js';
+import { REFUND_OUTCOME_REASONS as REFUND_OUTCOME_REASONS_FOR_SCHEMA } from './billing-events.js';
 
 // Decides the `Secure` attribute on a session cookie from the REQUEST rather
 // than from a build-time NODE_ENV. Lives in its own zero-import module for the
@@ -175,11 +178,20 @@ export * from './profile.js';
 // How an end-user account was created (EndUser.createdVia).
 export * from './created-via.js';
 
+// Support portal: the support grant levels, their actions and the Application's settings.
+export * from './support-portal.js';
+
 // An Application's reporting timezone and the settings route that sets it.
 export * from './timezone.js';
 
 // The Insights page analytics endpoint: query, sections and response shapes.
 export * from './analytics.js';
+
+// What a portal logo URL and accent colour must meet.
+export * from './portal-branding.js';
+
+// Referral links, attribution and the partner dashboard, as an Application's own code calls them.
+export * from './referrals.js';
 import { ONBOARDING_STATUSES, type EndUserProfile } from './profile.js';
 
 /**
@@ -420,6 +432,31 @@ export const TenantLimitsSchema = z.object({
    * UTC day. Absent or null means unlimited.
    */
   contactCaptureDailyCap: z.number().int().min(1).max(100_000_000).nullable().optional(),
+
+  /**
+   * Maximum app data collections in one Application. Creating one over the
+   * line fails with `APP_DATA_COLLECTION_QUOTA_EXCEEDED`. Absent or null means
+   * unlimited.
+   */
+  maxAppDataCollections: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
+
+  /**
+   * Maximum app data documents in one Application, across its collections.
+   * Creating one over the line fails with `APP_DATA_DOCUMENT_QUOTA_EXCEEDED`;
+   * existing documents can still be read, changed and deleted. Absent or null
+   * means unlimited.
+   */
+  maxAppDataDocuments: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
+
+  /**
+   * Maximum bytes of installers the workspace may hold in the deployment's
+   * managed release storage, summed across every Application. An upload that
+   * would pass it fails with `RELEASE_STORAGE_WORKSPACE_QUOTA_EXCEEDED`;
+   * files already stored are never deleted. Each Application is still bound
+   * by the deployment's `RELEASE_STORAGE_MAX_APPLICATION_BYTES`. Absent or
+   * null means the workspace has no limit of its own.
+   */
+  maxReleaseStorageBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 });
 export type TenantLimits = z.infer<typeof TenantLimitsSchema>;
 
@@ -705,6 +742,16 @@ export const AuthConfigSchema = z.object({
    */
   deviceRelease: z.enum(['self_service', 'server_only']).default('self_service'),
   /**
+   * What happens to the ACTIVE devices an end-user holds beyond `max_devices`
+   * once that limit drops below their count (a downgrade, a subscription
+   * that ended). `keep` (default) leaves them signed in and only refuses new
+   * ones. `release_oldest` and `release_newest` release the surplus, ordered
+   * by when each device was first seen, the next time any of the end-user's
+   * devices signs in or refreshes. Only a sign-in or refresh that carries a
+   * device triggers it. See docs/devices.md.
+   */
+  deviceOverLimit: z.enum(['keep', 'release_oldest', 'release_newest']).default('keep'),
+  /**
    * Who may erase an end user's account through `DELETE /users/me`.
    * `self_service` (default): the signed-in user from a browser (confirming
    * with a password or MFA code) or the customer's backend with a secret key.
@@ -865,6 +912,22 @@ export const BillingConfigSchema = z.object({
    * in, and a default price nobody can charge is refused either way.
    */
   onUnavailableCurrency: z.enum(['fallback', 'refuse']).default('fallback'),
+  /**
+   * How long a subscription an external billing system activated keeps
+   * entitling after the period end that system last sent, in days.
+   *
+   * `null` (the default) is never: only that system's `subscription.canceled`
+   * ends it, which is right when its events can be trusted to arrive. A
+   * number makes the period end a lease: `0` ends access at the period end,
+   * `7` a week after it. A renewal that system posts in time moves the lease
+   * forward, and one that never arrives costs at most the lease, not access
+   * forever.
+   *
+   * Applied when an activation is received, so a change here reaches a
+   * subscription with its next activation. Hosted providers are unaffected:
+   * they say when their own subscriptions end.
+   */
+  externalExpiryGraceDays: z.number().int().min(0).max(365).nullable().default(null),
   /** Provider-specific config, Stripe account id, PayPal merchant id, etc. */
   metadata: z.record(z.unknown()).default({}),
 });
@@ -891,6 +954,10 @@ export type BillingConfig = z.infer<typeof BillingConfigSchema>;
  */
 export const AppEnvironmentSchema = z.enum(['PRODUCTION', 'STAGING', 'DEVELOPMENT']);
 export type AppEnvironment = z.infer<typeof AppEnvironmentSchema>;
+
+/** What an Application sells, chosen at create. See `ApplicationDtoSchema.productTemplate`. */
+export const ProductTemplateSchema = z.enum(['desktop', 'mobile', 'web', 'blank']);
+export type ProductTemplate = z.infer<typeof ProductTemplateSchema>;
 
 export const ApplicationDtoSchema = z.object({
   id: z.string(),
@@ -931,6 +998,12 @@ export const ApplicationDtoSchema = z.object({
    * `PATCH .../settings`.
    */
   reportingTimezone: z.string(),
+  /**
+   * What the owner said they sell when creating the Application. Only picks
+   * which setup checklist the panel shows. Null on Applications created
+   * without one.
+   */
+  productTemplate: ProductTemplateSchema.nullable().optional(),
   /**
    * Only on `GET /api/v1/tenant/applications?include=summary` rows. Each
    * field is left out when the caller may not read it, so absent means
@@ -1037,8 +1110,19 @@ export const STANDARD_API_KEY_SCOPES = [
  * - `contacts:read`: read every member of a list with
  *   `GET /api/v1/lists/:key/members`. A bulk export of people who never signed
  *   up is the privacy risk of lists, so a default key cannot do it.
+ * - `data:read` / `data:write`: read, or create, replace and delete, every app
+ *   data document of the Application through `/api/v1/data`, `server_only`
+ *   collections included. `data:write` implies `data:read`. A publishable key
+ *   with an end-user token needs neither: it reaches only what the
+ *   collection's access preset gives that end-user.
  */
-export const ELEVATED_API_KEY_SCOPES = ['credits:grant', 'email:send', 'contacts:read'] as const;
+export const ELEVATED_API_KEY_SCOPES = [
+  'credits:grant',
+  'email:send',
+  'contacts:read',
+  'data:read',
+  'data:write',
+] as const;
 
 export type StandardApiKeyScope = (typeof STANDARD_API_KEY_SCOPES)[number];
 export type ElevatedApiKeyScope = (typeof ELEVATED_API_KEY_SCOPES)[number];
@@ -1494,6 +1578,8 @@ const planCommonShape = {
   meterSlug: z.string().nullable().describe('Slug of the usage meter a USAGE plan bills against.'),
   /** Credits granted to the buyer on successful payment of a CREDIT-kind plan. */
   creditsAmount: z.number().int().nullable().describe('Credits granted to the buyer on successful payment of a CREDIT-kind plan.'),
+  /** Slug of the plan a buyer must currently hold before checkout sells this one, or null. */
+  requiresPlan: z.string().nullable().describe('Slug of the plan a buyer must currently hold before checkout sells this one, or null when anyone can buy it. A pricing page can hide or disable this plan for a buyer who does not hold that one.'),
   /**
    * The price this caller's buyer would be charged, or null for a plan with
    * no flat price. Resolved by the function checkout uses, from the buyer's
@@ -1504,6 +1590,53 @@ const planCommonShape = {
 };
 
 export const PlanLocalPricesSchema = z.enum(['INHERIT', 'TRUSTED', 'OFF']);
+
+/**
+ * A plan a buyer can take without paying for a cheaper step first: it grants
+ * more of a number feature than `otherPlan`, costs no more in `currency`, and
+ * does not require `otherPlan`, directly or through other plans.
+ */
+export const PlanSkippableStepWarningSchema = z.object({
+  kind: z.literal('SKIPPABLE_STEP').describe('A cheaper step a buyer can skip by taking this plan.'),
+  feature: z.string().describe('The number feature both plans grant.'),
+  value: z.number().int().describe('What this plan grants.'),
+  otherPlan: z.object({ slug: z.string().describe('The other plan\'s slug.'), name: z.string().describe('The other plan\'s display name.') }).describe('The plan granting less that a buyer can skip.'),
+  otherValue: z.number().int().describe('What `otherPlan` grants.'),
+  currency: z.string().describe('A currency both plans are priced in, where this plan costs no more than `otherPlan`. The plan\'s default currency when that one qualifies.'),
+  amount: z.number().int().describe('This plan\'s lowest price in `currency`, in its minor unit.'),
+  otherAmount: z.number().int().describe('`otherPlan`\'s lowest price in `currency`, in its minor unit.'),
+});
+
+/**
+ * A plan's `requiresPlan` as a checkout would judge it for one buyer: the
+ * plan they must hold, and whether they hold it.
+ */
+export const PlanRequirementStatusSchema = z.object({
+  plan: z
+    .object({ slug: z.string().describe('The required plan\'s slug.'), name: z.string().describe('The required plan\'s display name.') })
+    .describe('The plan a buyer must currently hold before checkout sells this one.'),
+  met: z
+    .boolean()
+    .nullable()
+    .describe('Whether the billing subject holds it now, by the rule checkout uses. False means checkout answers BILLING_REQUIRED_PLAN_NOT_HELD. Null when no buyer was named, so nothing was judged.'),
+});
+export type PlanRequirementStatus = z.infer<typeof PlanRequirementStatusSchema>;
+
+/** A plan whose required plan is archived, so only buyers who already hold that one can buy it. */
+export const PlanRequiredPlanNotOnSaleWarningSchema = z.object({
+  kind: z.literal('REQUIRED_PLAN_NOT_ON_SALE').describe('The required plan is archived, so only buyers who already hold it can buy this plan.'),
+  requiredPlan: z
+    .object({ slug: z.string().describe('The required plan\'s slug.'), name: z.string().describe('The required plan\'s display name.') })
+    .describe('The plan named by `requiresPlan`, which is no longer active.'),
+});
+
+export const PlanLadderWarningSchema = z.discriminatedUnion('kind', [
+  PlanSkippableStepWarningSchema,
+  PlanRequiredPlanNotOnSaleWarningSchema,
+]);
+export type PlanSkippableStepWarning = z.infer<typeof PlanSkippableStepWarningSchema>;
+export type PlanRequiredPlanNotOnSaleWarning = z.infer<typeof PlanRequiredPlanNotOnSaleWarningSchema>;
+export type PlanLadderWarning = z.infer<typeof PlanLadderWarningSchema>;
 
 /** A plan as its operator reads it. */
 export const PlanDtoSchema = z.object({
@@ -1517,6 +1650,8 @@ export const PlanDtoSchema = z.object({
   prices: z.array(PlanPriceDtoSchema).describe('Every price the plan sells at: the default price first, then the others sorted by currency. Empty for a plan with no flat price. Checkout picks between them by the buyer\'s country; see `localPrices` on the billing config.'),
   /** The `prices[].id` of the default price, or null for a plan with no flat price. */
   defaultPriceId: z.string().nullable().describe('The `prices[].id` of the default price, or null for a plan with no flat price.'),
+  /** Rank among the Application's plans, or null for an add-on that is not ranked. */
+  priority: z.number().int().nullable().describe('Rank among the Application\'s plans: of the ranked plans a subject holds, only the highest counts. Null for an add-on, which always counts.'),
   /**
    * Whether a buyer's country may select one of this plan's other prices:
    * `INHERIT` follows the Application's `localPrices`, `TRUSTED` needs a
@@ -1543,6 +1678,7 @@ export const PlanDtoSchema = z.object({
    * no price behind it, and stays that way because configuring a provider
    * does not reach back and fix plans that already exist.
    */
+  ladderWarnings: z.array(PlanLadderWarningSchema).optional().describe('On the plan list only, for active plans. `SKIPPABLE_STEP`: an active plan with no rank granting less of a number feature that a buyer can skip by taking this plan, because this one costs no more in a currency both are priced in; closest step first. Numbers take the highest value held, so a buyer pays only for this plan. Set `requiresPlan` or raise the price in that currency to clear it. `REQUIRED_PLAN_NOT_ON_SALE`: `requiresPlan` names an archived plan, so only buyers who already hold it can buy this one. Never blocks a save.'),
   checkout: PlanCheckoutReadinessSchema.optional().describe('Whether a buyer sent to checkout for this plan would actually get a checkout, and if not, which provider refuses and how to repair it. Present on the routes that list plans; the routes that return one plan after a write leave it out. `active` says what the operator INTENDED; this says what the providers will honour, and the two disagree in one common case: a plan created before the Application had provider credentials was never registered, has no price behind it, and stays that way because configuring a provider does not reach back and fix plans that already exist.'),
 });
 export type PlanDto = Omit<z.infer<typeof PlanDtoSchema>, 'kind'> & {
@@ -2650,6 +2786,7 @@ export const ValidateCouponResultDtoSchema = z.object({
       total: z.string().describe('`amountAfterDiscount` written for a person, such as "$16.99".'),
     })
     .describe('`discountAmount` and `amountAfterDiscount` written for a person.'),
+  requirement: PlanRequirementStatusSchema.nullable().describe('The plan\'s `requiresPlan`, judged for this buyer and the organization sent, as checkout judges it. Null for a plan with no requirement. A quote is given either way; checkout refuses when `met` is false.'),
 });
 export type ValidateCouponResultDto = z.infer<typeof ValidateCouponResultDtoSchema>;
 
@@ -3185,12 +3322,76 @@ export const EndUserLicenseDtoSchema = z.object({
 export type EndUserLicenseDto = z.infer<typeof EndUserLicenseDtoSchema>;
 
 /**
+ * A signed offline licence file, verified by the installed app with no network.
+ *
+ * The signed bytes are the RFC 8785 (JCS) encoding of the document without
+ * `sig`; Ed25519 and ML-DSA-65 sign the same bytes. A `dual` verifier needs
+ * both to hold, an `ed25519` verifier checks only that one. Keys
+ * are listed at GET /.well-known/license-file-keys.json under `kid`.
+ */
+export const LicenseFileDtoSchema = z.object({
+  v: z.literal(1),
+  kid: z.string(),
+  licenseId: z.string(),
+  applicationId: z.string(),
+  /** `user:<id>` or `org:<id>`. */
+  subject: z.string(),
+  /** The machine fingerprint this file is bound to. */
+  fingerprint: z.string(),
+  policy: z.string(),
+  /** Features and limits the subject held when the file was issued. */
+  entitlements: z.record(z.union([z.boolean(), z.number(), z.string()])),
+  issuedAt: z.string().datetime(),
+  /** Refresh before this. Never later than the licence's own `expiresAt`. */
+  leaseUntil: z.string().datetime(),
+  /** The app locks after this if it has not refreshed. */
+  graceUntil: z.string().datetime(),
+  /** Last build date the licence may run; null for subscriptions. */
+  updatesUntil: z.string().datetime().nullable(),
+  sig: z.object({ ed25519: z.string(), mlDsa65: z.string() }),
+});
+export type LicenseFileDto = z.infer<typeof LicenseFileDtoSchema>;
+
+/** One key set that signs licence files; raw public keys, base64url. */
+export const LicenseFileKeySetDtoSchema = z.object({
+  kid: z.string(),
+  ed25519: z.string(),
+  mlDsa65: z.string(),
+});
+export type LicenseFileKeySetDto = z.infer<typeof LicenseFileKeySetDtoSchema>;
+
+/**
+ * Result of POST /api/v1/licenses/refresh. Always HTTP 200, branch on `ok`.
+ * `not_activated`: this machine holds no seat (never verified, or released).
+ * `device_blocked`: an operator blocked this machine.
+ */
+export const LicenseRefreshResultDtoSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), licenseFile: LicenseFileDtoSchema }),
+  z.object({
+    ok: z.literal(false),
+    reason: z.enum([
+      'unknown',
+      'wrong_application',
+      'revoked',
+      'expired',
+      'suspended',
+      'not_activated',
+      'device_blocked',
+    ]),
+  }),
+]);
+export type LicenseRefreshResultDto = z.infer<typeof LicenseRefreshResultDtoSchema>;
+
+/**
  * Result of POST /api/v1/licenses/verify. Always HTTP 200, branch on `ok`
  * (invalid licenses are a `false` result, not an error) so client software
  * can loop on the outcome without try/catch.
+ *
+ * `licenseFile` is absent when an operator blocked the machine or the server
+ * could not sign one; the licence is still valid.
  */
 export const LicenseVerifyResultDtoSchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), license: LicenseDtoSchema }),
+  z.object({ ok: z.literal(true), license: LicenseDtoSchema, licenseFile: LicenseFileDtoSchema.optional() }),
   z.object({
     ok: z.literal(false),
     // `suspended`: the holder is banned from the Application by an operator.
@@ -3547,7 +3748,7 @@ export const WEBHOOK_EVENTS = [
   {
     name: 'device.released',
     description:
-      'A device gave its slot back (the end-user, an operator, or the application server released it) and every session minted on it was revoked (`data.sessionsRevoked`). Payload: `data.device`, `data.releasedBy` (`end_user` | `operator` | `server`).',
+      'A device gave its slot back (the end-user, an operator, or the application server released it, or Rekey released it over a lowered device limit) and every session minted on it was revoked (`data.sessionsRevoked`). Payload: `data.device`, `data.releasedBy` (`end_user` | `operator` | `server` | `system`).',
   },
   {
     name: 'device.blocked',
@@ -3749,8 +3950,9 @@ export type PaymentStatusType = Open<KnownPaymentStatus>;
 
 /**
  * A payment as its operator reads it: one row of
- * `GET /api/v1/tenant/applications/:id/payments`, and the whole of
- * `GET /api/v1/tenant/applications/:id/payments/:paymentId`.
+ * `GET /api/v1/tenant/applications/:id/payments`, and
+ * `GET /api/v1/tenant/applications/:id/payments/:paymentId` without its
+ * `fullRefundEnds` ({@link TenantPaymentDetailDto}).
  *
  * @example
  * { id: 'pay_1', endUserId: 'eu_1', subscriptionId: 'sub_1', amount: 1900, currency: 'USD',
@@ -3795,6 +3997,35 @@ export type TenantPaymentDto = Omit<z.infer<typeof TenantPaymentDtoSchema>, 'sta
   /** {@link Open}, always give your `switch` a default branch. */
   status: PaymentStatusType;
 };
+
+/**
+ * What a full refund of one payment would end, worked out by the same code
+ * that ends it when the refund settles. A partial refund ends nothing.
+ *
+ * @example
+ * { ends: true, reason: 'full_refund', planName: 'Pro pack', subscriptionEnds: true, licences: 1, credits: 500 }
+ * { ends: false, reason: 'recurring_plan', planName: 'Pro', subscriptionEnds: false, licences: 0, credits: 0 }
+ */
+export const FullRefundEndsSchema = z.object({
+  ends: z.boolean().describe('Whether a settled full refund of this payment would end anything it bought.'),
+  reason: z
+    .enum(REFUND_OUTCOME_REASONS_FOR_SCHEMA)
+    .describe(
+      '`full_refund` when it would end something. Otherwise why it would end nothing: `recurring_plan` (a subscription that renews, which the refund leaves running), ' +
+        '`other_payment` (another payment or a grant still pays for the plan), `already_ended` (refunded in full already, or nothing left to end), ' +
+        'or one of the cases where Rekey cannot tell what the payment bought: ' +
+        '`no_subscription`, `plan_changed`, `credits_not_traced`.',
+    ),
+  planName: z.string().nullable().describe('The plan the payment bought, when it is linked to one.'),
+  subscriptionEnds: z.boolean().describe('Whether the customer would lose the plan at once.'),
+  licences: z.number().int().describe('How many licences the purchase issued that would be revoked.'),
+  credits: z.number().int().describe('How many credits would be taken back, even if spent: the balance can go below zero.'),
+});
+export type FullRefundEnds = z.infer<typeof FullRefundEndsSchema>;
+
+/** `GET /api/v1/tenant/applications/:id/payments/:paymentId`: the payment, and what a full refund of it would end. */
+export const TenantPaymentDetailDtoSchema = TenantPaymentDtoSchema.extend({ fullRefundEnds: FullRefundEndsSchema });
+export type TenantPaymentDetailDto = TenantPaymentDto & { fullRefundEnds: FullRefundEnds };
 
 /** Query params of GET /api/v1/tenant/applications/:id/payments. */
 export interface TenantPaymentsListQuery {
@@ -4193,6 +4424,19 @@ export interface EndUserExportDocument {
    * they submitted. Empty when the address is on no list.
    */
   contacts: EndUserExportContact[];
+  /**
+   * App data documents the user owns, most recently changed first, capped at
+   * 1000. Documents their organizations own are not theirs and are left out.
+   */
+  appDataDocuments: Array<{
+    id: string;
+    /** The collection key. */
+    collection: string;
+    data: Record<string, unknown>;
+    version: number;
+    createdAt: string;
+    updatedAt: string;
+  }>;
 }
 
 /** A contact inside a DSAR export: list memberships with their consent proof, and submissions. */
@@ -4357,8 +4601,10 @@ export const RoutingPreviewItemSchema = z.object({
    * currency, or it has the best `priority` among those that can charge.
    */
   providerReason: z.enum(ROUTING_PROVIDER_REASONS).nullable().describe('Why that provider: the buyer is already `bound` to it, the caller `named` it, it lists the buyer\'s `country`, it is the `only_capable` one for the currency, or it has the best `priority` among those that can charge.'),
-  /** The refusal checkout would answer with, when it would refuse whatever the coupon. */
-  refusal: RoutingPreviewRefusalSchema.nullable().describe('The refusal checkout would answer with, when it would refuse whatever the coupon.'),
+  /** The plan's requirement, judged for `endUserId`. */
+  requirement: PlanRequirementStatusSchema.nullable().describe('The plan\'s `requiresPlan`, judged for `endUserId` alone (this preview names no organization), as checkout judges it. Null for a plan with no requirement. `met` is null when the request names no `endUserId`. Price, provider and `refusal` are previewed either way; checkout refuses first when `met` is false.'),
+  /** The refusal checkout would answer with for the price, provider or coupon, when it would refuse whatever the coupon. */
+  refusal: RoutingPreviewRefusalSchema.nullable().describe('The refusal checkout would answer with for the price or provider, when it would refuse whatever the coupon. The plan requirement is reported in `requirement`, not here.'),
   /** Null when the request named no coupon, and when `refusal` is set. */
   coupon: RoutingPreviewCouponSchema.nullable().describe('Null when the request named no coupon, and when `refusal` is set.'),
   /** One sentence for a person: who pays what, through whom, and why. */
@@ -4378,3 +4624,4 @@ export const RoutingPreviewDtoSchema = z.object({
   items: z.array(RoutingPreviewItemSchema).describe('One entry per plan previewed.'),
 });
 export type RoutingPreviewDto = z.infer<typeof RoutingPreviewDtoSchema>;
+export * from './release-files.js';

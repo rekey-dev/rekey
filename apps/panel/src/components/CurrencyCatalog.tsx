@@ -50,7 +50,7 @@ export function CurrencyCatalog({
           <option key={choice.code} value={choice.code}>
             {providers === null || choice.chargedBy.length > 0
               ? choice.name
-              : `${choice.name} (no enabled provider can charge it)`}
+              : `${choice.name} (no provider that is on can charge it)`}
           </option>
         ))}
       </datalist>

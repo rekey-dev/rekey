@@ -25,6 +25,19 @@ export const PAYPAL_WEBHOOK_ID_VAR = 'PAYPAL_SANDBOX_WEBHOOK_ID';
 export const RAZORPAY_KEY_ID_VAR = 'RAZORPAY_TEST_KEY_ID';
 /** Razorpay **test-mode** key secret. */
 export const RAZORPAY_KEY_SECRET_VAR = 'RAZORPAY_TEST_KEY_SECRET';
+/** Project ID of a Tebex store with **Test Mode** on. Tebex has no sandbox. */
+export const TEBEX_PROJECT_ID_VAR = 'TEBEX_TEST_PROJECT_ID';
+/** Private key of that store. */
+export const TEBEX_PRIVATE_KEY_VAR = 'TEBEX_TEST_PRIVATE_KEY';
+/** Public (Headless) token of that store. */
+export const TEBEX_PUBLIC_TOKEN_VAR = 'TEBEX_TEST_PUBLIC_TOKEN';
+/**
+ * Path to the raw body of a `payment.completed` or `recurring-payment.started`
+ * webhook from a Test Mode payment of a checkout this harness opened. Optional.
+ */
+export const TEBEX_WEBHOOK_BODY_FILE_VAR = 'TEBEX_TEST_WEBHOOK_BODY_FILE';
+/** Dodo Payments **test-mode** API key, made in the dashboard while it is in Test Mode. */
+export const DODO_API_KEY_VAR = 'DODO_TEST_API_KEY';
 /** Opt-in flag for the browser-driven Checkout completion. */
 export const BROWSER_VAR = 'REKEY_SANDBOX_BROWSER';
 /** Comma-separated providers whose absence must FAIL rather than skip. */

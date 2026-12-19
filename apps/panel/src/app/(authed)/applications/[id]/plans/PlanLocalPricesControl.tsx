@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Icon } from '@/components/Icon';
 import { planLocalPricesChoices, type PlanLocalPricesRule } from '@/lib/plan-prices';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
@@ -47,7 +48,7 @@ export function PlanLocalPricesControl({
           <ActionForm key={choice.value} action={setPlanLocalPrices.bind(null, applicationId, ref, choice.value)}>
             {plan.localPrices === choice.value ? (
               <button type="button" disabled aria-pressed="true" className={chosenButton}>
-                {choice.label} ✓
+                {choice.label} <Icon name="check" size={14} className="inline" />
               </button>
             ) : (
               <SubmitButton pendingLabel="Switching…" aria-pressed="false" className={choiceButton}>

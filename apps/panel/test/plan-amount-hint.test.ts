@@ -12,7 +12,7 @@ describe('plan amount hint', () => {
       example: 'As the currency is written, such as 9.99.',
       live: null,
     });
-    expect(amountHint('USAGE', '', 'USD')).toEqual({ example: '0 = pure pay-as-you-go.', live: null });
+    expect(amountHint('USAGE', '', 'USD')).toEqual({ example: 'The base fee each billing period, such as 9.99. 0 means no base fee.', live: null });
     expect(amountHint('CREDIT', '', 'USD').example).toBe('One-time charge for the pack, such as 49.99.');
   });
 
@@ -33,11 +33,11 @@ describe('plan amount hint', () => {
       example: null,
       live: 'JPY has no decimals, so type a whole number.',
     });
-    expect(amountHint('SUBSCRIPTION', '-5', 'USD').live).toBe('Type the amount as a plain number, such as 19.99.');
+    expect(amountHint('SUBSCRIPTION', '-5', 'USD').live).toBe('A price cannot be negative. Type it as a plain number, such as 39 or 39.00.');
   });
 
   it('keeps the example for zero, an empty field or a half-typed currency', () => {
-    expect(amountHint('USAGE', '0', 'USD')).toEqual({ example: '0 = pure pay-as-you-go.', live: null });
+    expect(amountHint('USAGE', '0', 'USD')).toEqual({ example: 'The base fee each billing period, such as 9.99. 0 means no base fee.', live: null });
     expect(amountHint('SUBSCRIPTION', '   ', 'USD').live).toBeNull();
     expect(amountHint('SUBSCRIPTION', '19.99', 'US').live).toBeNull();
   });

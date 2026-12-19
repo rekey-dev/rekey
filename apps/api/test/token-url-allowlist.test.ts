@@ -35,7 +35,7 @@ describe('an email link may only point at an origin the Application declared', (
     ).not.toThrow();
     // Compared by ORIGIN, so per-environment paths need no separate entry.
     expect(() =>
-      assertAllowedTokenUrl(registered, 'https://staging.example.com/anything', 'resetUrl'),
+      assertAllowedTokenUrl(registered, 'https://staging.example.com/anything/{token}', 'resetUrl'),
     ).not.toThrow();
   });
 
@@ -75,6 +75,10 @@ describe('an email link may only point at an origin the Application declared', (
     expect(() =>
       assertAllowedTokenUrl(app({ appUrl: 'not a url' }), 'https://anywhere.tld/x', 'resetUrl'),
     ).toThrow(/has not registered/);
+  });
+
+  it('refuses a registered address with no {token} placeholder: the emailed link would carry no token', () => {
+    expect(() => assertAllowedTokenUrl(registered, 'https://app.example.com/reset', 'resetUrl')).toThrow(/placeholder/);
   });
 
   it('omitting the URL entirely is still fine — the server resolves its own', () => {

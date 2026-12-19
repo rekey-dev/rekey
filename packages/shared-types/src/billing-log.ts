@@ -94,6 +94,7 @@ export const BillingLogEntrySchema = z.discriminatedUnion('type', [
   entrySchema('coupon.created'),
   entrySchema('coupon.changed'),
   entrySchema('payment.not_recorded'),
+  entrySchema('payment.refund_outcome'),
   entrySchema('credits.granted'),
   entrySchema('plan.price_set'),
   entrySchema('plan.price_archived'),

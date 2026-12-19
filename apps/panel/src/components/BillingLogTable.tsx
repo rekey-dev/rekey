@@ -17,7 +17,7 @@ const detailsTrigger =
 function linkedRecords(entry: BillingLogEntry, applicationId: string): Array<{ label: string; href: string; id: string }> {
   const base = `/applications/${applicationId}`;
   const links: Array<{ label: string; href: string; id: string }> = [];
-  if (entry.endUserId) links.push({ label: 'End user', href: `${base}/end-users/${entry.endUserId}/subscriptions`, id: entry.endUserId });
+  if (entry.endUserId) links.push({ label: 'Customer', href: `${base}/end-users/${entry.endUserId}/subscriptions`, id: entry.endUserId });
   if (entry.paymentId) links.push({ label: 'Payment', href: `${base}/payments/${entry.paymentId}`, id: entry.paymentId });
   if (entry.subscriptionId) {
     links.push({
@@ -116,7 +116,7 @@ function EntryDetail({
       <details>
         <summary className="cursor-pointer text-xs text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]">
           Raw entry ({entry.type}, sequence {entry.seq}, kept{' '}
-          {entry.tier === 'PERMANENT' ? 'for the life of the Application' : 'for 90 days'})
+          {entry.tier === 'PERMANENT' ? 'for the life of the product' : 'for 90 days'})
         </summary>
         <pre className="mt-2 max-h-64 overflow-auto rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] p-3 text-xs">
           {JSON.stringify(entry, null, 2)}

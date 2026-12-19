@@ -9,8 +9,8 @@ import type { CreditLedgerEntry } from '@/lib/account-usage';
 import { creditReasonWord, featureLabel, featureValue, signedCredits, usageLine } from '@/lib/account-usage-copy';
 import { Card } from './card';
 
-const headingCls = 'mb-3 text-sm font-semibold text-[var(--color-fg)]';
-const linkCls = 'underline hover:text-[var(--color-fg)]';
+const headingCls = 'mb-3 portal-section-title';
+const linkCls = 'portal-link';
 
 export function EntitlementsCard({
   entitlements,
