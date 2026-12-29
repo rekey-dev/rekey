@@ -10,8 +10,7 @@
  * endpoint rotations are picked up within a day (or immediately on restart).
  */
 
-import { createHash } from 'node:crypto';
-import { decodeJwtPayload, emailFromClaims, fetchJsonWithTimeout } from './_oauth2-base.js';
+import { decodeJwtPayload, emailFromClaims, fetchJsonWithTimeout, pkceParams, tokenExchangeRefused } from './_oauth2-base.js';
 import { assertSafeUrlResolved, pinnedFetchInit } from '../../../lib/ssrf-guard.js';
 import { RekeyError } from '../../../lib/error.js';
 import type {
@@ -41,15 +40,6 @@ interface DiscoveryDoc {
    * at worst a 401, and demanding the operator invent one is worse than both.
    */
   token_endpoint_auth_methods_supported?: string[];
-}
-
-/**
- * RFC 7636 §4.2: BASE64URL(SHA256(ASCII(verifier))), unpadded. The verifier
- * itself never leaves this server until the exchange, so an attacker who
- * intercepts the redirect holds a code they cannot spend.
- */
-function challengeFor(verifier: string): string {
-  return createHash('sha256').update(verifier, 'ascii').digest('base64url');
 }
 
 /** Does this issuer accept, and therefore expect, PKCE with S256? */
@@ -239,9 +229,17 @@ export class OidcProvider implements OAuthProvider {
     // PKCE rejects an authorize request without a challenge outright, and one
     // that has never heard of it must not receive parameters it did not ask
     // for, so the discovery document decides, not a config flag.
-    if (input.codeVerifier && wantsPkce(doc)) {
-      params.set('code_challenge', challengeFor(input.codeVerifier));
-      params.set('code_challenge_method', 'S256');
+    if (input.codeChallenge !== undefined && wantsPkce(doc)) {
+      for (const [name, value] of Object.entries(pkceParams(input.codeChallenge))) params.set(name, value);
+    } else if (input.requirePkce) {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'OAUTH_PKCE_UNSUPPORTED',
+        message: '`codeChallenge` was sent, and this identity provider does not support PKCE.',
+        fix:
+          'Turn on PKCE with S256 at the identity provider, so its discovery document lists it in ' +
+          '`code_challenge_methods_supported`, or return the sign-in to an https redirect URI on your own server.',
+      });
     }
     return `${doc.authorization_endpoint}?${params.toString()}`;
   }
@@ -288,19 +286,7 @@ export class OidcProvider implements OAuthProvider {
       // distinguishes "that code was already used" from "this client is
       // misconfigured". `error_description` is NOT forwarded, it is free text
       // from an operator-configured issuer.
-      const body = (tokenRes.data ?? {}) as { error?: unknown; error_description?: unknown };
-      const upstream = typeof body.error === 'string' ? body.error : null;
-      throw new RekeyError({
-        statusCode: 502,
-        code: 'OAUTH_TOKEN_EXCHANGE_FAILED',
-        message: upstream
-          ? `The identity provider refused the token exchange (${upstream}).`
-          : `The identity provider refused the token exchange (HTTP ${tokenRes.status}).`,
-        fix:
-          upstream === 'invalid_grant'
-            ? 'The authorization code was already used, expired, or was issued for a different client or redirect URI. Start the sign-in again.'
-            : 'Check the client id, redirect URI and issuer configured for this provider against what the identity provider expects.',
-      });
+      throw tokenExchangeRefused('The identity provider', tokenRes);
     }
     const tokenData = (tokenRes.data ?? {}) as { id_token?: string; access_token?: string };
 

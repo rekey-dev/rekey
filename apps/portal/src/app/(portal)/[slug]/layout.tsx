@@ -9,6 +9,7 @@ import { portalNav } from '@/lib/portal-nav';
 import { Button } from '@/components/button';
 import { NavLink } from '@/components/nav-link';
 import { PortalTabs } from '@/components/portal-tabs';
+import { licenses } from '@/lib/account-usage';
 
 // Tab title carries the merchant's brand, the only name a customer knows.
 // The config lookup is React-cached, so the layout render reuses this fetch.
@@ -57,7 +58,8 @@ export default async function SlugLayout({
   const privacyHref = safeHttpUrl(b.privacyUrl);
   const vars = brandTokens(b);
   const brandStyle = Object.keys(vars).length ? (vars as React.CSSProperties) : undefined;
-  const nav = session ? portalNav(slug, config, session) : [];
+  const holdsLicences = session ? ((await licenses(config, session.accessToken, 1)) ?? []).length > 0 : false;
+  const nav = session ? portalNav(slug, config, { ...session, holdsLicences }) : [];
 
   const brand = (
     <a href={`/${slug}`} className="flex min-w-0 items-center gap-2.5 rounded-md">
@@ -107,6 +109,12 @@ export default async function SlugLayout({
     >
       {session ? (
         <>
+          <a
+            href="#main"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-[var(--color-primary)] focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--color-primary-fg)]"
+          >
+            Skip to main content
+          </a>
           <header className="border-b border-[var(--color-border)] bg-[var(--color-surface)]">
             <div className="mx-auto flex h-16 max-w-3xl items-center justify-between gap-3 px-4 sm:px-6">
               {brand}
@@ -136,7 +144,9 @@ export default async function SlugLayout({
             )}
           </header>
           <div className="mx-auto max-w-3xl px-4 pb-10 pt-6 sm:px-6 sm:pt-8">
-            <main>{children}</main>
+            <main id="main" tabIndex={-1} className="outline-none">
+              {children}
+            </main>
             {footer}
           </div>
         </>

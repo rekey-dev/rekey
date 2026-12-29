@@ -32,6 +32,7 @@ import { ApiErrorText } from '@/components/api-error';
 import { getApplication, readErrorFlash } from '@/lib/api';
 import { hasScope } from '@/lib/operator-scopes';
 import { plural } from '@/lib/format';
+import { systemName } from '@/lib/system-name';
 import { blockDevice, releaseAllDevices, releaseDevice, unblockDevice } from '../actions';
 import { freeCustomerSeat } from '../../../licenses/seat-actions';
 import {
@@ -348,11 +349,13 @@ function LicenceSeatsTable({
   seats: LicenceSeat[];
 }): React.JSX.Element {
   return (
-    <Table minWidth="min-w-[36rem]">
+    <Table minWidth="min-w-[48rem]">
       <THead>
         <TR>
           <TH>Computer</TH>
           <TH>Licence</TH>
+          <TH>App version</TH>
+          <TH>System</TH>
           <TH>Last seen</TH>
           <TH align="right"> </TH>
         </TR>
@@ -375,6 +378,12 @@ function LicenceSeatsTable({
               )}
             </TD>
             <TD muted className="whitespace-nowrap text-xs">
+              {s.appVersion ?? '—'}
+            </TD>
+            <TD muted className="whitespace-nowrap text-xs">
+              {systemName(s.os) ?? '—'}
+            </TD>
+            <TD muted className="whitespace-nowrap text-xs">
               {formatDateTime(s.lastSeenAt)}
             </TD>
             <TD align="right">
@@ -384,7 +393,7 @@ function LicenceSeatsTable({
                   title={s.label ? `Free the seat used by ${s.label}?` : 'Free the seat used by this computer?'}
                   confirm={`${s.label ?? 'This computer'} stops counting against the licence, so the customer can activate it on another computer. If it checks the licence again later, it takes a seat back only if one is free.`}
                   confirmLabel="Free this seat"
-                  triggerClassName="inline-block py-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                  triggerClassName="inline-block py-1.5 text-xs font-medium text-[var(--color-primary)] underline underline-offset-2"
                 >
                   Free this seat
                 </ConfirmButton>

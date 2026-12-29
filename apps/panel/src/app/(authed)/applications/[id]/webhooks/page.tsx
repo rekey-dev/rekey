@@ -141,9 +141,12 @@ function HealthCell({ health }: { health: EndpointHealth | null }): React.JSX.El
           : '')
       }
     >
-      {health.failed === 0 ? (
+      {health.failed === 0 && health.succeeded === 0 ? (
+        // Nothing has arrived yet: every attempt is still waiting or retrying.
+        <Badge tone="neutral">None delivered yet</Badge>
+      ) : health.failed === 0 ? (
         <Badge tone="success">
-          {health.total}
+          {health.succeeded}
           {suffix} delivered
         </Badge>
       ) : (
@@ -154,7 +157,7 @@ function HealthCell({ health }: { health: EndpointHealth | null }): React.JSX.El
       )}
       {health.pending > 0 && (
         <span className="text-[10px] text-[var(--color-muted-fg)]">
-          {health.pending} in flight
+          {health.pending} waiting or retrying
         </span>
       )}
     </span>
@@ -164,7 +167,7 @@ function HealthCell({ health }: { health: EndpointHealth | null }): React.JSX.El
 const ERR: Record<string, string> = {
   missing: 'A URL and at least one event are required.',
   WEBHOOK_URL_UNSAFE:
-    'That URL is not allowed. Use a public HTTPS URL (private/internal hosts are blocked).',
+    'That URL is not allowed. Use a public https:// URL. Private addresses are blocked unless the server sets WEBHOOK_ALLOW_PRIVATE_TARGETS=true; a development server also accepts http://localhost.',
   URL_NOT_HTTPS: 'That URL is plain http. This deployment only delivers to https:// URLs.',
   TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage webhook endpoints.',
   APPLICATION_NOT_FOUND: 'Product not found.',
@@ -277,7 +280,7 @@ export default async function WebhooksPage({
         description={
           <>
             Rekey sends a signed POST to your server when something happens, such as a sign-up or
-            a payment. A delivery that fails is retried up to 4 more times over about 72 minutes.
+            a payment. A delivery that fails is retried up to 5 more times over about 5 hours.
           </>
         }
         action={

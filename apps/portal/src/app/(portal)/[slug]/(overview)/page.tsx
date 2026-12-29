@@ -12,15 +12,19 @@ import {
   PORTAL_TIME_ZONE,
   formatDate,
   formatMoney,
+  planGives,
   planPriceBesideName,
   refundLine,
   subscriptionPriceLabel,
 } from '@/lib/format';
 import { planOffer } from '@/lib/plan-offer';
+import { planSwitchPath, switchableSubscription } from '@/lib/plan-switch';
 import { getPortalUser, portalClientFor } from '@/lib/session';
 import { redirectWhileTwoFactorOutstanding } from '@/lib/two-factor';
 import { redirectWhileProfileOutstanding } from '@/lib/profile-completion';
-import { cancelSubscriptionAction } from '@/lib/actions';
+import { cancelSubscriptionAction, resumeSubscriptionAction, updatePaymentMethodAction } from '@/lib/actions';
+import { cardUpdateFor } from '@/lib/payment-method';
+import { KeepPlanButton } from '@/components/keep-plan-button';
 import { Banner } from '@/components/banner';
 import { CheckoutActivation } from '@/components/checkout-activation';
 import { Card } from '@/components/card';
@@ -51,6 +55,8 @@ import { DesktopDownloadCard, DesktopLicenseCard } from '@/components/desktop-ac
  * loops forever on an error no retry can clear.
  */
 const CHECKOUT_ERR: Record<string, string> = {
+  PAYMENT_UPDATE_NOT_AVAILABLE:
+    'Your payment method can’t be changed from here. Use the link in the email from the payment provider.',
   BILLING_CREDENTIALS_NOT_CONFIGURED:
     'Payments aren’t set up here yet, so checkout isn’t available.',
   // The payment option picked is not on offer (any more). Refused rather than
@@ -86,6 +92,10 @@ const CHECKOUT_ERR: Record<string, string> = {
     'The payment provider holding your subscription or unfinished checkout isn’t available here any more, so a new one can’t be started.',
   BILLING_SUBSCRIPTION_SUBJECT_CONFLICT:
     'You already have this plan on another account of yours. It has to be cancelled and finish before you can start it here.',
+  BILLING_ALREADY_SUBSCRIBED:
+    'You already have that plan, so there is nothing to buy. If you cancelled it and want to keep it, use “Keep my plan” below.',
+  SUBSCRIPTION_RESUME_NOT_AVAILABLE:
+    'Your payment provider ended this subscription when it was cancelled, so it can’t be switched back on. It works until the date shown; you can subscribe again after that.',
   BILLING_SUBSCRIPTION_PAUSED:
     'Your subscription to that plan is paused with the payment provider. Resume it there, or cancel it below, before buying it again.',
   SUBSCRIPTION_NOT_FOUND: 'We couldn’t find that subscription. It may already be cancelled.',
@@ -146,6 +156,7 @@ export default async function DashboardPage({
 }): Promise<React.JSX.Element> {
   const { slug } = await params;
   const sp = await searchParams;
+  const paymentLimit = sp.payments === 'all' ? 100 : 12;
   const session = await getPortalUser(slug);
   if (!session) redirect(`/${slug}/login`);
   await redirectWhileTwoFactorOutstanding(slug, session.accessToken);
@@ -182,7 +193,7 @@ export default async function DashboardPage({
     // Billing history. Non-critical, never let it break the dashboard.
     config!.billingEnabled
       ? client!
-          .listPayments(session.accessToken, 12)
+          .listPayments(session.accessToken, paymentLimit)
           .then((r) => r.items)
           .catch(() => [])
       : Promise.resolve([]),
@@ -218,6 +229,7 @@ export default async function DashboardPage({
   // team the user can manage. Members of org-billed apps get a read-only view.
   const canCheckout = !isOrgBilled || billingOrg?.canManage === true;
   const canStartFree = subscriptions.length === 0;
+  const switchable = canCheckout ? switchableSubscription(subscriptions, plans) : null;
   const freeError = typeof sp.free_error === 'string' ? sp.free_error : undefined;
 
   const error = typeof sp.error === 'string' ? sp.error : undefined;
@@ -249,6 +261,8 @@ export default async function DashboardPage({
             : 'Your subscription has been cancelled.'}
         </Banner>
       )}
+      {notice === 'resumed' && <Banner tone="success">Your plan will renew as before. The cancellation is withdrawn.</Banner>}
+      {notice === 'switched' && <Banner tone="success">Your plan has changed.</Banner>}
       {error && (
         <Banner tone="error">
           {homeErrorCopy(error)}
@@ -300,7 +314,7 @@ export default async function DashboardPage({
 
       <Card>
         <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="portal-section-title">Subscription</h2>
+          <h2 className="portal-section-title">{subscriptions.length > 0 && subscriptions.every((sub) => boughtOnce(plans.find((p) => p.id === sub.planId))) ? 'Your plan' : 'Subscription'}</h2>
           {billingOrg && (
             <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-0.5 text-xs text-[var(--color-muted-fg)]">
               Team: {billingOrg.name}
@@ -324,6 +338,8 @@ export default async function DashboardPage({
               // The subscription's own price, which can differ from the
               // plan's price today and from its default.
               const priceLabel = subscriptionPriceLabel(sub.price, plan);
+              const cardUpdate =
+                (isEntitlingStatus(sub.status) || sub.status === 'PAST_DUE') && !boughtOnce(plan) ? cardUpdateFor(sub) : null;
               return (
                 <li key={sub.id} className="space-y-2">
                   <div className="flex items-center gap-3">
@@ -335,6 +351,27 @@ export default async function DashboardPage({
                     <p className="text-[var(--color-muted-fg)]">
                       {subCanceling ? 'Ends' : 'Renews'} on {dateOf(subEndsOn)}
                     </p>
+                  )}
+                  {sub.status === 'PAST_DUE' && (
+                    <p className="text-[var(--color-fg)]">
+                      Your last payment did not go through.{' '}
+                      {cardUpdate?.kind === 'page'
+                        ? 'Update your payment method to keep your access.'
+                        : 'Pay from the email your payment provider sent you to keep your access.'}
+                    </p>
+                  )}
+                  {cardUpdate?.kind === 'told' && <p className="text-xs text-[var(--color-muted-fg)]">{cardUpdate.text}</p>}
+                  {cardUpdate?.kind === 'page' && (
+                    <form action={updatePaymentMethodAction.bind(null, slug, orgId, sub.id)} className="pt-1">
+                      <SubmitButton variant={sub.status === 'PAST_DUE' ? 'primary' : 'secondary'} pendingLabel="Opening…">
+                        Update payment method
+                      </SubmitButton>
+                    </form>
+                  )}
+                  {subCanceling && isEntitlingStatus(sub.status) && (sub.provider === 'stripe' || sub.providerSubId === null) && !subManagedExternally && !boughtOnce(plan) && (
+                    <div className="pt-1">
+                      <KeepPlanButton resume={resumeSubscriptionAction.bind(null, slug, orgId, sub.id)} />
+                    </div>
                   )}
                   {subManagedExternally && isEntitlingStatus(sub.status) && (
                     <p className="text-xs text-[var(--color-muted-fg)]">
@@ -420,9 +457,12 @@ export default async function DashboardPage({
               const offer = planOffer(plan, { held: heldPlanIds.has(plan.id), canCheckout });
               // A free plan is started, never checked out: there is nothing to pay.
               const sells = offer.kind === 'buy' && !plan.isFree;
-              const trial = sells ? trialNote(trials.get(plan.slug)) : null;
+              // An add-on is bought beside the plan it needs, not instead of it.
+              const switches = sells && switchable !== null && plan.kind === 'SUBSCRIPTION' && plan.requiresPlan === null;
+              const trial = sells && !switches ? trialNote(trials.get(plan.slug)) : null;
               const startsFree = plan.isFree && !heldPlanIds.has(plan.id) && canCheckout && canStartFree;
               const priceBeside = planPriceBesideName(plan);
+              const gives = planGives(plan);
               return (
                 <li key={plan.id} className="rounded-lg border border-[var(--color-border)] px-3 py-2.5 sm:px-4">
                   <div className="flex items-center justify-between gap-3">
@@ -443,7 +483,15 @@ export default async function DashboardPage({
                     )}
                     {/* The price, its currency and the checkout button are on
                         the plan's own page, so nothing is bought from a list. */}
-                    {sells && (
+                    {switches && (
+                      <a
+                        href={planSwitchPath(slug, plan.slug, switchable.id)}
+                        className="inline-flex min-h-11 flex-none items-center rounded-md border border-[var(--color-border)] px-4 text-sm font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] sm:min-h-10"
+                      >
+                        Switch to this plan<span className="sr-only">: {plan.name}</span>
+                      </a>
+                    )}
+                    {sells && !switches && (
                       <a
                         href={planReviewPath(slug, plan.slug)}
                         className="inline-flex min-h-11 flex-none items-center rounded-md bg-[var(--color-primary)] px-4 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] sm:min-h-10"
@@ -460,6 +508,7 @@ export default async function DashboardPage({
                       </form>
                     )}
                   </div>
+                  {gives && !trial && <p className="mt-1 text-xs text-[var(--color-muted-fg)]">{gives}</p>}
                   {trial && <p className="mt-1 text-xs text-[var(--color-muted-fg)]">{trial}</p>}
                 </li>
               );
@@ -508,6 +557,13 @@ export default async function DashboardPage({
               ))}
             </tbody>
           </table>
+          {payments.length >= paymentLimit && paymentLimit < 100 && (
+            <p className="mt-3 text-sm">
+              <a href="?payments=all" className="underline text-[var(--color-muted-fg)] hover:text-[var(--color-fg)]">
+                Show older payments
+              </a>
+            </p>
+          )}
         </Card>
       )}
     </div>

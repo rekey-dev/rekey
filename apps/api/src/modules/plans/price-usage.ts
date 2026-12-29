@@ -30,8 +30,13 @@ export function openCheckout(now: Date): Prisma.CheckoutSessionWhereInput {
   return { OR: [{ status: 'CONFIRMING' }, { status: 'OPEN', expiresAt: { gt: now } }] };
 }
 
+/** `openCheckout` for a checkout opened without an account. */
+export function openGuestCheckout(now: Date): Prisma.GuestCheckoutWhereInput {
+  return { status: 'PENDING', expiresAt: { gt: now } };
+}
+
 /**
- * The usage of each price named, keyed by price id. Four grouped queries
+ * The usage of each price named, keyed by price id. Five grouped queries
  * whatever the number of prices, and none for an empty list. A price nobody
  * is on is absent from the map: read it with `?? NO_PRICE_USAGE`.
  *
@@ -43,7 +48,7 @@ export async function priceUsageFor(priceIds: readonly string[]): Promise<Map<st
   const usage = new Map<string, PriceUsage>();
   if (priceIds.length === 0) return usage;
   const ids = [...new Set(priceIds)];
-  const [subscriptions, checkouts, payments, creditGrants] = await Promise.all([
+  const [subscriptions, checkouts, guestCheckouts, payments, creditGrants] = await Promise.all([
     prisma.subscription.groupBy({
       by: ['planPriceId', 'status'],
       where: { planPriceId: { in: ids } },
@@ -52,6 +57,11 @@ export async function priceUsageFor(priceIds: readonly string[]): Promise<Map<st
     prisma.checkoutSession.groupBy({
       by: ['planPriceId'],
       where: { planPriceId: { in: ids }, ...openCheckout(new Date()) },
+      _count: { _all: true },
+    }),
+    prisma.guestCheckout.groupBy({
+      by: ['planPriceId'],
+      where: { planPriceId: { in: ids }, ...openGuestCheckout(new Date()) },
       _count: { _all: true },
     }),
     prisma.payment.groupBy({ by: ['planPriceId'], where: { planPriceId: { in: ids } } }),
@@ -67,7 +77,7 @@ export async function priceUsageFor(priceIds: readonly string[]): Promise<Map<st
     if (ENDED_SUBSCRIPTION_STATUSES.includes(row.status)) entry(row.planPriceId).onRecord = true;
     else entry(row.planPriceId).liveSubscriptions += row._count._all;
   }
-  for (const row of checkouts) if (row.planPriceId !== null) entry(row.planPriceId).openCheckouts = row._count._all;
+  for (const row of [...checkouts, ...guestCheckouts]) if (row.planPriceId !== null) entry(row.planPriceId).openCheckouts += row._count._all;
   for (const row of [...payments, ...creditGrants]) if (row.planPriceId !== null) entry(row.planPriceId).onRecord = true;
   return usage;
 }

@@ -17,6 +17,7 @@
     "disposable:refresh": "tsx scripts/refresh-disposable-domains.mts",
     "backfill:last-sign-in": "tsx src/scripts/backfill-last-sign-in.ts",
     "backfill:analytics-rollup": "tsx src/scripts/backfill-analytics-rollup.ts",
+    "reencrypt": "tsx src/scripts/reencrypt-secrets.ts",
     "db:generate": "prisma generate --schema ../../prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema ../../prisma/schema.prisma",
     "db:migrate:deploy": "prisma migrate deploy --schema ../../prisma/schema.prisma",

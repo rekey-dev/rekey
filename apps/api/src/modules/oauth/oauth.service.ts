@@ -17,14 +17,14 @@ import type { Application } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { credentialSuperseded } from '../../lib/session-refusals.js';
 import { RekeyError } from '../../lib/error.js';
-import { AuthConfigSchema, createdViaOAuth } from '@rekey.dev/shared-types';
+import { AuthConfigSchema, createdViaOAuth, isLoopbackHttpUrl } from '@rekey.dev/shared-types';
 import { assertSignupAllowed, type AuthKind } from '../../lib/signup-policy.js';
 import { assertDeviceBindingSatisfiable, assertEndUserNotBanned } from '../auth/auth.service.js';
 import { deliverVerificationEmail } from '../auth/auth.service.js';
 import { assertEndUserQuota } from '../../lib/tenant-limits.js';
 import { encryptJson, decryptJson } from '../../lib/secrets.js';
 import { getOAuthProvider, buildAuthUrl as buildAuthUrlVia } from './providers/index.js';
-import { redirectUriFor } from './portal-return.js';
+import { portalReturnUrls, redirectUriFor } from './portal-return.js';
 import type { OAuthIdentityResult, OAuthProviderConfig } from './providers/index.js';
 import { decodeJwtPayload } from './providers/_oauth2-base.js';
 import { claimAssertionOnce, releaseAssertionClaim } from '../../lib/assertion-replay.js';
@@ -46,9 +46,14 @@ import {
 export interface OAuthPublicConfigEntry {
   clientId: string;
   redirectUri: string;
+  /** Other redirect URIs a caller may name, such as a desktop app's loopback address. */
+  additionalRedirectUris?: string[];
   scopes?: string[];
   /** Required for the generic `oidc` provider; ignored by static providers. */
   issuerUrl?: string;
+  /** `apple` only: the team and key its client secret is signed with. */
+  teamId?: string;
+  keyId?: string;
   /** The operator registered the hosted portal's sign-in page with the provider and offers it there. */
   hostedPortal?: boolean;
   /**
@@ -119,12 +124,74 @@ export function offeredInPortal(application: Application, providerName: string):
   return publicConfig(application, providerName)?.hostedPortal === true;
 }
 
-function redirectUriFrom(application: Application, providerName: string, configured: string, requested?: string): string {
-  return redirectUriFor(
+/**
+ * The redirect URI of this sign-in, and whether it needs PKCE. A caller that
+ * names a loopback address returns the code over plain http to whichever
+ * program on the computer holds that port, and the publishable key is public,
+ * so the code alone must not be enough to sign in. A portal on localhost is
+ * exempt: its page is a server route that checks `state` against a cookie.
+ */
+function redirectFrom(
+  application: Application,
+  providerName: string,
+  configured: string,
+  requested?: string,
+): { redirectUri: string; needsPkce: boolean } {
+  const redirectUri = redirectUriFor(
     application,
-    { name: providerName, configured, offeredInPortal: offeredInPortal(application, providerName) },
+    {
+      name: providerName,
+      configured,
+      additional: publicConfig(application, providerName)?.additionalRedirectUris ?? [],
+      offeredInPortal: offeredInPortal(application, providerName),
+    },
     requested,
   );
+  const needsPkce =
+    requested !== undefined &&
+    isLoopbackHttpUrl(redirectUri) &&
+    !portalReturnUrls(application).includes(redirectUri);
+  return { redirectUri, needsPkce };
+}
+
+function clientSecretRequired(configured: boolean): RekeyError {
+  return new RekeyError({
+    statusCode: 400,
+    code: 'OAUTH_CLIENT_SECRET_REQUIRED',
+    message: configured
+      ? 'The client ID, issuer URL, team ID or key ID changed, or no secret is stored, so the client secret is needed again.'
+      : 'A client secret is needed to set up this provider.',
+    fix: configured
+      ? 'Send the `clientSecret` that belongs to the new client, or keep `clientId`, `issuerUrl`, `teamId` and `keyId` as they are saved to use the stored one.'
+      : "Send `clientSecret` from the provider's developer console.",
+  });
+}
+
+function pkceRequired(field: 'codeChallenge' | 'codeVerifier'): RekeyError {
+  return new RekeyError({
+    statusCode: 400,
+    code: 'OAUTH_PKCE_REQUIRED',
+    message: `A sign-in that returns to this computer needs PKCE, and \`${field}\` is missing.`,
+    fix:
+      'Create a random `codeVerifier` of 43 to 128 characters and keep it in the app. Send its base64url SHA-256 hash ' +
+      'as `codeChallenge` to /start, and the `codeVerifier` itself with the code to /callback (or /link/complete).',
+  });
+}
+
+/** The provider config and proof to redeem a code with, once the redirect URI and PKCE rules are met. */
+function exchangeInput(
+  application: Application,
+  providerName: string,
+  args: { code: string; redirectUri?: string; codeVerifier?: string },
+): { config: OAuthProviderConfig; code: string; codeVerifier?: string } {
+  const cfg = buildProviderConfig(application, providerName);
+  const { redirectUri, needsPkce } = redirectFrom(application, providerName, cfg.redirectUri, args.redirectUri);
+  if (needsPkce && args.codeVerifier === undefined) throw pkceRequired('codeVerifier');
+  return {
+    config: { ...cfg, redirectUri },
+    code: args.code,
+    ...(args.codeVerifier !== undefined && { codeVerifier: args.codeVerifier }),
+  };
 }
 
 function decryptedSecrets(application: Application): Record<string, { clientSecret: string }> {
@@ -166,6 +233,13 @@ function resolveProviderConfig(application: Application, providerName: string): 
       fix: `Set issuerUrl via ${configUrl}.`,
     };
   }
+  if (providerName === 'apple' && !(pub.teamId && pub.keyId)) {
+    return {
+      ok: false,
+      message: `Application "${application.slug}" has an "apple" OAuth config with no teamId or keyId.`,
+      fix: `Set both via ${configUrl}.`,
+    };
+  }
   return {
     ok: true,
     config: {
@@ -173,6 +247,8 @@ function resolveProviderConfig(application: Application, providerName: string): 
       redirectUri: pub.redirectUri,
       clientSecret,
       ...(pub.issuerUrl !== undefined && { issuerUrl: pub.issuerUrl }),
+      ...(pub.teamId !== undefined && { teamId: pub.teamId }),
+      ...(pub.keyId !== undefined && { keyId: pub.keyId }),
     },
   };
 }
@@ -208,8 +284,10 @@ export const oauthService = {
     application: Application;
     providerName: string;
     state: string;
-    /** The hosted portal's sign-in page, in place of the configured redirect URI. */
+    /** An additional redirect URI, or the hosted portal's sign-in page, in place of the configured one. */
     redirectUri?: string;
+    /** S256 hash of the verifier the caller will redeem the code with. */
+    codeChallenge?: string;
   }): Promise<string> {
     const provider = getOAuthProvider(args.providerName);
     if (!provider) {
@@ -222,9 +300,17 @@ export const oauthService = {
     }
     const cfg = buildProviderConfig(args.application, args.providerName);
     const scopes = publicConfig(args.application, args.providerName)?.scopes;
+    const { redirectUri, needsPkce } = redirectFrom(
+      args.application,
+      args.providerName,
+      cfg.redirectUri,
+      args.redirectUri,
+    );
+    if (needsPkce && args.codeChallenge === undefined) throw pkceRequired('codeChallenge');
     return buildAuthUrlVia(provider, {
-      config: { ...cfg, redirectUri: redirectUriFrom(args.application, args.providerName, cfg.redirectUri, args.redirectUri) },
+      config: { ...cfg, redirectUri },
       state: args.state,
+      ...(args.codeChallenge !== undefined && { codeChallenge: args.codeChallenge, requirePkce: true }),
       ...(scopes !== undefined && { scopes }),
     });
   },
@@ -243,6 +329,8 @@ export const oauthService = {
     code: string;
     /** The redirect URI the sign-in was started with, when it was not the configured one. */
     redirectUri?: string;
+    /** The verifier behind the `codeChallenge` the sign-in was started with. */
+    codeVerifier?: string;
     device?: DeviceContext;
     /** Calling key kind, a `secret_only` app refuses creation via pub key. */
     authKind?: AuthKind;
@@ -256,11 +344,7 @@ export const oauthService = {
         fix: 'Use one of: google, github.',
       });
     }
-    const cfg = buildProviderConfig(args.application, args.providerName);
-    const identity = await provider.exchange({
-      config: { ...cfg, redirectUri: redirectUriFrom(args.application, args.providerName, cfg.redirectUri, args.redirectUri) },
-      code: args.code,
-    });
+    const identity = await provider.exchange(exchangeInput(args.application, args.providerName, args));
     return this.signInWithIdentity({
       ...args,
       identity: withIssuerTrust(args.application, args.providerName, identity),
@@ -668,6 +752,8 @@ export const oauthService = {
     application: Application;
     providerName: string;
     state: string;
+    redirectUri?: string;
+    codeChallenge?: string;
   }): Promise<string> {
     return this.buildAuthUrl(args);
   },
@@ -687,6 +773,8 @@ export const oauthService = {
     application: Application;
     providerName: string;
     code: string;
+    redirectUri?: string;
+    codeVerifier?: string;
     endUserId: string;
   }): Promise<{ provider: string; providerAccountId: string; alreadyLinked: boolean }> {
     const provider = getOAuthProvider(args.providerName);
@@ -698,24 +786,17 @@ export const oauthService = {
         fix: 'Use one of: google, github, microsoft, discord, gitlab, slack, oidc.',
       });
     }
-    const cfg = buildProviderConfig(args.application, args.providerName);
     const identity = withIssuerTrust(
       args.application,
       args.providerName,
-      await provider.exchange({ config: cfg, code: args.code }),
+      await provider.exchange(exchangeInput(args.application, args.providerName, args)),
     );
 
-    if (!identity.emailVerified) {
-      // Same gate as the sign-in path. An unverified email cannot prove
-      // the OAuth caller actually owns the mailbox, refuse to link.
-      throw new RekeyError({
-        statusCode: 401,
-        code: 'OAUTH_EMAIL_NOT_VERIFIED',
-        message: `${args.providerName} did not verify the email, so it cannot be linked to your account.`,
-        fix: 'Verify the email at the provider, then retry. Some providers (Microsoft consumer accounts, generic OIDC) may not assert email_verified by default.',
-      });
-    }
-
+    // No check of the provider's `email_verified` here, unlike sign-in. The
+    // session proves who the account belongs to and the code proves they
+    // control the provider account; the address the provider reports is not
+    // what links them. Microsoft work accounts never assert it, and refusing
+    // them here left the sign-in error's own advice impossible to follow.
     const existing = await prisma.oAuthIdentity.findUnique({
       where: {
         // Scoped by Application. Globally unique meant the first Application to
@@ -822,7 +903,12 @@ export const oauthService = {
   async setProviderConfig(args: {
     applicationId: string;
     providerName: string;
-    public: Omit<OAuthPublicConfigEntry, 'hostedPortal' | 'tokenExchangeAudiences' | 'trustIssuerEmails'>;
+    public: Omit<
+      OAuthPublicConfigEntry,
+      'additionalRedirectUris' | 'hostedPortal' | 'tokenExchangeAudiences' | 'trustIssuerEmails'
+    >;
+    /** Omitted keeps what is stored; an empty list leaves only `redirectUri`. */
+    additionalRedirectUris?: string[];
     /** Omitted keeps what is stored, so a secret rotation does not turn the portal offer off. */
     hostedPortal?: boolean;
     /** Omitted keeps what is stored; an empty list turns the token exchange off. */
@@ -834,64 +920,82 @@ export const oauthService = {
      * another. It is given to the new issuer by saving again.
      */
     trustIssuerEmails?: boolean;
-    clientSecret: string;
-  }): Promise<{ hostedPortal: boolean; trustIssuerEmails: boolean }> {
-    const application = await prisma.application.findUniqueOrThrow({
-      where: { id: args.applicationId },
+    /** Omitted keeps the stored one, while the client id and issuer stay the same. */
+    clientSecret?: string;
+  }): Promise<{ additionalRedirectUris: string[]; hostedPortal: boolean; trustIssuerEmails: boolean }> {
+    return prisma.$transaction(async (tx) => {
+      // One save at a time: an edit that keeps the stored secret must not write back one just replaced.
+      await tx.$queryRaw`SELECT id FROM applications WHERE id = ${args.applicationId} FOR NO KEY UPDATE`;
+      const application = await tx.application.findUniqueOrThrow({
+        where: { id: args.applicationId },
+      });
+      const stored = (application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry>) ?? {};
+      const prev = stored[args.providerName];
+      const additionalRedirectUris = [...new Set(args.additionalRedirectUris ?? prev?.additionalRedirectUris ?? [])];
+      const hostedPortal = args.hostedPortal ?? prev?.hostedPortal ?? false;
+      const tokenExchangeAudiences = args.tokenExchangeAudiences ?? prev?.tokenExchangeAudiences ?? [];
+      const issuerChanged = prev !== undefined && prev.issuerUrl !== args.public.issuerUrl;
+      const trustIssuerEmails =
+        args.providerName === 'oidc' &&
+        !issuerChanged &&
+        (args.trustIssuerEmails ?? prev?.trustIssuerEmails === true);
+      const newOauthConfig: Record<string, OAuthPublicConfigEntry> = {
+        ...stored,
+        [args.providerName]: {
+          ...args.public,
+          ...(additionalRedirectUris.length > 0 && { additionalRedirectUris }),
+          hostedPortal,
+          ...(tokenExchangeAudiences.length > 0 && { tokenExchangeAudiences }),
+          ...(trustIssuerEmails && { trustIssuerEmails }),
+        },
+      };
+      const oldSecrets = decryptedSecrets(application);
+      // Security: the stored secret belongs to one client at one issuer, and must not be sent to another.
+      const sameClient =
+        prev?.clientId === args.public.clientId &&
+        !issuerChanged &&
+        prev.teamId === args.public.teamId &&
+        prev.keyId === args.public.keyId;
+      const clientSecret = args.clientSecret ?? (sameClient ? oldSecrets[args.providerName]?.clientSecret : undefined);
+      if (clientSecret === undefined) throw clientSecretRequired(prev !== undefined);
+      const newSecrets: Record<string, { clientSecret: string }> = {
+        ...oldSecrets,
+        [args.providerName]: { clientSecret },
+      };
+      await tx.application.update({
+        where: { id: application.id },
+        data: {
+          oauthConfig: newOauthConfig as never,
+          oauthCredentialsCiphertext: encryptJson(newSecrets),
+        },
+      });
+      return { additionalRedirectUris, hostedPortal, trustIssuerEmails };
     });
-    const stored = (application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry>) ?? {};
-    const prev = stored[args.providerName];
-    const hostedPortal = args.hostedPortal ?? prev?.hostedPortal ?? false;
-    const tokenExchangeAudiences = args.tokenExchangeAudiences ?? prev?.tokenExchangeAudiences ?? [];
-    const issuerChanged = prev !== undefined && prev.issuerUrl !== args.public.issuerUrl;
-    const trustIssuerEmails =
-      args.providerName === 'oidc' &&
-      !issuerChanged &&
-      (args.trustIssuerEmails ?? prev?.trustIssuerEmails === true);
-    const newOauthConfig: Record<string, OAuthPublicConfigEntry> = {
-      ...stored,
-      [args.providerName]: {
-        ...args.public,
-        hostedPortal,
-        ...(tokenExchangeAudiences.length > 0 && { tokenExchangeAudiences }),
-        ...(trustIssuerEmails && { trustIssuerEmails }),
-      },
-    };
-    const oldSecrets = decryptedSecrets(application);
-    const newSecrets: Record<string, { clientSecret: string }> = {
-      ...oldSecrets,
-      [args.providerName]: { clientSecret: args.clientSecret },
-    };
-    await prisma.application.update({
-      where: { id: application.id },
-      data: {
-        oauthConfig: newOauthConfig as never,
-        oauthCredentialsCiphertext: encryptJson(newSecrets),
-      },
-    });
-    return { hostedPortal, trustIssuerEmails };
   },
 
   async removeProviderConfig(args: {
     applicationId: string;
     providerName: string;
   }): Promise<void> {
-    const application = await prisma.application.findUniqueOrThrow({
-      where: { id: args.applicationId },
-    });
-    const newOauthConfig = {
-      ...((application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry>) ?? {}),
-    };
-    delete newOauthConfig[args.providerName];
-    const newSecrets = { ...decryptedSecrets(application) };
-    delete newSecrets[args.providerName];
-    await prisma.application.update({
-      where: { id: application.id },
-      data: {
-        oauthConfig: newOauthConfig as never,
-        oauthCredentialsCiphertext:
-          Object.keys(newSecrets).length === 0 ? null : encryptJson(newSecrets),
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM applications WHERE id = ${args.applicationId} FOR NO KEY UPDATE`;
+      const application = await tx.application.findUniqueOrThrow({
+        where: { id: args.applicationId },
+      });
+      const newOauthConfig = {
+        ...((application.oauthConfig as unknown as Record<string, OAuthPublicConfigEntry>) ?? {}),
+      };
+      delete newOauthConfig[args.providerName];
+      const newSecrets = { ...decryptedSecrets(application) };
+      delete newSecrets[args.providerName];
+      await tx.application.update({
+        where: { id: application.id },
+        data: {
+          oauthConfig: newOauthConfig as never,
+          oauthCredentialsCiphertext:
+            Object.keys(newSecrets).length === 0 ? null : encryptJson(newSecrets),
+        },
+      });
     });
   },
 };

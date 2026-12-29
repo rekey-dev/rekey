@@ -197,7 +197,7 @@ export default async function ListMembersPage({
                   {m.endUserId && (
                     <Link
                       href={`/applications/${id}/end-users/${encodeURIComponent(m.endUserId)}`}
-                      className="text-[11px] text-[var(--color-primary)] hover:underline"
+                      className="text-[11px] text-[var(--color-primary)] underline underline-offset-2"
                     >
                       Also a customer
                     </Link>

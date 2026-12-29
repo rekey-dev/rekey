@@ -64,6 +64,27 @@ beforeEach(() => {
   calls.length = 0;
 });
 
+describe('the free trial without an account', () => {
+  it('is sent as days, cleared when empty, and left alone when the form has no such field', async () => {
+    await edit('USD', { licenseTrialDays: '14' });
+    await edit('USD', { licenseTrialDays: '' });
+    await edit('USD', {});
+    expect(calls.map((c) => c.body)).toEqual([{ name: 'Pro', licenseTrialDays: 14 }, { name: 'Pro', licenseTrialDays: null }, { name: 'Pro' }]);
+  });
+
+  it.each(['0', '366', '1.5', '-3'])('is refused as %s before the API is asked', async (days) => {
+    expect(await edit('USD', { licenseTrialDays: days })).toContain('editError=trialDays');
+    expect(calls).toEqual([]);
+  });
+
+  it('goes with a new licence plan only', async () => {
+    const fields = { slug: 'pro', name: 'Pro', currency: 'USD', amount: '49', licenseTrialDays: '30' };
+    await redirectOf(() => createPlan('app_1', form({ ...fields, kind: 'LICENSE', licenseKind: 'PERPETUAL' })));
+    await redirectOf(() => createPlan('app_1', form({ ...fields, kind: 'SUBSCRIPTION' })));
+    expect(calls.map((c) => c.body!.licenseTrialDays)).toEqual([30, undefined]);
+  });
+});
+
 describe('editPlan', () => {
   it.each([
     ['USD', '25', 2500],

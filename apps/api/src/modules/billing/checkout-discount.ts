@@ -34,6 +34,9 @@
  * Each refusal is recorded in the billing log as `coupon.refused`.
  */
 
+import { chargeableStep } from '@rekey.dev/shared-types';
+import type { CouponRecord } from '../coupons/coupon-terms.js';
+import { durationOf } from '../coupons/coupon-duration.js';
 import type { PricedPlan } from './providers/types.js';
 import { RekeyError } from '../../lib/error.js';
 import { discountUnsupported } from './providers/discount.js';
@@ -48,7 +51,32 @@ interface CheckoutDiscountInput {
   provider: string;
   /** True for CREDIT packs and perpetual licences, a single charge. */
   isOneTime: boolean;
-  coupon: { couponId: string; code: string; discountAmount: number };
+  coupon: CouponToApply;
+}
+
+export interface CouponToApply {
+  couponId: string;
+  code: string;
+  discountAmount: number;
+  /** Set for a coupon that comes off more than the first payment. */
+  renewals?: { basisPoints: number; months: number | null };
+}
+
+/**
+ * A validated coupon as the checkout applies it.
+ *
+ * @example
+ * couponToApply(await couponsService.validate(input)); // { couponId, code: 'launch', discountAmount: 300 }
+ */
+export function couponToApply(validated: { coupon: CouponRecord; discountAmount: number }): CouponToApply {
+  const { coupon, discountAmount } = validated;
+  const { duration, durationMonths } = durationOf(coupon);
+  return {
+    couponId: coupon.id,
+    code: coupon.code,
+    discountAmount,
+    ...(duration !== 'once' && coupon.basisPoints !== null && { renewals: { basisPoints: coupon.basisPoints, months: durationMonths } }),
+  };
 }
 
 /**
@@ -136,6 +164,21 @@ export function decideCheckoutDiscount(input: CheckoutDiscountInput): CheckoutDi
     refuse(discountUnsupported(provider, isOneTime ? 'one-time' : 'recurring'));
   }
 
+  const renewals = isOneTime ? undefined : coupon.renewals;
+  if (renewals !== undefined && (module?.capabilities.discounts?.multiplePayments !== true || chargeableStep(plan.currency) > 1)) {
+    refuse(
+      new RekeyError({
+        statusCode: 400,
+        code: 'COUPON_DURATION_UNSUPPORTED',
+        message: `Coupon "${coupon.code}" cannot be used on this subscription here.`,
+        details: { provider, currency: plan.currency.toUpperCase() },
+        fix:
+          'Check out without `couponCode`. This coupon comes off more than the first payment, which needs Stripe and a currency ' +
+          'charged in its smallest unit (not HUF, TWD or MGA). The coupon was NOT redeemed.',
+      }),
+    );
+  }
+
   if (isOneTime && coupon.discountAmount === plan.amount) {
     // A fully comped one-off has nowhere to land. Every hosted one-time
     // surface we drive needs a positive amount (Stripe enforces a minimum
@@ -162,5 +205,6 @@ export function decideCheckoutDiscount(input: CheckoutDiscountInput): CheckoutDi
     currency: plan.currency,
     couponId: coupon.couponId,
     code: coupon.code,
+    ...(renewals !== undefined && { renewals }),
   };
 }

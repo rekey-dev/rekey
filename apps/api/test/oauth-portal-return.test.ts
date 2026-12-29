@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { registerOAuthProvider } from '../src/modules/oauth/providers/index.js';
 import { operatorsConfirmTheirEmail } from './confirmed-accounts.js';
@@ -102,6 +103,19 @@ describe('OAuth sign-in returning to the hosted portal', () => {
     expect(seen).toEqual({ authUrl: [portalPage], exchange: [portalPage] });
   });
 
+  it('asks no PKCE of a portal served from localhost, whose page checks its own state cookie', async () => {
+    const settings = env as { PUBLIC_PORTAL_URL: typeof env.PUBLIC_PORTAL_URL };
+    const configured = settings.PUBLIC_PORTAL_URL;
+    settings.PUBLIC_PORTAL_URL = 'http://localhost:3050';
+    try {
+      const redirectUri = `http://localhost:3050/${slug}/oauth/callback`;
+      expect((await start({ redirectUri })).statusCode).toBe(200);
+      expect((await callback({ redirectUri })).statusCode).toBe(200);
+    } finally {
+      settings.PUBLIC_PORTAL_URL = configured;
+    }
+  });
+
   it('keeps the configured redirect URI when none is named', async () => {
     await start({});
     await callback({});
@@ -129,7 +143,12 @@ describe('OAuth sign-in returning to the hosted portal', () => {
           headers: { authorization: `Bearer ${liveKey}` },
         })
       ).json().data.providers;
-    expect((await configure(true)).json().data).toEqual({ provider: 'google', configured: true, hostedPortal: true });
+    expect((await configure(true)).json().data).toEqual({
+      provider: 'google',
+      configured: true,
+      additionalRedirectUris: [],
+      hostedPortal: true,
+    });
     expect(await providers()).toEqual([{ id: 'google', name: 'Google', hostedPortal: true }]);
     expect((await configure(undefined)).json().data.hostedPortal).toBe(false);
     expect(await providers()).toEqual([{ id: 'google', name: 'Google', hostedPortal: false }]);

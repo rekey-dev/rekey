@@ -465,12 +465,8 @@ describe('a subscription binds its buyer to one payment provider', () => {
     expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
   });
 
-  it('lets the same subject re-open a checkout on a plan it already holds', async () => {
+  it('refuses a second checkout for a recurring plan the subject still holds', async () => {
     await orgSubjectApp();
-    // The guard is about the subject CHANGING, not about an entitling row
-    // being present. Upgrading, re-entering a coupon, or resubscribing on the
-    // same subject all land on the row legitimately, and refusing those would
-    // break the account page.
     const { pro } = await twoPlans();
     const user = await signUp();
     const orgId = await ownedOrg(user.id);
@@ -483,8 +479,8 @@ describe('a subscription binds its buyer to one payment provider', () => {
 
     const res = await checkout(user.token, pro, undefined, { organizationId: orgId });
 
-    expect(res.statusCode, JSON.stringify(res.json())).toBe(200);
-    expect(issuedProvider(res)).toBe('stripe');
+    expect(res.statusCode, JSON.stringify(res.json())).toBe(409);
+    expect(res.json().error.code).toBe('BILLING_ALREADY_SUBSCRIBED');
   });
 
   it('does not let a past one-off purchase bind the buyer to its processor', async () => {

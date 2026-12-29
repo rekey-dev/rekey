@@ -19,12 +19,15 @@ import { paidInvoicePayments, type StripeRefundTarget } from './stripe-invoice-p
 import { paymentPurchase, stripePriceIdFor, subscriptionPurchase } from './stripe-session-params.js';
 import { embeddedSessionParams, requirePublishableKey, retrieveCheckoutSnapshot } from './stripe-embedded.js';
 import { replaceWithHostedSession } from './stripe-hosted-fallback.js';
+import { withStripeDiscount } from './stripe-discount.js';
+import { includeTaxInPrice, namingTaxRefusals } from './stripe-tax.js';
+import { changeStripePlan, previewStripePlanChange, readStripePlan } from './stripe-plan-change.js';
 import { fromProviderAmount, toProviderAmount } from './stripe-money.js';
 import type {
   BillingProvider,
   CancelSubscriptionInput,
-  CheckoutDiscount,
   CheckoutSessionInput,
+  GuestCheckoutInput,
   CheckoutSessionResult,
   EmbeddedCheckoutInput,
   EmbeddedCheckoutResult,
@@ -33,6 +36,9 @@ import type {
   ProviderPlanRef,
   RefundPaymentInput,
   RefundPaymentResult,
+  SubscriptionPlanChangeInput,
+  SubscriptionPlanChangePreview,
+  SubscriptionPlanSnapshot,
   WebhookInspection,
 } from './types.js';
 import { providerRegistration } from '../priced-plan.js';
@@ -44,20 +50,6 @@ interface RealStripeCreds {
   /** Only the Rekey checkout page needs it; blank on credentials saved before it existed. */
   publishableKey?: string;
 }
-
-/**
- * How long an ad-hoc checkout Coupon stays redeemable.
- *
- * A Stripe Checkout Session expires about 24h after creation, so anything
- * much longer only leaves usable discount objects behind in the operator's
- * account after the buyer walked away. The extra hour is deliberate: at
- * exactly 24h the coupon and the session it belongs to expire at the same
- * moment, and the loser of that race is a buyer who came back at the last
- * minute and had their payment refused by a coupon that had just died. The
- * session is what should time a checkout out, not the discount attached to
- * it.
- */
-const CHECKOUT_COUPON_TTL_SECONDS = 25 * 60 * 60;
 
 /** The events the Stripe handler consumes; auto-configure subscribes to exactly these. */
 const WEBHOOK_EVENTS: readonly Stripe.WebhookEndpointCreateParams.EnabledEvent[] = [
@@ -74,7 +66,15 @@ const WEBHOOK_EVENTS: readonly Stripe.WebhookEndpointCreateParams.EnabledEvent[]
   'invoice.paid',
   'invoice.payment_failed',
   'charge.refunded',
+  'charge.dispute.created',
+  'charge.dispute.closed',
 ];
+
+/**
+ * Subscribed by auto-configure, but an endpoint without them still takes
+ * payments, so inspection does not report them as missing.
+ */
+const OPTIONAL_WEBHOOK_EVENTS = new Set<string>(['charge.dispute.created', 'charge.dispute.closed']);
 
 export class RealStripeProvider implements BillingProvider {
   readonly name = 'stripe';
@@ -133,89 +133,17 @@ export class RealStripeProvider implements BillingProvider {
     return { providerPlanId: price.id };
   }
 
-  /**
-   * Mint a one-shot Stripe Coupon for this checkout and return the
-   * `discounts` array a Checkout Session takes. Both modes accept it,
-   * `payment` applies it to the session total, `subscription` to the invoice.
-   *
-   * `amount_off`, never `percent_off`. Rekey has already resolved a PERCENT
-   * coupon against the plan and written that integer to
-   * `Subscription.metadata.discountAmount` (and it is what the operator sees
-   * in the coupon stats). Handing Stripe the percentage instead lets it
-   * recompute against its own base, proration, tax, and what the buyer is
-   * charged silently stops matching what we recorded and redeemed.
-   *
-   * `duration: 'once'` for the same reason exactly one redemption is
-   * recorded: the code buys the first invoice, not every invoice. `'forever'`
-   * would hand out a permanent price cut our books never knew about.
-   *
-   * Minted per checkout and capped, `max_redemptions: 1` plus a short
-   * `redeem_by`, so an abandoned checkout cannot leave a live, reusable
-   * discount sitting in the operator's Stripe account.
-   */
-  private async createDiscount(
-    discount: CheckoutDiscount,
-  ): Promise<{ discounts: Stripe.Checkout.SessionCreateParams.Discount[]; couponId: string }> {
-    let coupon: Stripe.Coupon;
-    try {
-      coupon = await this.stripe.coupons.create({
-        amount_off: toProviderAmount(discount.currency, discount.amount),
-        currency: discount.currency.toLowerCase(),
-        duration: 'once',
-        name: discount.code,
-        max_redemptions: 1,
-        redeem_by: Math.floor(Date.now() / 1000) + CHECKOUT_COUPON_TTL_SECONDS,
-        metadata: {
-          rekeyCouponId: discount.couponId,
-          rekeyCouponCode: discount.code,
-        },
-      });
-  } catch {
-      // Stripe refusing the coupon is a coupon problem, and it is the buyer
-      // who is standing in front of it. Left raw it surfaced as an opaque 500
-      //, indistinguishable from Rekey being down, so the one thing the
-      // caller could act on (drop the code and buy at full price) never
-      // reached them.
-      throw new RekeyError({
-        statusCode: 502,
-        code: 'COUPON_PROVIDER_REJECTED',
-        message: `The payment provider would not create a discount for coupon "${discount.code}".`,
-        fix: 'Retry the checkout without the coupon, or check the operator Stripe account for restrictions on the currency or amount.',
-      });
-    }
-    return { discounts: [{ coupon: coupon.id }], couponId: coupon.id };
-  }
-
-  /**
-   * Delete an ad-hoc coupon whose Checkout Session was never created.
-   *
-   * Ad-hoc coupons are minted BEFORE the session, because the session takes
-   * the coupon id, so a session that fails to create leaves a live, usable
-   * discount object behind that nothing will ever reference. Best-effort: the
-   * checkout has already failed and the caller's error is the one worth
-   * reporting, so a failed cleanup must not replace it.
-   *
-   * Abandonment by the BUYER (session created, never paid) is not cleaned up
-   * here and deliberately so, the session may still be completed. Those
-   * coupons are bounded instead by `max_redemptions: 1` and `redeem_by`.
-   */
-  private async discardDiscount(couponId: string | undefined): Promise<void> {
-    if (!couponId) return;
-    try {
-      await this.stripe.coupons.del(couponId);
-    } catch {
-      /* best-effort */
-    }
-  }
-
   async createCheckoutSession(input: CheckoutSessionInput): Promise<CheckoutSessionResult> {
     const priceId = stripePriceIdFor(input);
-    const session = await this.withDiscount(input, (discounts) =>
-      this.stripe.checkout.sessions.create({
-        ...subscriptionPurchase(input, priceId, discounts),
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
-      }),
+    if (input.tax !== undefined) await includeTaxInPrice(this.stripe, priceId);
+    const session = await withStripeDiscount(this.stripe, input.discount, (discounts) =>
+      namingTaxRefusals(input, () =>
+        this.stripe.checkout.sessions.create({
+          ...subscriptionPurchase(input, priceId, discounts),
+          success_url: input.successUrl,
+          cancel_url: input.cancelUrl,
+        }),
+      ),
     );
     if (!session.url) throw new Error('Stripe returned a checkout session without a `url`.');
     return { sessionId: session.id, url: session.url };
@@ -224,36 +152,33 @@ export class RealStripeProvider implements BillingProvider {
   async createOneTimeCheckout(input: CheckoutSessionInput): Promise<CheckoutSessionResult> {
     // `checkout.session.completed` fires on success and the webhook handler
     // grants credits / issues the license by plan.kind.
-    const session = await this.withDiscount(input, (discounts) =>
-      this.stripe.checkout.sessions.create({
-        ...paymentPurchase(input, discounts),
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
-      }),
+    const session = await withStripeDiscount(this.stripe, input.discount, (discounts) =>
+      namingTaxRefusals(input, () =>
+        this.stripe.checkout.sessions.create({
+          ...paymentPurchase(input, discounts),
+          success_url: input.successUrl,
+          cancel_url: input.cancelUrl,
+        }),
+      ),
     );
     if (!session.url) throw new Error('Stripe returned a one-time checkout session without a `url`.');
     return { sessionId: session.id, url: session.url };
   }
 
-  /**
-   * Mint the checkout's coupon, create the session with it, and delete the
-   * coupon again when no usable session came back.
-   */
-  private async withDiscount(
-    input: CheckoutSessionInput,
-    create: (discounts: Stripe.Checkout.SessionCreateParams.Discount[] | undefined) => Promise<Stripe.Checkout.Session>,
-  ): Promise<Stripe.Checkout.Session> {
-    const minted = input.discount ? await this.createDiscount(input.discount) : undefined;
-    let session: Stripe.Checkout.Session;
-    try {
-      session = await create(minted?.discounts);
-    } catch (e) {
-      await this.discardDiscount(minted?.couponId);
-      throw e;
-    }
-    const usable = session.ui_mode === 'elements' ? session.client_secret : session.url;
-    if (!usable) await this.discardDiscount(minted?.couponId);
-    return session;
+  /** @example const { url } = await provider.createGuestCheckout({ application, plan, successUrl, cancelUrl }); */
+  async createGuestCheckout(input: GuestCheckoutInput): Promise<CheckoutSessionResult> {
+    const session = await withStripeDiscount(this.stripe, input.discount, (discounts) =>
+      namingTaxRefusals(input, () =>
+        this.stripe.checkout.sessions.create({
+          ...paymentPurchase(input, discounts),
+          success_url: input.successUrl,
+          cancel_url: input.cancelUrl,
+          ...(input.expiresAt !== undefined && { expires_at: Math.floor(input.expiresAt.getTime() / 1000) }),
+        }),
+      ),
+    );
+    if (!session.url) throw new Error('Stripe returned a guest checkout session without a `url`.');
+    return { sessionId: session.id, url: session.url };
   }
 
   /**
@@ -266,7 +191,7 @@ export class RealStripeProvider implements BillingProvider {
   async createEmbeddedCheckout(input: EmbeddedCheckoutInput): Promise<EmbeddedCheckoutResult> {
     const publishableKey = requirePublishableKey(this.creds.publishableKey);
     const priceId = input.kind === 'recurring' ? stripePriceIdFor(input) : null;
-    const session = await this.withDiscount(input, (discounts) =>
+    const session = await withStripeDiscount(this.stripe, input.discount, (discounts) =>
       this.stripe.checkout.sessions.create(embeddedSessionParams(input, priceId, discounts)),
     );
     if (!session.client_secret) {
@@ -323,7 +248,7 @@ export class RealStripeProvider implements BillingProvider {
     if (match.status !== 'enabled') return { state: 'disabled' };
     const subscribed = new Set<string>(match.enabled_events);
     if (subscribed.has('*')) return { state: 'registered' };
-    const missing = WEBHOOK_EVENTS.filter((name) => !subscribed.has(name));
+    const missing = WEBHOOK_EVENTS.filter((name) => !subscribed.has(name) && !OPTIONAL_WEBHOOK_EVENTS.has(name));
     return missing.length > 0 ? { state: 'missing_events', events: missing } : { state: 'registered' };
   }
 
@@ -444,6 +369,53 @@ export class RealStripeProvider implements BillingProvider {
       // has moved when it has not.
       status: refund.status === 'succeeded' ? 'succeeded' : 'pending',
     };
+  }
+
+  /**
+   * Stripe's customer portal, opened straight on "update payment method".
+   *
+   * A live account that never saved portal settings has no default
+   * configuration and refuses the session, so this one makes its own, with
+   * only card update and invoice history switched on, and asks again.
+   */
+  async createPaymentUpdateLink(input: { providerSubId: string; returnUrl: string }): Promise<{ url: string }> {
+    const subscription = await this.stripe.subscriptions.retrieve(input.providerSubId);
+    const customer = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer.id;
+    const open = (configuration?: string): Promise<{ url: string }> =>
+      this.stripe.billingPortal.sessions.create({
+        customer,
+        return_url: input.returnUrl,
+        flow_data: {
+          type: 'payment_method_update',
+          after_completion: { type: 'redirect', redirect: { return_url: input.returnUrl } },
+        },
+        ...(configuration !== undefined && { configuration }),
+      });
+    try {
+      return { url: (await open()).url };
+    } catch (err) {
+      if (!/configuration/i.test(err instanceof Error ? err.message : '')) throw err;
+      const configuration = await this.stripe.billingPortal.configurations.create({
+        features: { payment_method_update: { enabled: true }, invoice_history: { enabled: true } },
+      });
+      return { url: (await open(configuration.id)).url };
+    }
+  }
+
+  async resumeSubscription(input: { providerSubId: string }): Promise<void> {
+    await this.stripe.subscriptions.update(input.providerSubId, { cancel_at_period_end: false });
+  }
+
+  async changeSubscriptionPlan(input: SubscriptionPlanChangeInput & { idempotencyKey: string }): Promise<SubscriptionPlanSnapshot> {
+    return changeStripePlan(this.stripe, input);
+  }
+
+  async previewSubscriptionPlanChange(input: SubscriptionPlanChangeInput): Promise<SubscriptionPlanChangePreview> {
+    return previewStripePlanChange(this.stripe, input);
+  }
+
+  async readSubscriptionPlan(input: { providerSubId: string }): Promise<SubscriptionPlanSnapshot | null> {
+    return readStripePlan(this.stripe, input.providerSubId);
   }
 
   async cancelSubscription(input: CancelSubscriptionInput): Promise<void> {

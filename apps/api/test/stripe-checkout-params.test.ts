@@ -79,6 +79,25 @@ describe('Stripe checkout offers the account’s payment methods', () => {
   });
 });
 
+describe('a Stripe checkout for a buyer with no account', () => {
+  it('asks Stripe’s page for the address, names no end user, and routes the refund home', async () => {
+    spy.sessions.length = 0;
+    const { endUser: _nobody, ...guest } = input();
+    const expiresAt = new Date('2027-01-01T00:00:00.000Z');
+    await provider().createGuestCheckout({ ...guest, expiresAt });
+    expect(spy.sessions).toHaveLength(1);
+    expect(spy.sessions[0]).toMatchObject({
+      mode: 'payment',
+      metadata: { applicationId: 'app_1', planId: 'pl_1' },
+      payment_intent_data: { metadata: { applicationId: 'app_1', planId: 'pl_1' } },
+      expires_at: expiresAt.getTime() / 1000,
+      success_url: 'https://app.example/ok',
+    });
+    expect(spy.sessions[0]).not.toHaveProperty('customer_email');
+    expect(JSON.stringify(spy.sessions[0])).not.toContain('endUserId');
+  });
+});
+
 describe('Stripe webhook registration', () => {
   beforeEach(() => {
     spy.endpoints.length = 0;

@@ -185,14 +185,14 @@ export default async function ListSettingsPage({
                   {o}
                 </Badge>
               ))}
-              <Link href={accessHref} className="text-xs text-[var(--color-primary)] hover:underline">
+              <Link href={accessHref} className="text-xs text-[var(--color-primary)] underline underline-offset-2">
                 Manage sites
               </Link>
             </>
           ) : (
             <span className="text-xs text-[var(--color-muted-fg)]">
               The product has no allowed sites yet.{' '}
-              <Link href={accessHref} className="text-[var(--color-primary)] hover:underline">
+              <Link href={accessHref} className="text-[var(--color-primary)] underline underline-offset-2">
                 Add one under Developer, Allowed origins &amp; IPs
               </Link>{' '}
               before turning this on.

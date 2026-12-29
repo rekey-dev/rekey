@@ -27,6 +27,7 @@ import { prisma } from '../../lib/prisma.js';
 import { hashLicenseKey } from '../../lib/license-keys.js';
 import { licensesService } from '../licenses/licenses.service.js';
 import { inactiveReason } from '../licenses/license-seat-release.js';
+import { subscriptionLapsed } from '../licenses/licence-ends-with-subscription.js';
 
 export type LemonSqueezyAction = 'activate' | 'validate' | 'deactivate';
 
@@ -135,6 +136,7 @@ async function refusal(license: License): Promise<string | null> {
   const inactive = inactiveReason(license);
   if (inactive === 'revoked') return ERROR.disabled;
   if (inactive === 'expired') return ERROR.expired;
+  if (await subscriptionLapsed(license)) return ERROR.expired;
   // The holder's ban stops the key, as it does on POST /licenses/verify. An
   // organization's licence is not stopped by one member's ban.
   if (license.organizationId === null) {

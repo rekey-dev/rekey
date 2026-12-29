@@ -34,6 +34,8 @@ const SIGN_IN_LINK_COPY: Readonly<Record<string, string>> = {
   MAGIC_LINK_INVALID: LINK_SPENT,
   MAGIC_LINK_WRONG_APPLICATION: LINK_SPENT,
   MAGIC_LINK_STALE: LINK_SPENT,
+  SIGN_IN_CODE_INVALID:
+    'That code is wrong or no longer works. Check the most recent email, or send a new code. A few wrong tries end a code.',
 };
 
 /** Shown when the sign-in link page is reached with no token waiting to be spent. */
@@ -54,6 +56,20 @@ export function signInLinkSentCopy(signupOpen: boolean): string {
   return signupOpen
     ? `We sent a sign-in link to that address. ${LINK_LIFETIME}`
     : `If that address can sign in here, we sent it a link. ${LINK_LIFETIME}`;
+}
+
+/** Shown when the code step is reached with no address to check a code for. */
+export const SIGN_IN_CODE_MISSING_COPY = 'This sign-in timed out. Ask for a new code.';
+
+/**
+ * What the code step says above its field, as neutral about the address as `signInLinkSentCopy`.
+ *
+ * @example
+ * signInCodeSentCopy('sam@example.com', false); // 'If sam@example.com can sign in here, we sent it a 6-digit code. ...'
+ */
+export function signInCodeSentCopy(email: string, signupOpen: boolean): string {
+  const sent = signupOpen ? `We sent a 6-digit code to ${email}.` : `If ${email} can sign in here, we sent it a 6-digit code.`;
+  return `${sent} It works for 10 minutes.`;
 }
 
 const ACCOUNT_SUSPENDED =
@@ -193,11 +209,11 @@ export function signInLinkRequestFailureShown(code: string): boolean {
  * signInLinkRequestErrorCopy('RATE_LIMITED', 600); // 'Too many attempts right now. Wait about 10 minutes, then try again.'
  */
 export function signInLinkRequestErrorCopy(code: string, retryAfterSeconds?: number): string {
-  if (code === 'missing') return 'Enter your email address to get a sign-in link.';
+  if (code === 'missing') return 'Enter your email address to get a sign-in link or code.';
   if (code === 'AUTH_METHOD_DISABLED') return METHOD_OFF;
   if (isThrottle(code)) return throttleCopy(code, retryAfterSeconds);
   return (
-    'Could not send a sign-in link right now. This is not a problem with your account. Try again later, ' +
+    'Could not send a sign-in email right now. This is not a problem with your account. Try again later, ' +
     'and if it keeps happening, contact the business that runs this account.'
   );
 }

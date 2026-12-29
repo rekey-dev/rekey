@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { StatusBadge } from '@/components/status-badge';
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { getPortalConfig } from '@/lib/config';
@@ -7,12 +8,14 @@ import { redirectWhileTwoFactorOutstanding } from '@/lib/two-factor';
 import { checkoutLocale } from '@/lib/checkout-format';
 import { PORTAL_TIME_ZONE, formatDate } from '@/lib/format';
 import { licenses } from '@/lib/account-usage';
-import { LICENSE_KEY_SHOWN_ONCE, licenseKindWord, licenseStatusWord } from '@/lib/account-usage-copy';
+import { LICENSE_KEY_SHOWN_ONCE_HERE, licenseKindWord } from '@/lib/account-usage-copy';
 import { machinesOfLiveLicenses } from '@/lib/license-machines';
 import { MACHINE_REMOVED, licenseMachineErrorCopy } from '@/lib/license-machines-copy';
 import { Banner } from '@/components/banner';
 import { Card } from '@/components/card';
 import { LicenseMachines } from '@/components/license-machines';
+import { LicenseKeyReplacement } from '@/components/license-key-replacement';
+import { replaceLicenseKeyAction, showLicenseKeyAction } from '@/lib/license-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,9 +75,14 @@ export default async function LicensesPage({
               {items.map((license) => {
                 const plan = license.planId ? names.get(license.planId) : undefined;
                 const details = [
-                  licenseKindWord(license.kind),
-                  license.seatsAllowed !== null ? `${license.seatsAllowed} ${license.seatsAllowed === 1 ? 'seat' : 'seats'}` : null,
+                  license.seatsAllowed !== null
+                    ? `For ${license.seatsAllowed} ${license.seatsAllowed === 1 ? 'computer' : 'computers'}`
+                    : licenseKindWord(license.kind),
                   license.expiresAt ? `${license.status === 'EXPIRED' ? 'Expired' : 'Expires'} ${dateOf(license.expiresAt)}` : null,
+                  license.updatesUntil
+                    ? `New versions ${Date.parse(license.updatesUntil) < Date.now() ? 'were included' : 'are included'} until ${dateOf(license.updatesUntil)}`
+                    : null,
+                  license.subscriptionEnded ? 'Your subscription has ended. Subscribe again and this key works again' : null,
                   `Issued ${dateOf(license.createdAt)}`,
                 ].filter(Boolean);
                 return (
@@ -88,7 +96,7 @@ export default async function LicensesPage({
                           <span className="sr-only"> (only the start of the key is shown)</span>
                         </span>
                       </div>
-                      <span className="flex-none rounded-full bg-[var(--color-surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--color-fg)]">{licenseStatusWord(license.status)}</span>
+                      <span className="flex-none"><StatusBadge status={license.subscriptionEnded ? 'EXPIRED' : license.status} /></span>
                     </div>
                     <p className="text-xs text-[var(--color-muted-fg)]">{details.join(' · ')}</p>
                     <LicenseMachines
@@ -102,11 +110,18 @@ export default async function LicensesPage({
                       dateOf={dateOf}
                       returnTo="licenses"
                     />
+                    {license.status === 'ACTIVE' && canRemove(license) && (
+                      <LicenseKeyReplacement
+                        appName={appName}
+                        show={showLicenseKeyAction.bind(null, slug, license.id)}
+                        replace={replaceLicenseKeyAction.bind(null, slug, license.id)}
+                      />
+                    )}
                   </li>
                 );
               })}
             </ul>
-            <p className="border-t border-[var(--color-border)] pt-4 text-xs text-[var(--color-muted-fg)]">{LICENSE_KEY_SHOWN_ONCE}</p>
+            <p className="border-t border-[var(--color-border)] pt-4 text-xs text-[var(--color-muted-fg)]">{LICENSE_KEY_SHOWN_ONCE_HERE}</p>
           </div>
         )}
       </Card>

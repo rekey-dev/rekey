@@ -17,7 +17,7 @@ The built-in emails (password reset, email verification, magic link, organizatio
 
 Each email has an HTML part that works in dark mode and Outlook, and a plain-text part. To change one, open it in **Panel → your product → Emails → Templates**: the editor opens on the default with your branding applied, and saving stores your own copy. A saved copy is sent exactly as saved, so later changes to the defaults or to your branding do not reach it. **Revert to default** deletes your copy.
 
-Workspace invitations, unapplied-payment notices and operator sign-in emails come from Rekey itself and carry Rekey's name.
+Workspace invitations, unapplied-payment notices and operator sign-in emails come from Rekey itself and carry Rekey's name. They are sent through the server's own provider (`RESEND_DEFAULT_*`, or [`SMTP_DEFAULT_*`](deploy-single-server.md#email-for-the-people-who-run-rekey)), never through a product's.
 
 On Rekey Cloud workspaces still on the old Free plan the built-in emails end with a small "Secured by Rekey" line linking to rekey.dev. Paid workspaces and self-hosted installs never show it, and it is never added to a template you saved.
 
@@ -46,7 +46,15 @@ These are the `{{variables}}` a saved copy of each built-in email can use. Every
 | `email_change_requested` | `userEmail`, `newEmail`, `requestedAtIso`, `requestedAt` |
 | `email_change_address_taken` | `userEmail` |
 | `billing_payment_failed_reminder` | `userEmail`, `planName`, `amountDue`, `attempt`, `graceEndsAtIso`, `graceEndsAt`, `portalUrl` |
+| `license_ready` | `userEmail`, `planName`, `licenseKey`, `portalUrl` |
+| `signin_code` | `userEmail`, `code`, `expiresAtIso`, `expiresAt` |
+| `billing_trial_ending` | `userEmail`, `planName`, `trialEndsOn`, `whatHappens`, `portalUrl` |
+| `billing_subscription_canceled` | `userEmail`, `planName`, `accessEnds`, `portalUrl` |
+| `billing_refund_issued` | `userEmail`, `planName`, `amount`, `portalUrl` |
+| `billing_renewal_reminder` | `userEmail`, `planName`, `renewsOn`, `amount`, `portalUrl` |
 | `billing_unapplied_payment` | `amount`, `provider`, `providerPaymentId`, `endUserEmail`, `receivedAtIso`, `receivedAt` |
+| `billing_payment_disputed` | `status`, `amount`, `provider`, `providerDisputeId`, `providerPaymentId`, `endUserEmail`, `disputeReason`, `respondBy`, `nextStep` |
+| `webhook_endpoint_failing` | `productName`, `endpointUrl`, `failedCount`, `lastAnswer`, `webhooksUrl` |
 
 `organization_invitation` goes to the address an organization OWNER or ADMIN invites (`POST /api/v1/users/me/organizations/:id/invitations`, and again on resend). `roleName` is the role as people read it (`Admin` for the built-in `ADMIN`, a custom role's own name). `inviteUrl` is the `inviteUrl` the request named, else the app's `/accept-invitation` page on its App URL, else the hosted portal's `/invitation-link` (on the verified custom domain when there is one). With none of those, or past the recipient's auth-email cap, nothing is sent and the response's `emailSent` is false.
 

@@ -24,6 +24,7 @@ import { primeCorsOrigins, isRegisteredAppOrigin } from "./lib/cors-origins.js";
 
 import { env, corsAllowedOrigins } from "./config/env.js";
 import { healthRoutes } from "./routes/health.js";
+import { metricsRoutes } from "./routes/metrics.js";
 import { jwksRoutes } from "./routes/jwks.js";
 import { licenseFileKeysRoutes } from "./routes/license-file-keys.js";
 import { rekeyErrorHandler } from "./lib/error.js";
@@ -77,8 +78,14 @@ import {
 } from "./modules/webhooks/webhook.service.js";
 import { processDueDunningCases } from "./modules/billing/dunning.service.js";
 import { processTrialsEndingSoon } from "./modules/billing/trial-events.js";
+import { processYearlyRenewalReminders } from "./modules/billing/customer-billing-emails.js";
+import {
+  alertFailingWebhookEndpoints,
+  FAILING_ENDPOINT_SWEEP_INTERVAL_MS,
+} from "./modules/webhooks/failing-endpoint-alerts.js";
 import { runPruneSweep } from "./lib/prune-sweep.js";
 import { managedReleaseStorage } from "./modules/releases/managed-release-storage.js";
+import { letPanelUploadToManagedStorage } from "./modules/releases/release-upload-cors.js";
 import {
   RELEASE_STORAGE_SWEEP_INTERVAL_MS,
   runReleaseStorageSweep,
@@ -123,6 +130,10 @@ import {
   tenantInvitationAuthRoutes,
 } from "./modules/tenant-workspaces/index.js";
 import { tenantApplicationsRoutes, tenantSetupProgressRoutes } from "./modules/tenant-applications/index.js";
+import { tenantCustomersCsvRoutes } from "./modules/tenant-applications/customers-csv.routes.js";
+import { tenantPaymentsCsvRoutes } from "./modules/tenant-applications/payments-csv.routes.js";
+import { tenantSubscriptionsRoutes } from "./modules/tenant-applications/subscriptions.routes.js";
+import { tenantCustomerEmailRoutes } from "./modules/tenant-applications/customer-email.routes.js";
 import {
   oauthRoutes,
   oauthLinkRoutes,
@@ -139,6 +150,8 @@ import {
   licensesPublicRoutes,
   licensesSelfRoutes,
   tenantLicenseActivationRoutes,
+  tenantLicenseBatchRoutes,
+  tenantLicenseTrialRoutes,
 } from "./modules/licenses/index.js";
 import {
   releasesDownloadRoutes,
@@ -150,6 +163,7 @@ import {
   tenantReleaseVersionRoutes,
   tenantReleaseOverviewRoutes,
   tenantReleaseStorageLimitRoutes,
+  tenantReleaseStorageRoutes,
   tenantReleaseSigningKeyRoutes,
 } from "./modules/releases/index.js";
 import {
@@ -227,6 +241,7 @@ import { adminMetricsRoutes } from "./modules/admin-metrics/index.js";
 import { adminBillingOutboxRoutes } from "./modules/admin-metrics/billing-outbox.routes.js";
 import { adminDeploymentMetricsRoutes } from "./modules/admin-deployment-metrics/index.js";
 import { operatorInvitesRoutes } from "./modules/operator-invites/index.js";
+import { operatorResetLinksRoutes } from "./modules/operator-reset-links/index.js";
 import {
   tenantMcpRoutes,
   operatorMcpOAuthRoutes,
@@ -240,6 +255,7 @@ import { assertDefaultTenantLimitsValid } from "./lib/tenant-limits.js";
 import { shutdownBcryptPool } from "./lib/bcrypt-pool.js";
 import { profileSchemaPublicRoutes, profileSelfRoutes, profileServerRoutes } from "./modules/end-users/profile.routes.js";
 import { profileTenantRoutes } from "./modules/end-users/profile-tenant.routes.js";
+import { selfExportRoutes } from "./modules/end-users/self-export.routes.js";
 import { insightsTenantRoutes } from "./modules/end-users/insights.routes.js";
 import { applicationSettingsRoutes } from "./modules/analytics/settings.routes.js";
 import { analyticsTenantRoutes } from "./modules/analytics/analytics.routes.js";
@@ -1014,6 +1030,7 @@ export async function buildApp(
     // Resolved before the timer exists: a half-set RELEASE_STORAGE_* group
     // stops the boot here instead of failing the first upload.
     managedReleaseStorage();
+    letPanelUploadToManagedStorage(app.log).catch((err: unknown) => app.log.warn({ err }, "managed release storage check failed"));
     let releaseStorageSweepRunning = false;
     const releaseStorageTimer = setInterval(() => {
       if (releaseStorageSweepRunning) return;
@@ -1056,6 +1073,13 @@ export async function buildApp(
     }, WEBHOOK_RETRY_POLL_INTERVAL_MS);
     webhookRetryTimer.unref();
 
+    const failingEndpointTimer = setInterval(() => {
+      void alertFailingWebhookEndpoints(getRedis(), app.log).catch((err) =>
+        app.log.warn({ err }, "failing webhook endpoint sweep failed"),
+      );
+    }, FAILING_ENDPOINT_SWEEP_INTERVAL_MS);
+    failingEndpointTimer.unref();
+
     // Dunning scheduler, advances OPEN DunningCases whose nextActionAt has
     // passed (day-3/7 reminder emails, day-14 exhaustion). Per-case atomic
     // claims inside processDueDunningCases make multiple replicas safe; 10
@@ -1077,6 +1101,13 @@ export async function buildApp(
       );
     }, DUNNING_POLL_INTERVAL_MS);
     trialTimer.unref();
+
+    const renewalTimer = setInterval(() => {
+      void processYearlyRenewalReminders(100, app.log).catch((err) =>
+        app.log.warn({ err }, "yearly renewal reminder sweep failed"),
+      );
+    }, DUNNING_POLL_INTERVAL_MS);
+    renewalTimer.unref();
 
     // BullMQ webhook-delivery worker, REQUIRED outside test. Installs the
     // Redis-backed scheduler so delayed retries survive a crash and distribute
@@ -1115,6 +1146,7 @@ export async function buildApp(
       clearInterval(releaseStorageTimer);
       if (rollupTimer) clearInterval(rollupTimer);
       clearInterval(webhookRetryTimer);
+      clearInterval(failingEndpointTimer);
       clearInterval(dunningTimer);
       clearInterval(trialTimer);
       clearInterval(billingOutboxTimer);
@@ -1128,6 +1160,7 @@ export async function buildApp(
   await registerSwagger(app);
 
   await app.register(healthRoutes);
+  await app.register(metricsRoutes);
   // Deployment JWKS (RS256 public keys for end-user access tokens). Root-level
   // well-known path, public, no auth, serves public key material only.
   await app.register(jwksRoutes);
@@ -1144,6 +1177,8 @@ export async function buildApp(
   await app.register(oauthLinkRoutes, { prefix: "/api/v1/auth/oauth" });
   await app.register(oauthProviderListRoutes, { prefix: "/api/v1/auth/oauth" });
   await app.register(usersMeRoutes, { prefix: "/api/v1/users/me" });
+  // The end-user's own copy of their data.
+  await app.register(selfExportRoutes, { prefix: "/api/v1/users/me" });
   // The end-user's own devices (docs/devices.md), same credential tier as
   // /users/me: publishable key + user JWT.
   await app.register(devicesUserRoutes, { prefix: "/api/v1/users/me/devices" });
@@ -1300,6 +1335,18 @@ export async function buildApp(
   await app.register(tenantListMembersRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
+  await app.register(tenantCustomersCsvRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantPaymentsCsvRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantSubscriptionsRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantCustomerEmailRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
   await app.register(tenantAppDataRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
@@ -1333,6 +1380,12 @@ export async function buildApp(
   await app.register(tenantLicenseActivationRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
+  await app.register(tenantLicenseTrialRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantLicenseBatchRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
   await app.register(tenantReleaseRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
@@ -1340,6 +1393,9 @@ export async function buildApp(
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(tenantReleaseStorageLimitRoutes, {
+    prefix: "/api/v1/tenant/applications",
+  });
+  await app.register(tenantReleaseStorageRoutes, {
     prefix: "/api/v1/tenant/applications",
   });
   await app.register(tenantReleaseSigningKeyRoutes, {
@@ -1409,6 +1465,11 @@ export async function buildApp(
   // registration when OPERATOR_SIGNUP_MODE='invite'. Gated by SUPER_ADMIN_KEY.
   await app.register(operatorInvitesRoutes, {
     prefix: "/api/v1/admin/operator-invites",
+  });
+  // Password-reset links for operators, for a server that cannot send email.
+  // Gated by SUPER_ADMIN_KEY.
+  await app.register(operatorResetLinksRoutes, {
+    prefix: "/api/v1/admin/operators",
   });
   // Read-only lists and totals across workspaces. GET-only; gated by
   // SUPER_ADMIN_KEY.

@@ -189,6 +189,8 @@ function commonFields(plan: PlanWithDefaultPrice, price: ResolvedPriceDto | null
     licenseKind: plan.licenseKind,
     licenseSeatsAllowed: plan.licenseSeatsAllowed,
     licenseDurationDays: plan.licenseDurationDays,
+    licenseUpdateDays: plan.licenseUpdateDays,
+    licenseTrialDays: plan.licenseTrialDays,
     meterSlug: plan.meterSlug,
     creditsAmount: plan.creditsAmount,
     requiresPlan: plan.requiresPlanId === null ? null : (slugs.get(plan.requiresPlanId) ?? null),

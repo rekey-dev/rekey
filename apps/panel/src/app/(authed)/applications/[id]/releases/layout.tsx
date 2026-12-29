@@ -14,7 +14,7 @@ export default async function ReleasesLayout({
   return (
     <div className="space-y-5">
       <PageHeader level={2} title="Releases" description={RELEASES_DESCRIPTION} action={
-          <Link href={`/applications/${id}/release-setup`} className="text-sm text-[var(--color-primary)] hover:underline">
+          <Link href={`/applications/${id}/release-setup`} className="text-sm text-[var(--color-primary)] underline underline-offset-2">
             Setup
           </Link>
         } />

@@ -167,6 +167,7 @@ const PROBES: Probe[] = [
   { subResource: 'profile-schema', method: 'GET', suffix: '/profile-schema' },
   { subResource: 'profile-schema', method: 'PUT', suffix: '/profile-schema', payload: { fields: [] } },
   { subResource: 'end-users', method: 'PATCH', suffix: '/end-users/some-user/profile', payload: {} },
+  { subResource: 'end-users', method: 'POST', suffix: '/end-users/some-user/email', payload: { email: 'probe@example.com', reason: 'probe' } },
   { subResource: 'end-users', method: 'POST', suffix: '/end-users/some-user/onboarding/complete' },
   { subResource: 'end-users', method: 'POST', suffix: '/end-users/some-user/onboarding/skip' },
   { subResource: 'end-users', method: 'GET', suffix: '/end-users/some-user/insights' },
@@ -247,6 +248,10 @@ const PROBES: Probe[] = [
   { subResource: 'app-data', method: 'PATCH', suffix: '/app-data/collections/probe_notes', payload: { description: 'Probe' } },
   { subResource: 'app-data', method: 'DELETE', suffix: '/app-data/collections/probe_notes' },
   { subResource: 'licenses', method: 'GET', suffix: '/licenses' },
+  { subResource: 'license-trials', method: 'GET', suffix: '/license-trials' },
+  // Listing a server here lets tokens be issued for it under another workspace's product.
+  { subResource: 'mcp-resources', method: 'GET', suffix: '/mcp-resources' },
+  { subResource: 'mcp-resources', method: 'PUT', suffix: '/mcp-resources', payload: { resources: [] } },
   { subResource: 'releases', method: 'GET', suffix: '/releases' },
   { subResource: 'releases', method: 'DELETE', suffix: '/releases/probe-release' },
   // Download access decides whether another workspace's installers are public.
@@ -254,6 +259,7 @@ const PROBES: Probe[] = [
   // Storage use and the public manifest addresses of another workspace's product.
   { subResource: 'release-overview', method: 'GET', suffix: '/release-overview' },
   // Lowering another workspace's limit would stop its uploads.
+  { subResource: 'release-storage', method: 'POST', suffix: '/release-storage/check-uploads', payload: {} },
   { subResource: 'release-storage-limit', method: 'PUT', suffix: '/release-storage-limit', payload: { maxBytes: null } },
   // An upload address writes into the storage another workspace pays for.
   {
@@ -290,6 +296,7 @@ const PROBES: Probe[] = [
   { subResource: 'organization-roles', method: 'GET', suffix: '/organization-roles' },
   { subResource: 'organizations', method: 'GET', suffix: '/organizations' },
   { subResource: 'payments', method: 'GET', suffix: '/payments' },
+  { subResource: 'subscriptions', method: 'GET', suffix: '/subscriptions' },
   { subResource: 'plans', method: 'GET', suffix: '/plans' },
   { subResource: 'plans', method: 'GET', suffix: '/plans/probe-plan/entitlements' },
   { subResource: 'portal', method: 'PATCH', suffix: '/portal', payload: {} },

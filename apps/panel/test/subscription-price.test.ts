@@ -27,6 +27,13 @@ describe('subscriptionPriceLabel', () => {
     expect(subscriptionPriceLabel({ price: null, plan: { interval: 'MONTH' } })).toBe('No price recorded');
   });
 
+  it('says a licence or a credit pack is paid for once, whatever interval its plan row carries', () => {
+    const price = { amount: 7900, currency: 'USD' };
+    expect(subscriptionPriceLabel({ price, plan: { kind: 'LICENSE', interval: 'MONTH' } })).toBe('$79.00 once');
+    expect(subscriptionPriceLabel({ price, plan: { kind: 'CREDIT', interval: 'MONTH' } })).toBe('$79.00 once');
+    expect(subscriptionPriceLabel({ price, plan: { kind: 'SUBSCRIPTION', interval: 'MONTH' } })).toBe('$79.00 / month');
+  });
+
   it('leaves the interval off a one-off plan', () => {
     expect(subscriptionPriceLabel({ price: { amount: 4900, currency: 'USD' }, plan: { interval: null } })).toBe(
       '$49.00',

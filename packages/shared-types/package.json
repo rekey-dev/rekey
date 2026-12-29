@@ -1,6 +1,6 @@
 {
   "name": "@rekey.dev/shared-types",
-  "version": "3.0.1",
+  "version": "4.0.0-rc.1",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
@@ -39,6 +39,11 @@
       "types": "./dist/profile-limits.d.ts",
       "import": "./dist/profile-limits.js",
       "default": "./dist/profile-limits.js"
+    },
+    "./resource-uri": {
+      "types": "./dist/resource-uri.d.ts",
+      "import": "./dist/resource-uri.js",
+      "default": "./dist/resource-uri.js"
     },
     "./currency": {
       "types": "./dist/currency/index.d.ts",

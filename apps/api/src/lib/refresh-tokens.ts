@@ -45,10 +45,11 @@ export interface IssueRefreshTokenOptions {
   /** Inbound IP at issue time. Surfaced by /me/sessions. */
   ip?: string | null;
   /**
-   * Surface: "session" (default, SDK), "mcp" (per-app OAuth token endpoint) or
-   * "portal" (hosted portal session that holds no device slot).
+   * Surface: "session" (default, SDK), "mcp" (per-app OAuth token endpoint), or
+   * "portal" / "website" (a session of the hosted portal or of a listed
+   * website, which holds no device slot).
    */
-  kind?: 'session' | 'mcp' | 'portal';
+  kind?: 'session' | 'mcp' | 'portal' | 'website';
   /** For `kind: 'mcp'`, the OAuth client_id the token is bound to. */
   clientId?: string | null;
   /**
@@ -228,6 +229,7 @@ export async function rotateRefreshToken(
         // The MCP organization binding is part of the grant, like `scope`:
         // a rotation re-issues the same grant and cannot drop or change it.
         grantOrganizationId: presented.grantOrganizationId,
+        resource: presented.resource,
         // And the device: a rotation is the same session on the same machine.
         // The refresh handler is what refuses a rotation presented from a
         // different fingerprint; here the binding is simply preserved.

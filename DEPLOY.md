@@ -7,6 +7,10 @@ are bundled in the compose.
 On Render instead? `render.yaml` is a Blueprint for the same three apps on
 Render Postgres and Key Value: see [docs/deploy-render.md](docs/deploy-render.md).
 
+On one plain server, AWS or Azure, with no Dokploy? [docs/deploy-single-server.md](docs/deploy-single-server.md)
+runs this same compose file behind its own Traefik. On Railway:
+[docs/deploy-railway.md](docs/deploy-railway.md).
+
 The examples below use `api.example.com` / `panel.example.com` /
 `portal.example.com`. Substitute your own throughout — nothing in the compose
 file has a default hostname, and it will refuse to run until you set all three.
@@ -125,12 +129,17 @@ buckets, makes only the manifest bucket public-read, creates the API's own key
 (the administrator account never leaves the stack), and expires abandoned
 uploads under `incoming/` after two days. MinIO clears unfinished multipart
 uploads itself, and accepts browser uploads from `PANEL_URL` only. Installers live in the
-`rekey_release_storage` volume: back it up with the database.
+`rekey_release_storage` volume: back it up with the database, as described in
+[Backup, restore](#backup-restore-and-getting-your-data-out).
 
 ## 3. Deploy + migrate
 - **Deploy.** Migrations run automatically — the `api` container runs
   `prisma migrate deploy` on start (idempotent), so a fresh database is migrated
   on first boot. No manual step needed for a **new** deployment.
+- **Take a backup before every upgrade**
+  ([how](#backup-restore-and-getting-your-data-out)). Some migrations remove
+  columns, and the backup is the only way back. `deploy/vm/install.sh` takes
+  one for you; no other way of deploying does.
 - ⚠️ **Upgrading an existing deployment is different.** Because migrations
   self-apply on container start, a migration that needs an operator decision
   will have already run by the time you notice. Read
@@ -171,6 +180,9 @@ uploads itself, and accepts browser uploads from `PANEL_URL` only. Installers li
   `openssl rand -hex 32`. See [Customer portal](#customer-portal-portalexamplecom).
 
 ## 4. Verify
+- `https://api.example.com/health` → 200 with `"db":"ok","redis":"ok"`. Point an
+  uptime monitor at it: [docs/monitoring.md](docs/monitoring.md) says what each
+  health endpoint means and what they do not cover.
 - `https://api.example.com/docs` → Swagger.
 - `https://panel.example.com` → panel login.
 - `https://portal.example.com/<slug>` → customer portal for an opted-in
@@ -180,6 +192,18 @@ uploads itself, and accepts browser uploads from `PANEL_URL` only. Installers li
   (`PUBLIC_WEBHOOK_BASE_URL` derives from `API_HOST`). Check this before you
   connect a live Stripe account — it is the URL your payment notifications go
   to, and it is the one setting where a wrong value is silently wrong.
+
+### Email to operators
+
+Set `SMTP_DEFAULT_HOST` and `SMTP_DEFAULT_FROM` (with `SMTP_DEFAULT_USER` and
+`SMTP_DEFAULT_PASSWORD` if the server needs a login) so the panel can send
+password resets, team invitations and alerts. They never carry a product's mail
+to its customers. `RESEND_DEFAULT_API_KEY` and `RESEND_DEFAULT_FROM` take
+precedence, and those do carry the mail of every product without its own
+provider. The API refuses to start on half a configuration. Once either is set,
+an operator who has not confirmed their email address must do so before creating
+API keys or other credentials. Without email, a super-admin can create a
+password-reset link: [Locked out, with no email](docs/deploy-single-server.md#locked-out-with-no-email).
 
 ## 5. Close the doors first boot had to leave open
 
@@ -236,6 +260,9 @@ list naming it would admit them all; rather than do that, a configured
 allowlist refuses every such request with `403 ADMIN_IP_UNVERIFIABLE` and the
 API says so once at boot. Set the proxy secret, or clear the allowlist. See
 [docs/rate-limits.md](docs/rate-limits.md).
+
+If any of these secrets gets out, [docs/secrets-leaked.md](docs/secrets-leaked.md)
+says what each one protects and how to replace it.
 
 ## Session cookies and `Secure`
 
@@ -447,13 +474,16 @@ declares, so it just sits there unused until you clean it up.
 
 ## Backup, restore, and getting your data out
 
-Everything that matters is in Postgres. Redis holds queue state, rate-limit
-counters and lockouts — all TTL'd or reconstructible, none of it a system of
-record — so a backup plan is a Postgres backup plan.
+Everything that matters is in Postgres, plus the `rekey_release_storage` volume
+if you turned on the bundled [installer storage](#installer-storage-optional).
+Redis holds queue state, rate-limit counters and lockouts, all of which expire
+or can be rebuilt, so it needs no backup.
 
-The mechanics are below. How often you run them, how long you keep them, and
-how fast you need to be back are yours to decide; this page does not pretend to
-have decided them for you.
+**On the [single-server install](docs/deploy-single-server.md#backups) this is
+done for you:** `deploy/vm/backup.sh` runs nightly and before each upgrade, and
+`deploy/vm/restore.sh` puts an archive back. The commands below do the same by
+hand, for a stack deployed another way. How often you run them and how long you
+keep the results are yours to decide.
 
 Every command in this section assumes the **bundled** `postgres` service from
 `docker-compose.prod.yml`. If you pointed `DATABASE_URL` at a managed database
@@ -495,35 +525,74 @@ recovery path.
 Verify what you captured before you need it:
 
 ```bash
-pg_restore --list rekey-2026-08-01.dump | head
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  pg_restore --list < rekey-2026-08-01.dump | head
+```
+
+With the bundled installer storage on, copy its volume straight after the dump.
+Compose puts the project name in front of the volume's name, so look it up
+first:
+
+```bash
+docker volume ls -q --filter label=com.docker.compose.volume=rekey_release_storage
+docker run --rm -v <that name>:/data:ro postgres:16-alpine \
+  tar -C /data -cf - . > rekey-installers-$(date +%F).tar
 ```
 
 ### Restore
 
-Into a fresh, empty database:
+An archive from `deploy/vm/backup.sh` goes back with `deploy/vm/restore.sh`
+([how](docs/deploy-single-server.md#restore)). It holds the same `-Fc` dump, as
+`rekey.dump`, so `tar -xf <archive> rekey.dump` gives you a file for the steps
+below.
+
+By hand, load the dump into a new database and swap it in once it has loaded,
+so a failure part way leaves the current one alone:
 
 ```bash
 # 1. Stop the API so nothing writes during the restore.
 docker compose -f docker-compose.prod.yml stop api
 
-# 2. Recreate the database.
+# 2. Load the dump into a new database.
 docker compose -f docker-compose.prod.yml exec -T postgres \
-  psql -U rekey -d postgres -c 'DROP DATABASE IF EXISTS rekey;'
+  psql -U rekey -d postgres -c 'CREATE DATABASE rekey_restoring OWNER rekey;'
 docker compose -f docker-compose.prod.yml exec -T postgres \
-  psql -U rekey -d postgres -c 'CREATE DATABASE rekey OWNER rekey;'
+  pg_restore -U rekey -d rekey_restoring --no-owner --exit-on-error < rekey-2026-08-01.dump
+# (plain SQL dump: psql -v ON_ERROR_STOP=1 -U rekey -d rekey_restoring < rekey-2026-08-01.sql)
 
-# 3. Load the dump.
+# 3. Swap it in. The old database is kept as rekey_before_restore.
 docker compose -f docker-compose.prod.yml exec -T postgres \
-  pg_restore -U rekey -d rekey --no-owner < rekey-2026-08-01.dump
-# (plain SQL dump: psql -U rekey -d rekey < rekey-2026-08-01.sql)
+  psql -v ON_ERROR_STOP=1 -U rekey -d postgres \
+  -c 'ALTER DATABASE rekey RENAME TO rekey_before_restore;' \
+  -c 'ALTER DATABASE rekey_restoring RENAME TO rekey;'
 
 # 4. Start the API. `prisma migrate deploy` runs on boot and is a no-op when
 #    the dump already carries the current schema.
-docker compose -f docker-compose.prod.yml up -d api
+docker compose -f docker-compose.prod.yml up -d --no-build --no-deps api
 ```
 
-Put `ENCRYPTION_KEY` back to the value that was in force when the dump was
-taken, or the credentials restored with it will not decrypt.
+Step 3 fails while anything else is connected to the database, for example an
+open `psql`; close it and run the step again. Once you are happy with the
+result, remove the old database with
+`docker compose -f docker-compose.prod.yml exec -T postgres dropdb -U rekey rekey_before_restore`.
+
+Restore a dump with the Rekey version that made it, or a newer one. An older
+version cannot use a newer database.
+
+Installers copied with the command above go back into the emptied volume, with
+the storage service stopped:
+
+```bash
+docker compose -f docker-compose.prod.yml stop release-storage
+docker run --rm -i -v <volume name>:/data postgres:16-alpine \
+  sh -c 'find /data -mindepth 1 -delete && tar -xf - -C /data' < rekey-installers-2026-08-01.tar
+docker compose -f docker-compose.prod.yml start release-storage
+```
+
+The credentials in a dump only decrypt with the `ENCRYPTION_KEY` that was in
+force when it was taken. If you have replaced the key since, set the old one as
+`ENCRYPTION_KEY_PREVIOUS` and
+[re-encrypt](docs/secrets-leaked.md#encryption_key) after restoring.
 
 Practise this against a scratch database. A restore you have never run is a
 hypothesis.

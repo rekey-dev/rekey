@@ -5,7 +5,6 @@ import { getPortalUser } from '@/lib/session';
 import { isSessionRefusal } from '@/lib/devices';
 import {
   authorizeCall,
-  describeScopes,
   redirectDestination,
   shownClientName,
   NEEDS_DEVICE_SESSION,
@@ -18,6 +17,7 @@ import {
   cancelAuthorizationAction,
   switchAccountAction,
 } from '@/lib/authorize-actions';
+import { ActForChoice, ConsentScope } from '@/components/consent-details';
 import { Banner } from '@/components/banner';
 import { SubmitButton } from '@/components/submit-button';
 
@@ -104,13 +104,15 @@ export default async function AuthorizeConsentPage({
   const request = preview.data;
   const client = shownClientName(request.client_name);
   const destination = redirectDestination(request.redirect_uri);
-  const scopes = describeScopes(request.scope);
+  const resource = request.resource ?? null;
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const clientLabel = client ?? 'An app that gave no name';
 
   return (
     <div className="mx-auto max-w-md space-y-5 pt-10">
-      <h1 className="portal-title">Allow access to your {appName} account?</h1>
+      <h1 className="portal-title">
+        {resource ? `Let this app use ${resource.name} as you?` : `Allow access to your ${appName} account?`}
+      </h1>
 
       {error && <Banner tone="error">{authorizeErrorCopy(error)}</Banner>}
 
@@ -132,26 +134,7 @@ export default async function AuthorizeConsentPage({
             <dd className="text-[var(--color-muted-fg)]">That address opens an app installed on this device.</dd>
           )}
         </div>
-        <div className="space-y-1">
-          <dt className="font-medium text-[var(--color-fg)]">If you allow it, the app can</dt>
-          <dd>
-            <ul className="list-disc space-y-1 pl-5 text-[var(--color-fg)]">
-              {scopes.map((s) => (
-                <li key={s.scope}>
-                  {s.words ?? (
-                    <>
-                      Use the permission <code className="font-mono">{s.scope}</code>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </dd>
-        </div>
-        <div className="space-y-1">
-          <dt className="font-medium text-[var(--color-fg)]">Signed in as</dt>
-          <dd className="break-all text-[var(--color-fg)]">{request.account.email}</dd>
-        </div>
+        <ConsentScope request={request} appName={appName} />
       </dl>
 
       <form action={switchAccountAction.bind(null, slug, id)}>
@@ -167,20 +150,7 @@ export default async function AuthorizeConsentPage({
 
       <div className="flex gap-3">
         <form action={allowAuthorizationAction.bind(null, slug, id, client)} className="flex-1 space-y-3">
-          {request.organizations.length > 0 && (
-            <fieldset className="space-y-2">
-              <legend className="portal-label">Act for</legend>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="radio" name="organization" value="personal" defaultChecked /> Your personal account
-              </label>
-              {request.organizations.map((o) => (
-                <label key={o.id} className="flex items-center gap-2 text-sm">
-                  <input type="radio" name="organization" value={o.id} /> {o.name}
-                  <span className="text-[var(--color-muted-fg)]">({o.role})</span>
-                </label>
-              ))}
-            </fieldset>
-          )}
+          <ActForChoice organizations={request.organizations} />
           <SubmitButton pendingLabel="Allowing…" className="w-full">
             Allow
           </SubmitButton>

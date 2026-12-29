@@ -16,10 +16,11 @@ import {
 import { twoFactorSetUpPath } from './two-factor-redirect';
 import { afterSignInPath } from './sign-in-return';
 
-/** A session, the MFA step, or required two-factor setup. */
+/** A session, the MFA step, or required two-factor setup. `destination` replaces the remembered page. */
 export async function completeSignIn(
   slug: string,
   out: Awaited<ReturnType<RekeyBrowserClient['signIn']>>,
+  destination?: string,
 ): Promise<never> {
   await clearSignInEmail(slug);
   if (out.mfaRequired) {
@@ -29,7 +30,7 @@ export async function completeSignIn(
   await setSession(slug, out.accessToken, out.refreshToken, out);
   // Required setup reads the remembered page itself, for its own continue link.
   if (out.mfaEnrollmentRequired) redirect(twoFactorSetUpPath(slug));
-  redirect(await takeSignInDestination(slug));
+  redirect(destination ?? (await takeSignInDestination(slug)));
 }
 
 export async function takeSignInDestination(slug: string): Promise<string> {

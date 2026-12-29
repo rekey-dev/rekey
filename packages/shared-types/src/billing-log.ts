@@ -86,6 +86,8 @@ export const BillingLogEntrySchema = z.discriminatedUnion('type', [
   entrySchema('payment.unapplied_resolved'),
   entrySchema('subscription.activated'),
   entrySchema('subscription.canceled'),
+  entrySchema('subscription.resumed'),
+  entrySchema('subscription.plan_changed'),
   entrySchema('subscription.granted'),
   entrySchema('subscription.imported'),
   entrySchema('subscription.priced'),

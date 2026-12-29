@@ -118,7 +118,7 @@ export default async function WorkspaceReleasesPage({
                       ) : (
                         <span role="status">
                           Could not be loaded.{' '}
-                          <Link href={`/releases?offset=${offset}`} className="text-[var(--color-primary)] hover:underline">
+                          <Link href={`/releases?offset=${offset}`} className="text-[var(--color-primary)] underline underline-offset-2">
                             Try again
                           </Link>
                         </span>
@@ -181,7 +181,7 @@ export default async function WorkspaceReleasesPage({
                     )}
                   </TD>
                   <TD align="right">
-                    <Link href={`/applications/${app.id}/releases`} className="text-xs text-[var(--color-primary)] hover:underline">
+                    <Link href={`/applications/${app.id}/releases`} className="text-xs text-[var(--color-primary)] underline underline-offset-2">
                       Open releases
                     </Link>
                   </TD>

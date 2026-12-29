@@ -18,7 +18,9 @@ That enables zero-latency session checks anywhere that can hold a public key: AP
 }
 ```
 
-Scope: **end-user access tokens only.** Refresh tokens (opaque, hash-at-rest), MFA-challenge tokens, MCP tokens, and operator-session tokens are unchanged and stay HS256/opaque regardless of this setting.
+Scope: **end-user access tokens only.** Refresh tokens (opaque, hash-at-rest), MFA-challenge tokens, tokens for the hosted MCP tools, and operator-session tokens are unchanged and stay HS256/opaque regardless of this setting.
+
+The same keys always sign two other tokens, whatever this setting says: OpenID Connect ID Tokens ([oidc-provider.md](oidc-provider.md)) and access tokens for an MCP server of your own ([mcp.md](mcp.md#what-a-token-for-your-server-carries)). Neither is a session. They carry no `applicationId` and no `typ` of `eu_access`, so the checks below refuse them.
 
 ## Enabling RS256 per Application
 
@@ -65,7 +67,7 @@ Access tokens live `END_USER_ACCESS_TOKEN_TTL_SECONDS` (15 minutes by default), 
 
 - **Default:** on first boot (or first use) the API generates a 2048-bit RSA keypair and persists it in the `signing_keys` table — private half AES-256-GCM encrypted with `ENCRYPTION_KEY`, public half served in the JWKS. `kid` is the RFC 7638 JWK thumbprint.
 - **Bring your own key:** set `JWT_RS256_PRIVATE_KEY` (PEM; literal `\n` accepted). It becomes the active signer and nothing is persisted. Useful when the key must live in a secret manager rather than the DB.
-- **Rotation story:** the table supports N keys with one active (newest row with `rotated_at IS NULL` signs; everything still in the table is published). To rotate: insert a new key row, stamp `rotated_at` on the old one. The old `kid` **stays in the JWKS** so tokens signed just before the rotation keep verifying through their 15-minute lifetime; delete the row once that window has safely passed. Verifiers polling on the 5-minute cache pick the new key up automatically. (A panel/CLI rotation surface is a follow-up; v1 rotation is an operator SQL/console action.)
+- **Rotation story:** the table supports N keys with one active (newest row with `rotated_at IS NULL` signs; everything still in the table is published). To rotate: insert a new key row, stamp `rotated_at` on the old one. The old `kid` **stays in the JWKS** so tokens signed just before the rotation keep verifying through their lifetime (15 minutes for sessions by default, an hour for tokens of your own MCP servers); delete the row once that window has safely passed. Verifiers polling on the 5-minute cache pick the new key up automatically. (A panel/CLI rotation surface is a follow-up; v1 rotation is an operator SQL/console action.)
 
 ## Threat model notes
 

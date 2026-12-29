@@ -273,6 +273,7 @@ function disputeTookMoney(dispute: Json, base: Base, ctx: TranslateCtx): DomainB
       description: null,
       providerRefundId: `dispute:${disputeId}`,
       chargeback: true,
+      disputeLost: true,
     },
   ];
 }

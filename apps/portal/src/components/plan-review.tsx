@@ -48,11 +48,25 @@ function refusalFollowUp(fullPrice: string): string {
   return `You can continue without the code and pay ${fullPrice}.`;
 }
 
+/**
+ * @example
+ * codeLasts({ duration: 'repeating', durationMonths: 6 }); // 'This code comes off your payments for 6 months.'
+ */
+export function codeLasts(coupon: { duration?: string; durationMonths?: number | null }): string {
+  if (coupon.duration === 'forever') return 'This code comes off every payment.';
+  if (coupon.duration === 'repeating') {
+    return `This code comes off your payments for ${coupon.durationMonths === 1 ? '1 month' : `${coupon.durationMonths ?? 0} months`}.`;
+  }
+  return 'This code comes off the first payment. After that you pay the full price.';
+}
+
 function CouponResult({
   coupon,
   fullPrice,
   reviewPath,
+  recurring,
 }: {
+  recurring: boolean;
   coupon: CouponQuote | null;
   fullPrice: string;
   reviewPath: string;
@@ -81,6 +95,7 @@ function CouponResult({
           </dt>
           <dd>{quote.formatted.total}</dd>
         </div>
+        {recurring && <p className="text-xs text-[var(--color-muted-fg)]">{codeLasts(quote.coupon)}</p>}
       </dl>
     );
   }
@@ -186,7 +201,7 @@ export function PlanReview({
                 Apply
               </button>
             </form>
-            <CouponResult coupon={coupon} fullPrice={fullAmount} reviewPath={reviewPath} />
+            <CouponResult recurring={plan.kind === 'SUBSCRIPTION'} coupon={coupon} fullPrice={fullAmount} reviewPath={reviewPath} />
           </div>
         )}
 

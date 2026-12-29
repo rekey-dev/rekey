@@ -32,21 +32,20 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { organizationsService } from '../modules/organizations/organizations.service.js';
+import { organizationRolesService } from '../modules/organization-roles/organization-roles.service.js';
 import { requirePublishableOrSecretKey, requireScope } from '../middleware/api-key-auth.js';
 import { assertMfaEnrolledUnlessImpersonating, requireUserSession } from '../middleware/user-session.js';
 import { RekeyError } from '../lib/error.js';
 import { authService } from '../modules/auth/auth.service.js';
-import { mfaService } from '../modules/mfa/mfa.service.js';
 import { eraseEndUser } from '../modules/tenant-applications/end-user-erasure.service.js';
-import { assertStepUp } from '../lib/step-up.js';
 import { prisma } from '../lib/prisma.js';
 import { recordSecurityEvent, requestContext } from '../lib/security-events.js';
 import { refuseWhileImpersonating } from '../middleware/impersonation.js';
 import { authRateLimit } from '../lib/rate-limit.js';
 import { CREDENTIAL_BODY_LIMIT } from '../lib/body-limits.js';
 import { requestEmailChange } from '../modules/auth/email-change.js';
-import { assertEmailedCode, hasPasswordOrAuthenticator } from '../modules/auth/emailed-code.js';
-import { AuthConfigSchema } from '@rekey.dev/shared-types';
+import { assertAccountProof, type AccountProofFields } from '../modules/auth/account-proof.js';
+import { AuthConfigSchema, EmailChangeRequestSchema } from '@rekey.dev/shared-types';
 import { ok, errs, ref } from '../lib/openapi.js';
 import {
   ME_INCLUDED_PROPERTIES_SCHEMA,
@@ -371,7 +370,11 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
         tags: ['Public · Auth'],
         summary: "Ask to change the current end-user's email address",
         description:
-          'Mails a confirmation link to `newEmail` and a notice to the current address. Nothing changes ' +
+          'Mails a confirmation link to `newEmail` and a notice to the current address. A publishable ' +
+          '(browser) caller must prove the account first with `password`, or `code` when MFA is enrolled, ' +
+          'so a stolen token cannot move the account to an address its holder reads. An account with ' +
+          'neither proves it with `emailCode`, from POST /api/v1/auth/email-code { "purpose": "change_email" }. ' +
+          'A secret-key caller is the trusted gate and sends none of them. Nothing changes ' +
           'until the link is confirmed with POST /api/v1/auth/email-change/confirm, by a session of this ' +
           'account or with its current password. The answer is the same whether or not `newEmail` already ' +
           'has an account; when it does, that address is told so instead of getting a link, and the change ' +
@@ -389,6 +392,9 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             newEmail: { type: 'string', format: 'email', maxLength: 254 },
             confirmUrl: { type: 'string', maxLength: 2048 },
+            password: { type: 'string', maxLength: 1024 },
+            code: { type: 'string', maxLength: 64 },
+            emailCode: { type: 'string', maxLength: 16 },
           },
         },
         response: {
@@ -401,7 +407,10 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
               'EMAIL_CHANGE_SAME_ADDRESS: `newEmail` is already the address on the account; or ' +
               'EMAIL_CHANGE_URL_REQUIRED: no `confirmUrl` and no app URL or hosted portal to link to; or ' +
               'AUTH_URL_INVALID / AUTH_URL_NOT_ALLOWED: `confirmUrl` is not an http(s) URL on a registered origin.',
-            401: USERS_ME_ERRORS[401],
+            401:
+              `${USERS_ME_ERRORS[401]} Or STEP_UP_REQUIRED: a browser caller sent no valid \`password\` or \`code\`; or ` +
+              'EMAIL_CODE_REQUIRED: the account has no password and no MFA, and no `emailCode` came; or ' +
+              'EMAIL_CODE_INVALID: `emailCode` is wrong, used, expired or out of tries.',
             403:
               `${USERS_ME_ERRORS[403]} Or EMAIL_CHANGE_DOMAIN_NOT_ALLOWED: the application does not accept ` +
               "accounts at that address's domain; or IMPERSONATION_ACTION_FORBIDDEN: the token is an operator impersonation session.",
@@ -412,9 +421,15 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (req, reply) => {
-      const body = z
-        .object({ newEmail: z.string().email().max(254), confirmUrl: z.string().max(2048).optional() })
-        .parse(req.body);
+      const body = EmailChangeRequestSchema.parse(req.body);
+      if (req.authKind === 'publishable') {
+        await assertAccountProof({
+          endUserId: req.endUser!.id,
+          action: 'change your email address',
+          emailCodePurpose: 'change_email',
+          proof: body,
+        });
+      }
       const result = await requestEmailChange({
         application: req.application!,
         endUserId: req.endUser!.id,
@@ -489,7 +504,8 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
             410: 'END_USER_ERASED: the account was already erased.',
             409:
               'ACCOUNT_HAS_ACTIVE_SUBSCRIPTION: a subscription is still billing through a payment provider. ' +
-              'Cancel it first.',
+              'Cancel it first. ACCOUNT_OWNS_ORGANIZATION: the account is the only owner of an organization that ' +
+              'still has other members.',
           }),
         },
       },
@@ -516,28 +532,12 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
               : 'Delete the account from your backend with a secret key, or change Account deletion in the panel (Application, Auth).',
         });
       }
-      if (req.authKind === 'publishable' && !(await hasPasswordOrAuthenticator(endUserId))) {
-        // A mailbox is the only thing the session does not already prove.
-        const { emailCode } = req.body as { emailCode?: unknown };
-        if (typeof emailCode !== 'string' || emailCode === '') {
-          throw new RekeyError({
-            statusCode: 401,
-            code: 'EMAIL_CODE_REQUIRED',
-            message: 'This account has no password and no two-factor, so deleting it needs a code emailed to its address.',
-            fix: 'Ask for one with POST /api/v1/auth/email-code { "purpose": "delete_account" }, then send it here as `emailCode`.',
-          });
-        }
-        await assertEmailedCode(endUserId, 'delete_account', emailCode);
-      } else if (req.authKind === 'publishable') {
-        const proof = req.body as { password?: unknown; code?: unknown };
-        await assertStepUp({
+      if (req.authKind === 'publishable') {
+        await assertAccountProof({
           endUserId,
           action: 'delete your account',
-          proof: {
-            ...(typeof proof.password === 'string' && { password: proof.password }),
-            ...(typeof proof.code === 'string' && { code: proof.code }),
-          },
-          verifyMfaCode: (a) => mfaService.check(a),
+          emailCodePurpose: 'delete_account',
+          proof: req.body as AccountProofFields,
         });
       }
       const billing = await prisma.subscription.count({
@@ -557,6 +557,29 @@ export async function usersMeRoutes(app: FastifyInstance): Promise<void> {
           code: 'ACCOUNT_HAS_ACTIVE_SUBSCRIPTION',
           message: 'This account has a subscription that is still billing, so it cannot be deleted yet.',
           fix: 'Cancel the subscription first (POST /api/v1/billing/subscription/cancel, with `subscriptionId` from GET /api/v1/billing/subscriptions when there are several or one is paused), then delete the account.',
+        });
+      }
+      // Deleting the only owner of a team that still has people in it would leave them a team nobody can run.
+      const ownerNames = await organizationRolesService.ownerRoleNames(applicationId);
+      const owned = await prisma.organizationMembership.findMany({
+        where: { endUserId, role: { in: ownerNames }, organization: { applicationId } },
+        select: { organizationId: true, organization: { select: { name: true } } },
+      });
+      const stranded: string[] = [];
+      for (const membership of owned) {
+        const others = await prisma.organizationMembership.findMany({
+          where: { organizationId: membership.organizationId, endUserId: { not: endUserId }, endUser: { erasedAt: null } },
+          select: { role: true },
+        });
+        if (others.length > 0 && !others.some((m) => ownerNames.includes(m.role))) stranded.push(membership.organization.name);
+      }
+      if (stranded.length > 0) {
+        throw new RekeyError({
+          statusCode: 409,
+          code: 'ACCOUNT_OWNS_ORGANIZATION',
+          details: { organizations: stranded },
+          message: `This account is the only owner of ${stranded.join(', ')}, which still has other members.`,
+          fix: 'Make another member an owner first, or remove the other members, then delete the account.',
         });
       }
       const result = await eraseEndUser({ applicationId, endUserId, actor: { type: 'end_user', id: endUserId } });

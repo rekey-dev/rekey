@@ -42,7 +42,7 @@ export default async function RequestsPage({
     <div className="space-y-5">
       <div>
         <h2 className="text-base font-medium">Requests</h2>
-        <p className="text-sm text-neutral-600 dark:text-neutral-500 mt-1">
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
           Calls your server made to Rekey with this product&apos;s secret key, newest first. Useful
           when something in your own code is not working. Each row shows the method, route (without
           IDs or query), result and time taken. Only the most recent calls are kept, and a busy moment
@@ -65,7 +65,7 @@ export default async function RequestsPage({
           action={
             <Link
               href={`/applications/${id}/api-keys`}
-              className="text-sm font-medium text-[var(--color-primary)] hover:underline"
+              className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
             >
               View API keys →
             </Link>

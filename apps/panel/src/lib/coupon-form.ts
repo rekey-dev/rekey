@@ -193,6 +193,50 @@ export function readCouponTerms(discountType: DiscountType, formData: FormData):
   return { ok: true, terms: { amounts: amounts.sort((a, b) => a.currency.localeCompare(b.currency)) } };
 }
 
+export type CouponDuration = 'once' | 'repeating' | 'forever';
+
+/** What the duration choice of the coupon form offers, in the words of the form. */
+export const COUPON_DURATION_CHOICES: ReadonlyArray<{ value: CouponDuration; label: string }> = [
+  { value: 'once', label: 'The first payment' },
+  { value: 'repeating', label: 'Every payment for a number of months' },
+  { value: 'forever', label: 'Every payment' },
+];
+
+export type CouponDurationRead =
+  | { ok: true; duration: { duration?: CouponDuration; durationMonths?: number } }
+  | { ok: false; code: 'durationMonths' };
+
+/**
+ * How many payments a submitted coupon form takes the discount off. Empty
+ * when the form did not offer the choice.
+ *
+ * @example
+ * readCouponDuration(form({ duration: 'repeating', durationMonths: '6' }));
+ * // { ok: true, duration: { duration: 'repeating', durationMonths: 6 } }
+ */
+export function readCouponDuration(formData: FormData): CouponDurationRead {
+  const chosen = COUPON_DURATION_CHOICES.find((choice) => choice.value === formData.get('duration'))?.value;
+  if (chosen === undefined) return { ok: true, duration: {} };
+  if (chosen !== 'repeating') return { ok: true, duration: { duration: chosen } };
+  const raw = String(formData.get('durationMonths') ?? '').trim();
+  const durationMonths = /^\d{1,2}$/.test(raw) ? Number(raw) : 0;
+  if (durationMonths < 1 || durationMonths > 36) return { ok: false, code: 'durationMonths' };
+  return { ok: true, duration: { duration: chosen, durationMonths } };
+}
+
+/**
+ * How long a coupon lasts, for the coupons table. Null for the first payment
+ * only, which is what a coupon does unless it says otherwise.
+ *
+ * @example
+ * durationText({ duration: 'repeating', durationMonths: 6 }); // 'for 6 months'
+ */
+export function durationText(coupon: { duration: CouponDuration; durationMonths: number | null }): string | null {
+  if (coupon.duration === 'forever') return 'every payment';
+  if (coupon.duration === 'once') return null;
+  return coupon.durationMonths === 1 ? 'for 1 month' : `for ${coupon.durationMonths ?? 0} months`;
+}
+
 /** The plans a submitted coupon form is limited to: every ticked `planSlugs` box. */
 export function readCouponPlans(formData: FormData): string[] {
   return [...new Set(formStrings(formData, 'planSlugs').map((slug) => slug.trim().toLowerCase()).filter(Boolean))];
@@ -284,12 +328,8 @@ export function couponCreateFormKey(total: number, couponIds: readonly string[])
   return JSON.stringify([total, couponIds]);
 }
 
-/**
- * How a coupon applies over a subscription's life. True for every provider:
- * Stripe applies it once, PayPal and Razorpay take coupons on one-time
- * purchases only, and an external billing system takes none.
- */
-export const COUPON_FIRST_PAYMENT_NOTE = 'A coupon comes off the first payment only. Renewals are charged the full price.';
+/** How a coupon applies over a subscription's life, unless it says it lasts longer. */
+export const COUPON_FIRST_PAYMENT_NOTE = 'This coupon comes off the first payment only. Renewals are charged the full price.';
 
 /** The same line for a product with no Rekey checkout that takes coupons, where a saved coupon takes nothing off. */
 export const COUPON_NO_CHECKOUT_NOTE = 'Rekey takes nothing off for this coupon: set the same discount up where the buyer pays.';
@@ -324,13 +364,27 @@ export function checkoutTakesCoupons(
   return checkout.length === 0 || checkout.some((p) => p.capabilities.discounts?.oneTime === true || p.capabilities.discounts?.recurring === true);
 }
 
+/**
+ * Whether a provider switched on for the product can take a coupon off more
+ * than the first payment, or none is switched on yet.
+ *
+ * @example
+ * couponsCanRepeat([{ capabilities: { checkout: true, discounts: { multiplePayments: true } }, status: { enabled: true } }]); // true
+ */
+export function couponsCanRepeat(
+  providers: readonly { capabilities: { checkout: boolean; discounts?: { multiplePayments?: boolean } }; status: { enabled: boolean } | null }[],
+): boolean {
+  const checkout = providers.filter((p) => p.status?.enabled === true && p.capabilities.checkout);
+  return checkout.length === 0 || checkout.some((p) => p.capabilities.discounts?.multiplePayments === true);
+}
+
 /** What the coupons page says a coupon is for, by whether Rekey runs a checkout for the product and that checkout takes coupons. */
 export function couponsPageDescription(hasCheckout: boolean, takesCoupons = true): string {
   if (hasCheckout && !takesCoupons) {
     return 'The payment providers this product sells through do not take Rekey coupons, so a buyer who enters one of these codes is refused at checkout. To let buyers use them, connect a provider that takes coupons, such as Stripe, under Billing setup.';
   }
   return hasCheckout
-    ? 'Discount codes a buyer enters at checkout. A coupon comes off the first payment only. A percentage works in any currency unless you limit it. A fixed amount is set per currency and is refused in a currency it has no amount for. Totals are kept per currency and never added together.'
+    ? 'Discount codes a buyer enters at checkout. A coupon comes off the first payment, or with Stripe off later ones too if you say so. A percentage works in any currency unless you limit it. A fixed amount is set per currency and is refused in a currency it has no amount for. Totals are kept per currency and never added together.'
     : 'This product sells only through your own billing system, so Rekey runs no checkout for it and a buyer has nowhere to enter these codes. A coupon saved here takes nothing off on its own: set the discount up in your billing system too. To let buyers type a code at a checkout Rekey runs, connect a payment provider under Billing setup.';
 }
 

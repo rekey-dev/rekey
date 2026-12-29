@@ -51,6 +51,8 @@ vi.mock('@/lib/config', () => ({
 }));
 vi.mock('@/lib/actions', () => ({
   cancelSubscriptionAction: async () => undefined,
+  resumeSubscriptionAction: async () => '/',
+  updatePaymentMethodAction: async () => undefined,
 }));
 const visitor = { language: 'en-US,en;q=0.9' };
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'accept-language': visitor.language }) }));
@@ -106,6 +108,17 @@ describe('portal dashboard, several live subscriptions', () => {
     expect(planRow(html, 'Team')).toContain('href="/acme/plans/team"');
   });
 
+  it('offers a Stripe subscriber a switch in place of a second subscription', async () => {
+    client.getSubscription.mockResolvedValue(sub('s_basic', 'p_basic'));
+    client.listSubscriptions.mockResolvedValue({
+      items: [subscription({ id: 's_basic', planId: 'p_basic', provider: 'stripe', providerSubId: 'sub_1' })],
+    });
+    const row = planRow(await render(), 'Team');
+    expect(row).toContain('Switch to this plan');
+    expect(row).toContain('href="/acme/plans/team/switch?sub=s_basic"');
+    expect(row).not.toContain('Subscribe');
+  });
+
   it('the cancel banner describes the subscription that was canceled', async () => {
     const basic = { ...sub('s_basic', 'p_basic'), cancelAt: '2026-10-15T00:00:00.000Z' };
     client.getSubscription.mockResolvedValue(sub('s_pro', 'p_pro'));
@@ -116,6 +129,18 @@ describe('portal dashboard, several live subscriptions', () => {
     expect(banner).toContain('Your Basic subscription will end on');
     expect(banner).toContain('Oct 15, 2026');
     expect(banner).not.toContain('Pro');
+  });
+
+  it('offers to keep a cancelled plan where it can be resumed, and only there', async () => {
+    const cancelling = { ...sub('s_basic', 'p_basic'), cancelAt: '2026-10-15T00:00:00.000Z' };
+    client.getSubscription.mockResolvedValue(sub('s_pro', 'p_pro'));
+    client.listSubscriptions.mockResolvedValue({ items: [sub('s_pro', 'p_pro'), cancelling] });
+    const html = await render();
+    expect(html.split('Keep my plan').length - 1).toBe(1);
+
+    client.listSubscriptions.mockResolvedValue({ items: [{ ...cancelling, provider: 'paypal', providerSubId: 'I-1' }] });
+    expect(await render()).not.toContain('Keep my plan');
+    expect(await render({ e: 'resumed' })).toContain('The cancellation is withdrawn.');
   });
 
   it('back from checkout, waits while a subscription is still pending and says when it is active', async () => {
@@ -218,6 +243,39 @@ describe('portal dashboard, prices', () => {
     expect(row).not.toContain('>Free</span> <span');
     expect(row).not.toContain('Not available');
     expect(row).not.toContain('href="/acme/plans/');
+  });
+});
+
+describe('portal dashboard, changing the card', () => {
+  const show = async (over: Record<string, unknown>) => {
+    const held = subscription({ id: 's_pro', planId: PLANS.proDefault.id, providerSubId: 'sub_1', ...over });
+    client.getSubscription.mockResolvedValue(held);
+    client.listSubscriptions.mockResolvedValue({ items: [held] });
+    client.getPlans.mockResolvedValueOnce({ items: [PLANS.proDefault] });
+    return render();
+  };
+
+  it.each(['stripe', 'paypal'])("opens the provider's page for %s", async (provider) => {
+    const html = await show({ provider, status: 'PAST_DUE' });
+    expect(html).toContain('Update payment method');
+    expect(html).toContain('Update your payment method to keep your access.');
+  });
+
+  it.each([
+    ['razorpay', 'Razorpay'],
+    ['dodo', 'Dodo Payments'],
+    ['tebex', 'Tebex'],
+  ])('says where to change it for %s, active or past due', async (provider, name) => {
+    for (const status of ['ACTIVE', 'PAST_DUE']) {
+      const html = await show({ provider, status });
+      expect(html).toContain(`kept by ${name}. To change it, use the link in the emails ${name} sends you`);
+      expect(html).not.toContain('Update payment method');
+    }
+  });
+
+  it('says nothing for a subscription the seller bills elsewhere, or one nobody bills', async () => {
+    expect(await show({ provider: 'external' })).not.toContain('payment method');
+    expect(await show({ provider: null, providerSubId: null })).not.toContain('payment method');
   });
 });
 

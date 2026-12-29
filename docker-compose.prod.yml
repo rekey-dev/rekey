@@ -159,6 +159,8 @@ services:
       # ── Secrets ──────────────────────────────────────────────────────────
       JWT_SECRET: ${JWT_SECRET}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      # Set only while ENCRYPTION_KEY is being replaced: docs/secrets-leaked.md.
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       SUPER_ADMIN_KEY: ${SUPER_ADMIN_KEY}
       # Optional RS256 signing key for end-user access tokens. Unset = a keypair
       # is generated on first use and stored (private half encrypted).
@@ -247,6 +249,14 @@ services:
       RESEND_DEFAULT_API_KEY: ${RESEND_DEFAULT_API_KEY:-}
       RESEND_DEFAULT_FROM: ${RESEND_DEFAULT_FROM:-}
       RESEND_DEFAULT_FROM_NAME: ${RESEND_DEFAULT_FROM_NAME:-}
+      # SMTP server for mail to the people who run Rekey: password resets, team
+      # invitations, alerts. Never used for a product's mail to its customers.
+      SMTP_DEFAULT_HOST: ${SMTP_DEFAULT_HOST:-}
+      SMTP_DEFAULT_PORT: ${SMTP_DEFAULT_PORT:-}
+      SMTP_DEFAULT_SECURE: ${SMTP_DEFAULT_SECURE:-}
+      SMTP_DEFAULT_USER: ${SMTP_DEFAULT_USER:-}
+      SMTP_DEFAULT_PASSWORD: ${SMTP_DEFAULT_PASSWORD:-}
+      SMTP_DEFAULT_FROM: ${SMTP_DEFAULT_FROM:-}
       EMAIL_SEND_DAILY_CAP: ${EMAIL_SEND_DAILY_CAP:-}
       EMAIL_SEND_RECIPIENT_HOURLY_CAP: ${EMAIL_SEND_RECIPIENT_HOURLY_CAP:-}
       AUTH_EMAIL_RECIPIENT_HOURLY_CAP: ${AUTH_EMAIL_RECIPIENT_HOURLY_CAP:-}
@@ -301,6 +311,7 @@ services:
       # Deployment-wide rollups under /api/v1/admin/metrics (overview, services,
       # locked-accounts and the like). Off unless "true".
       ADMIN_DEPLOYMENT_METRICS_ENABLED: ${ADMIN_DEPLOYMENT_METRICS_ENABLED:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       # RFC 7591 dynamic client registration on the operator MCP authorization
       # server: empty/`open` = anyone may register a client (how Claude Desktop
       # / Code / Cursor connect); `disabled` closes it. Worth closing once your

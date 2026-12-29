@@ -134,7 +134,8 @@ export async function tenantLicenseActivationRoutes(app: FastifyInstance): Promi
         });
       }
       const { take, skip } = parsePagination(PaginationQuery.parse(req.query));
-      const where = { applicationId: id, releasedAt: null, license: { endUserId: euid } };
+      // A machine on a revoked licence is not using one: its key no longer works there.
+      const where = { applicationId: id, releasedAt: null, license: { endUserId: euid, revokedAt: null } };
       const [items, total] = await Promise.all([
         prisma.licenseActivation.findMany({ where, orderBy: { lastSeenAt: 'desc' }, take, skip }),
         prisma.licenseActivation.count({ where }),

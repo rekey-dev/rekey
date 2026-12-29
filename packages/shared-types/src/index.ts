@@ -6,6 +6,13 @@
  */
 
 import { z } from 'zod';
+import { WEBSITE_ORIGINS_MAX, WebsiteOriginSchema } from './addresses.js';
+export * from './addresses.js';
+
+// The MCP servers an Application protects with Rekey, and how their addresses are compared.
+export { canonicalResourceUri } from './resource-uri.js';
+export * from './mcp-resources.js';
+import { McpResourcesSchema } from './mcp-resources.js';
 
 // ============================================================================
 // Security events
@@ -473,6 +480,7 @@ export type TenantLimits = z.infer<typeof TenantLimitsSchema>;
  * additions.
  */
 export const AuthMethodSchema = z.string().min(1).max(40);
+
 export type AuthMethod = z.infer<typeof AuthMethodSchema>;
 
 /**
@@ -674,6 +682,12 @@ export const AuthConfigSchema = z.object({
    */
   mcpEnabled: z.boolean().default(false),
   /**
+   * MCP servers of the Application's own that clients may ask for a token to
+   * (RFC 8707 `resource`). Rekey's hosted account server needs no entry.
+   * Set through `PUT /tenant/applications/:id/mcp-resources`. See docs/mcp.md.
+   */
+  mcpResources: McpResourcesSchema.optional(),
+  /**
    * If true, this Application acts as an OpenID Connect **provider**. The
    * per-app authorization server that MCP already fronts additionally serves
    * `/.well-known/openid-configuration`, issues an `id_token` whenever the
@@ -714,6 +728,15 @@ export const AuthConfigSchema = z.object({
    */
   dynamicClientRegistration: z.boolean().default(true),
   /**
+   * If true, a CLI, a TV or any app that cannot open a browser itself may sign
+   * a user in with a code typed on another device (RFC 8628): the
+   * authorization server serves `POST /oauth/device_authorization` and accepts
+   * the `urn:ietf:params:oauth:grant-type:device_code` grant. Off by default,
+   * while off the endpoint 404s and discovery does not mention it. Needs
+   * `mcpEnabled` or `oidcEnabled`. See docs/mcp.md.
+   */
+  deviceAuthorizationEnabled: z.boolean().default(false),
+  /**
    * Signature algorithm for end-user ACCESS tokens. `HS256` (default) keeps
    * today's per-app derived-secret behaviour. `RS256` signs new access tokens
    * with the deployment's active RSA key (kid in the JWT header) so they can
@@ -751,6 +774,14 @@ export const AuthConfigSchema = z.object({
    * device triggers it. See docs/devices.md.
    */
   deviceOverLimit: z.enum(['keep', 'release_oldest', 'release_newest']).default('keep'),
+  /**
+   * The websites whose own server may sign users in without a device while
+   * `deviceBinding` is `required`. The server calls with the secret key and
+   * names its site in `X-Rekey-Website`. Such a session holds no device slot
+   * and is accepted only from the same kind of request. Empty (default): no
+   * website is exempt. See docs/devices.md.
+   */
+  websiteOrigins: z.array(WebsiteOriginSchema).max(WEBSITE_ORIGINS_MAX).default([]),
   /**
    * Who may erase an end user's account through `DELETE /users/me`.
    * `self_service` (default): the signed-in user from a browser (confirming
@@ -825,6 +856,27 @@ export const BillingConfigSchema = z.object({
    * in-flight recovery isn't stranded if dunning is later disabled.
    */
   dunningEnabled: z.boolean().default(false),
+  /**
+   * Days a subscription keeps granting access after it goes PAST_DUE. The
+   * subscription stays PAST_DUE and a late payment restores access at once.
+   * `null` is no limit: access lasts for as long as the provider keeps the
+   * subscription open. Applied as a subscription goes past due, so a change
+   * reaches those that fail from then on.
+   */
+  pastDueGraceDays: z.number().int().min(0).max(365).nullable().default(14),
+  /**
+   * Whether Stripe works out the tax inside the price. `inclusive` turns
+   * Stripe Tax on for checkouts opened from then on: the buyer still pays the
+   * listed price, and each payment records how much of it was tax. Needs
+   * Stripe Tax set up in the Stripe account. Other providers ignore it.
+   */
+  stripeTax: z.enum(['off', 'inclusive']).default('off'),
+  /**
+   * Whether a one-time licence plan can be bought without signing in first,
+   * through `POST /api/v1/billing/checkout/guest`. The account is found or
+   * created from the address the payment provider reports once it is paid.
+   */
+  guestCheckout: z.boolean().default(false),
   provider: BillingProviderSchema,
   /**
    * Who a subscription bills + benefits by default: the individual end-user,
@@ -1115,6 +1167,9 @@ export const STANDARD_API_KEY_SCOPES = [
  *   collections included. `data:write` implies `data:read`. A publishable key
  *   with an end-user token needs neither: it reaches only what the
  *   collection's access preset gives that end-user.
+ * - `users:manage`: ban, unban, sign out and delete any end-user through
+ *   `/api/v1/users/:id`. A leaked default key must not be able to lock out or
+ *   delete every account, so only a workspace OWNER can mint a key with it.
  */
 export const ELEVATED_API_KEY_SCOPES = [
   'credits:grant',
@@ -1122,6 +1177,7 @@ export const ELEVATED_API_KEY_SCOPES = [
   'contacts:read',
   'data:read',
   'data:write',
+  'users:manage',
 ] as const;
 
 export type StandardApiKeyScope = (typeof STANDARD_API_KEY_SCOPES)[number];
@@ -1184,6 +1240,14 @@ export const SignUpRequestSchema = z.object({
    * account is created.
    */
   verifyUrl: z.string().max(2048).optional(),
+  /**
+   * The token of an organization invitation sent to this same address. While
+   * the invitation can be accepted it opens a closed sign-up for this account,
+   * which joins the organization at the invited role. The token from the
+   * emailed link also marks the address verified. A token that cannot be used
+   * is ignored.
+   */
+  invitationToken: z.string().min(1).max(512).optional(),
   device: DeviceBindingRequestSchema.optional(),
   /** What the client is, for the session list and platform stats. See `ClientHintSchema`. */
   client: ClientHintSchema.optional(),
@@ -1361,7 +1425,7 @@ export const ChangePasswordRequestSchema = z.object({
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 
 /** What an emailed code (`POST /auth/email-code`) lets the signed-in user do. */
-export const EmailedCodePurposeSchema = z.enum(['set_password', 'delete_account']);
+export const EmailedCodePurposeSchema = z.enum(['set_password', 'delete_account', 'change_email']);
 export type EmailedCodePurpose = z.infer<typeof EmailedCodePurposeSchema>;
 
 export const EmailCodeRequestSchema = z.object({ purpose: EmailedCodePurposeSchema });
@@ -1374,10 +1438,18 @@ export const SetPasswordRequestSchema = z.object({
 });
 export type SetPasswordRequest = z.infer<typeof SetPasswordRequestSchema>;
 
-/** Ask to move the signed-in account to `newEmail`; `confirmUrl` carries a `{token}` placeholder. */
+/**
+ * Ask to move the signed-in account to `newEmail`; `confirmUrl` carries a
+ * `{token}` placeholder. A browser caller proves the account with `password`,
+ * `code` (authenticator or backup code) or, for an account with neither,
+ * `emailCode` from a `change_email` emailed code.
+ */
 export const EmailChangeRequestSchema = z.object({
   newEmail: z.string().email().max(254),
   confirmUrl: z.string().max(2048).optional(),
+  password: z.string().max(1024).optional(),
+  code: z.string().max(64).optional(),
+  emailCode: z.string().max(16).optional(),
 });
 export type EmailChangeRequest = z.infer<typeof EmailChangeRequestSchema>;
 
@@ -1574,6 +1646,10 @@ const planCommonShape = {
   licenseSeatsAllowed: z.number().int().nullable().describe('For SEATS licenses: how many seats a key carries. Null otherwise.'),
   /** For TIMED licenses: key lifetime in days from purchase. */
   licenseDurationDays: z.number().int().nullable().describe('For TIMED licenses: key lifetime in days from purchase.'),
+  /** For PERPETUAL and SEATS licence plans: days of new releases a purchase includes. Null means every release. */
+  licenseUpdateDays: z.number().int().nullable().optional().describe('Days of new releases a purchase includes. Null means every release.'),
+  /** For licence plans: days one machine may run the app free with no account. Null means no such trial. */
+  licenseTrialDays: z.number().int().nullable().optional().describe('For licence plans: how many days one machine may run the app free, with no account and no card. Null means no such trial.'),
   /** Slug of the usage meter a USAGE plan bills against. */
   meterSlug: z.string().nullable().describe('Slug of the usage meter a USAGE plan bills against.'),
   /** Credits granted to the buyer on successful payment of a CREDIT-kind plan. */
@@ -1902,7 +1978,14 @@ export const BillingProviderCapabilitiesSchema = z.object({
    * provider that drops it charges the buyer full price. Use it to hide the
    * coupon field when the only provider on offer cannot honour one.
    */
-  discounts: z.object({ oneTime: z.boolean(), recurring: z.boolean() }).optional(),
+  discounts: z
+    .object({
+      oneTime: z.boolean(),
+      recurring: z.boolean(),
+      /** Whether a coupon can come off more than a subscription's first payment. */
+      multiplePayments: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type BillingProviderCapabilities = z.infer<typeof BillingProviderCapabilitiesSchema>;
 
@@ -2004,6 +2087,26 @@ export type SelfSubscriptionDto = Omit<SubscriptionDto, 'metadata'> & {
   trialEndsAt: string | null;
   price: z.infer<typeof FallbackPriceDtoSchema> | null;
 };
+
+/**
+ * What moving a subscription to another plan would charge, as the payment
+ * provider works it out. Amounts are in the smallest unit of `currency`.
+ */
+export interface PlanChangePreviewDto {
+  subscriptionId: string;
+  currentPlan: { slug: string; name: string };
+  newPlan: { slug: string; name: string; interval: 'MONTH' | 'YEAR' };
+  currency: string;
+  /** Charged to the saved card when the change is made. */
+  amountDueNow: number;
+  /** Taken off the payments that follow. Not paid out. */
+  credit: number;
+  /** What each renewal costs after the change. */
+  renewalAmount: number;
+  renewsAt: string | null;
+  /** False when the unused time on the current plan earns nothing back, because that plan handed out its credits up front. */
+  unusedTimeCredited: boolean;
+}
 
 /**
  * The fields that decide whether a cancellation can be SCHEDULED. Accepts a
@@ -2284,6 +2387,39 @@ export const CheckoutResultDtoSchema = z.object({
   checkoutSessionId: z.string().describe('Rekey\'s id for this checkout. Not a credential, so it is safe to log.'),
 });
 export type CheckoutResultDto = z.infer<typeof CheckoutResultDtoSchema>;
+
+/**
+ * Start a checkout for a buyer who is not signed in. There is no field for
+ * their email address: the payment provider's page asks for it.
+ */
+export const CreateGuestCheckoutRequestSchema = z.object({
+  planSlug: z.string().min(1).max(40),
+  successUrl: z.string().url(),
+  cancelUrl: z.string().url(),
+  couponCode: z.string().min(1).max(40).optional(),
+  /** Only a provider that supports guest checkout is accepted. Omit to let Rekey pick one. */
+  provider: BillingProviderSchema.optional(),
+  /** ISO 3166-1 alpha-2. A hint from a browser, taken as fact from a secret key. */
+  country: z.string().regex(COUNTRY_INPUT).optional(),
+  /** Secret key only, as on the signed-in checkout. */
+  currency: z.string().regex(/^[A-Za-z]{3}$/).optional(),
+  onUnavailableCurrency: z.enum(['fallback', 'refuse']).optional(),
+});
+export type CreateGuestCheckoutRequest = z.infer<typeof CreateGuestCheckoutRequestSchema>;
+
+/** What a guest checkout answers. The same for every caller: it says nothing about any account. */
+export const GuestCheckoutResultDtoSchema = z.object({
+  url: z.string().url().describe("Where to send the buyer to pay: the payment provider's own page."),
+  provider: BillingProviderSchema.describe('Which provider issued this checkout.'),
+  currency: z.string().describe('The currency this checkout charges, upper-case ISO 4217.'),
+  unitAmount: z.number().int().min(0).describe('The plan price, before any discount, in the smallest unit of `currency`.'),
+  discountAmount: z.number().int().min(0).describe('Discount applied, in the smallest unit of `currency`. 0 with no coupon.'),
+  price: ResolvedPriceDtoSchema.nullable().describe('The price this checkout charges and why it was selected.'),
+  priceFallback: PriceFallbackDtoSchema.nullable().describe("Set when the price selected for this buyer could not be charged and the plan's default price is charged instead."),
+  expiresAt: z.string().datetime().describe('When the page stops taking payment.'),
+  warnings: z.array(CheckoutReturnUrlWarningSchema).describe('Problems that did not stop this checkout. Empty when there are none.'),
+});
+export type GuestCheckoutResultDto = z.infer<typeof GuestCheckoutResultDtoSchema>;
 
 /**
  * What the Rekey-hosted checkout page may show for one session, as
@@ -2583,6 +2719,10 @@ export type OAuthProvidersListDto = z.infer<typeof OAuthProvidersListDtoSchema>;
 export const CouponDiscountTypeSchema = z.enum(['PERCENT', 'AMOUNT']);
 export type CouponDiscountTypeValue = z.infer<typeof CouponDiscountTypeSchema>;
 
+/** How many payments of a subscription a coupon comes off. */
+export const CouponDurationSchema = z.enum(['once', 'repeating', 'forever']);
+export type CouponDurationValue = z.infer<typeof CouponDurationSchema>;
+
 /** What a fixed-amount coupon takes off in one currency, in that currency's minor unit. */
 export const CouponAmountDtoSchema = z.object({
   /** Upper-case ISO 4217. */
@@ -2614,6 +2754,9 @@ export const CouponDtoSchema = z.object({
   amounts: z.array(CouponAmountDtoSchema).describe('AMOUNT: one row per currency, sorted by currency. Empty on a PERCENT coupon.'),
   /** PERCENT: the currencies it is limited to, empty for any. Always empty on an AMOUNT coupon. */
   currencies: z.array(z.string()).describe('PERCENT: the currencies it is limited to, empty for any. Always empty on an AMOUNT coupon.'),
+  /** How many payments of a subscription it comes off. */
+  duration: CouponDurationSchema.default('once').describe('How many payments of a subscription it comes off: `once` the first, `repeating` those of the first `durationMonths` months, `forever` all of them.'),
+  durationMonths: z.number().int().nullable().default(null).describe('Months from the start of the subscription. Null unless `duration` is `repeating`.'),
   /** Every currency a checkout may use this coupon in, sorted. Null means any currency. */
   coveredCurrencies: z.array(z.string()).nullable().describe('Every currency a checkout may use this coupon in, sorted. Null means any currency.'),
   planSlugs: z.array(z.string()).describe('The plans the coupon applies to. Empty means every plan.'),
@@ -2679,6 +2822,10 @@ export const CreateCouponRequestSchema = z.object({
   basisPoints: CouponBasisPointsInput.optional(),
   amounts: z.array(CouponAmountInputSchema).max(200).optional(),
   currencies: z.array(CouponCurrencyInput).max(200).optional(),
+  /** PERCENT only for `repeating` and `forever`. Left out, `once`. */
+  duration: CouponDurationSchema.optional(),
+  /** 1 to 36, required with `repeating` and refused without it. */
+  durationMonths: z.number().int().optional(),
   planSlugs: z.array(z.string().min(1).max(40)).optional(),
   startsAt: z.string().datetime().optional(),
   endsAt: z.string().datetime().optional(),
@@ -2709,6 +2856,9 @@ export const UpdateCouponRequestSchema = z
     basisPoints: CouponBasisPointsInput.optional(),
     amounts: z.array(CouponAmountInputSchema).max(200).optional(),
     currencies: z.array(CouponCurrencyInput).max(200).optional(),
+    /** For checkouts opened from now on. A subscription keeps the terms it was bought with. */
+    duration: CouponDurationSchema.optional(),
+    durationMonths: z.number().int().nullable().optional(),
     planSlugs: z.array(z.string().min(1).max(40)).optional(),
     /** When the coupon stops working. Null removes the end. */
     endsAt: z.string().datetime().nullable().optional(),
@@ -2757,6 +2907,8 @@ export const PublicCouponDtoSchema = z.object({
   discountType: CouponDiscountTypeSchema.describe('PERCENT or AMOUNT.'),
   /** PERCENT: hundredths of a percent, 1500 is 15.00%. Null on an AMOUNT coupon, whose size is `discountAmount`. */
   basisPoints: z.number().int().min(0).max(10000).nullable().describe('PERCENT: hundredths of a percent, 1500 is 15.00%. Null on an AMOUNT coupon, whose size is `discountAmount`.'),
+  duration: CouponDurationSchema.default('once').describe('How many payments of a subscription it comes off: `once` the first, `repeating` those of the first `durationMonths` months, `forever` all of them.'),
+  durationMonths: z.number().int().nullable().default(null).describe('Months from the start of the subscription. Null unless `duration` is `repeating`.'),
 });
 export type PublicCouponDto = z.infer<typeof PublicCouponDtoSchema>;
 
@@ -2812,7 +2964,10 @@ export const OAuthIntrospectionResponseSchema = z.object({
   exp: z.number().optional(),
   iat: z.number().optional(),
   token_type: z.string().optional(),
+  /** The OAuth client the token was issued to. End-user MCP tokens: present when the token is for a server of your own. */
   client_id: z.string().optional(),
+  /** End-user MCP tokens only: the authorization server that issued the token. */
+  iss: z.string().optional(),
   /**
    * End-user MCP tokens only: the organization the grant acts for, chosen at
    * consent. Absent on a personal grant. A token whose holder can no longer
@@ -2827,13 +2982,19 @@ export const OAuthAuthServerMetadataSchema = z.object({
   issuer: z.string(),
   authorization_endpoint: z.string(),
   token_endpoint: z.string(),
+  /** The keys that verify access tokens for an MCP server of your own. */
+  jwks_uri: z.string().optional(),
   registration_endpoint: z.string().optional(),
+  /** Present only while `authConfig.deviceAuthorizationEnabled` is on (RFC 8628). */
+  device_authorization_endpoint: z.string().optional(),
   introspection_endpoint: z.string().optional(),
   scopes_supported: z.array(z.string()).optional(),
   response_types_supported: z.array(z.string()).optional(),
   grant_types_supported: z.array(z.string()).optional(),
   code_challenge_methods_supported: z.array(z.string()).optional(),
   token_endpoint_auth_methods_supported: z.array(z.string()).optional(),
+  /** The authorization and token endpoints read the RFC 8707 `resource` parameter. */
+  resource_indicators_supported: z.boolean().optional(),
 });
 export type OAuthAuthServerMetadata = z.infer<typeof OAuthAuthServerMetadataSchema>;
 
@@ -3286,8 +3447,20 @@ export const LicenseDtoSchema = z.object({
   status: LicenseStatusSchema,
   keyPrefix: z.string(),
   expiresAt: z.string().datetime().nullable(),
+  /** The last release date this licence may install. Null means every release. */
+  updatesUntil: z.string().datetime().nullable().optional(),
   seatsAllowed: z.number().int().nullable(),
   metadata: z.unknown(),
+  /** Shared by every licence issued together in one batch; null otherwise. */
+  batchId: z.string().nullable(),
+  /** The operator's name for that batch. */
+  batchLabel: z.string().nullable(),
+  /** How many machines hold a seat now. Present on the operator's licence list only. */
+  computersInUse: z.number().int().optional(),
+  /** The holder's email address. Present on the operator's licence list only. */
+  holderEmail: z.string().nullable().optional(),
+  /** True on a list when the subscription this licence came with has ended, so the key is refused as `expired` until they resubscribe. */
+  subscriptionEnded: z.boolean().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   revokedAt: z.string().datetime().nullable(),
@@ -3314,7 +3487,11 @@ export const EndUserLicenseDtoSchema = z.object({
   /** Which of the plan's LICENSE entitlements issued it; "" for a plan's single one. */
   entitlementKey: z.string(),
   expiresAt: z.string().datetime().nullable(),
+  /** The last release date this licence may install. Null means every release. */
+  updatesUntil: z.string().datetime().nullable().optional(),
   seatsAllowed: z.number().int().nullable(),
+  /** True when the subscription this licence came with has ended; the key works again on resubscribing. */
+  subscriptionEnded: z.boolean().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   revokedAt: z.string().datetime().nullable(),
@@ -3334,7 +3511,7 @@ export const LicenseFileDtoSchema = z.object({
   kid: z.string(),
   licenseId: z.string(),
   applicationId: z.string(),
-  /** `user:<id>` or `org:<id>`. */
+  /** `user:<id>` or `org:<id>`, or `trial:<id>` for a machine's free trial. */
   subject: z.string(),
   /** The machine fingerprint this file is bound to. */
   fingerprint: z.string(),
@@ -3402,6 +3579,32 @@ export const LicenseVerifyResultDtoSchema = z.discriminatedUnion('ok', [
 export type LicenseVerifyResultDto = z.infer<typeof LicenseVerifyResultDtoSchema>;
 
 /**
+ * Result of POST /api/v1/licenses/trial. The file's `policy` is `trial` and
+ * its lease ends when the trial does.
+ */
+export const LicenseTrialStartDtoSchema = z.object({
+  ok: z.literal(true),
+  trial: z.object({
+    planSlug: z.string(),
+    startedAt: z.string().datetime(),
+    expiresAt: z.string().datetime(),
+  }),
+  licenseFile: LicenseFileDtoSchema,
+});
+export type LicenseTrialStartDto = z.infer<typeof LicenseTrialStartDtoSchema>;
+
+/** One machine's free trial, as an operator sees it. */
+export const LicenseTrialDtoSchema = z.object({
+  id: z.string(),
+  planSlug: z.string(),
+  machineFingerprint: z.string(),
+  label: z.string().nullable(),
+  startedAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+});
+export type LicenseTrialDto = z.infer<typeof LicenseTrialDtoSchema>;
+
+/**
  * One machine's hold on a license seat. `releasedAt` set means the seat was
  * given back (POST /licenses/deactivate, or an operator release) and no
  * longer counts toward `seatsAllowed`; `deviceId` is the Device the same
@@ -3413,6 +3616,10 @@ export const LicenseActivationDtoSchema = z.object({
   licenseId: z.string(),
   machineFingerprint: z.string(),
   label: z.string().nullable(),
+  /** The version the app last reported, or null when it reports none. */
+  appVersion: z.string().nullable().optional(),
+  /** The operating system the app last reported, or null when it reports none. */
+  os: z.string().nullable().optional(),
   deviceId: z.string().nullable(),
   firstSeenAt: z.string().datetime(),
   lastSeenAt: z.string().datetime(),
@@ -3429,6 +3636,10 @@ export type LicenseActivationDto = z.infer<typeof LicenseActivationDtoSchema>;
 export const EndUserLicenseActivationDtoSchema = z.object({
   id: z.string(),
   label: z.string().nullable(),
+  /** The version the app last reported, or null when it reports none. */
+  appVersion: z.string().nullable().optional(),
+  /** The operating system the app last reported, or null when it reports none. */
+  os: z.string().nullable().optional(),
   fingerprintHint: z.string(),
   status: z.enum(['ACTIVE', 'RELEASED']),
   firstSeenAt: z.string().datetime(),
@@ -3449,6 +3660,18 @@ export const LicenseDeactivateResultDtoSchema = z.discriminatedUnion('ok', [
   }),
 ]);
 export type LicenseDeactivateResultDto = z.infer<typeof LicenseDeactivateResultDtoSchema>;
+
+/**
+ * Result of POST /api/v1/users/me/licenses/:licenseId/key. `key` is the full
+ * licence key, returned this once; only a hash of it is stored.
+ */
+export const EndUserLicenseKeyDtoSchema = z.object({
+  license: EndUserLicenseDtoSchema,
+  key: z.string(),
+  /** Machines that held a seat under the previous key and must activate again. */
+  activationsReset: z.number().int(),
+});
+export type EndUserLicenseKeyDto = z.infer<typeof EndUserLicenseKeyDtoSchema>;
 
 /** Body of POST /api/v1/licenses/deactivate. */
 export const LicenseDeactivateRequestSchema = z.object({
@@ -3683,6 +3906,16 @@ export const WEBHOOK_EVENTS = [
       'A Subscription transitioned to PAST_DUE (payment failed / retrying). Payload: `data.subscription`.',
   },
   {
+    name: 'subscription.resumed',
+    description:
+      'A cancellation scheduled for the end of the period was withdrawn, so the Subscription renews as before. Payload: `data.subscription`, the `subscription.activated` shape, with `cancelAt` null.',
+  },
+  {
+    name: 'subscription.plan_changed',
+    description:
+      'A running Subscription moved to another plan: the customer switched, or the price was changed at the provider. Payload: `data.subscription` as it is on the new plan, plus `previousPlanSlug`.',
+  },
+  {
     name: 'subscription.entitlements_updated',
     description:
       'What a Subscription GRANTS changed without its status changing, an operator wrote ' +
@@ -3717,6 +3950,11 @@ export const WEBHOOK_EVENTS = [
     name: 'payment.refunded',
     description:
       'A refund was recorded against a payment, whoever started it: the provider, or an operator through Rekey. Payload: `data.payment` (its `refundedAmount` is the running total and `status` is PARTIALLY_REFUNDED or REFUNDED) and `data.refund` with this one refund\'s id, amount, currency, status and `providerRefundId`. One event per refund.',
+  },
+  {
+    name: 'payment.disputed',
+    description:
+      'The customer\'s bank opened a dispute (chargeback) against a payment. Nothing changes for the customer; the seller answers it at the provider. Payload: `data.payment` (id, endUserId, subscriptionId, amount, currency, providerPaymentId) and `data.dispute` with `providerDisputeId`, amount, currency, `reason` and `respondBy`. A dispute that is later lost sends `payment.refunded` with `refund.chargeback: true`. Stripe only.',
   },
   // Dunning lifecycle, a "case" tracks one subscription's trip through
   // PAST_DUE (reminder emails day 0/3/7; exhaustion at day 14). Payloads carry
@@ -3769,7 +4007,32 @@ export const WEBHOOK_EVENTS = [
     name: 'license.deactivated',
     description:
       'A machine gave back its seat on a license: the customer\'s software called POST /licenses/deactivate, the licence holder (or an owner or admin of the organization it is pooled to) removed the machine from their account, or an operator released the activation (`data.releasedBy`: `client` | `end_user` | `operator`). Payload: `data.license` (id, endUserId, kind) and `data.machineFingerprint`.',
+  },  {
+    name: 'license.issued',
+    description:
+      'A licence was issued: by an operator, or by a purchase of a plan that includes one (`data.source` is `operator` or `purchase`). Payload: `data.license` (id, endUserId, organizationId, planId, kind, status, seatsAllowed, expiresAt, keyPrefix, batchId). The key itself is never in a webhook: the holder reads it from their account, and the operator who issued it by hand was shown it.',
   },
+  {
+    name: 'license.revoked',
+    description:
+      'A licence stopped working: an operator revoked it, or the payment that bought it was refunded (`data.reason` is `operator` or `refund`). Payload: `data.license`. Not sent for the licences of a revoked batch, which announce themselves once as `license.batch_revoked`.',
+  },
+  {
+    name: 'license.updated',
+    description:
+      'An operator changed when a licence ends or how many computers it covers. Payload: `data.license` as it is now, and `data.changed`, the names of the fields that changed. The key is the same.',
+  },
+  {
+    name: 'license.batch_issued',
+    description:
+      'Several licences were issued to one holder in one request. Payload: `data.batch` (id, label, count, endUserId, kind) and `data.licenseIds`. No `license.issued` is sent for each.',
+  },
+  {
+    name: 'license.batch_revoked',
+    description:
+      'Every licence of a batch that still worked was revoked. Payload: `data.batch` (id) and `data.revoked`, how many that was.',
+  },
+
   // Credits. One event per ledger entry, written in the transaction that wrote
   // the entry, so a balance change and its event commit together or not at
   // all. Every payload is `data.credit` (see `CreditWebhookData`) with the
@@ -3970,6 +4233,8 @@ export const TenantPaymentDtoSchema = z.object({
   status: PaymentStatusSchema.describe('PENDING, SUCCEEDED, FAILED, PARTIALLY_REFUNDED or REFUNDED.'),
   /** The sum of this payment's refunds that have not failed, smallest unit of `currency`. 0 when nothing was refunded. */
   refundedAmount: z.number().int().describe('The sum of this payment\'s refunds that have not failed, smallest unit of `currency`. 0 when nothing was refunded.'),
+  /** The tax inside `amount`, smallest unit of `currency`. Null when the provider worked none out. */
+  taxAmount: z.number().int().nullable().default(null).describe('The tax inside `amount`, smallest unit of `currency`. Null when the provider worked none out.'),
   /** `unverified` for a charge recorded and not applied. It is in no revenue figure. */
   verification: z
     .enum(['verified', 'unverified'])

@@ -37,8 +37,17 @@ function slotHolderWhere(
   };
 }
 
+/**
+ * Guest checkouts still open on a coupon. They name no buyer, so they hold no
+ * redemption row until they are paid, but the discount they were opened with
+ * is as payable as any other.
+ */
+function openGuestCheckouts(db: Pick<Prisma.TransactionClient, 'guestCheckout'>, couponId: string, now: Date): Promise<number> {
+  return db.guestCheckout.count({ where: { couponId, status: 'PENDING', expiresAt: { gt: now } } });
+}
+
 /** Either the module-level client or a `$transaction` one. */
-export type CouponLimitsDb = Pick<typeof prisma, 'couponRedemption'> | Prisma.TransactionClient;
+export type CouponLimitsDb = Pick<typeof prisma, 'couponRedemption' | 'guestCheckout'> | Prisma.TransactionClient;
 
 /**
  * Refuse unless this buyer may take ONE more slot on this coupon. Shared by the
@@ -109,9 +118,10 @@ export async function assertCeilingAllowsOneMore(
   now: Date = new Date(),
 ): Promise<void> {
   if (coupon.maxRedemptions === null) return;
-  const held = await db.couponRedemption.count({
+  const redemptions = await db.couponRedemption.count({
     where: slotHolderWhere(coupon.id, now, excludeReservationsFor),
   });
+  const held = redemptions + (await openGuestCheckouts(db, coupon.id, now));
   if (held >= coupon.maxRedemptions) {
     throw new RekeyError({
       statusCode: 400,
@@ -169,7 +179,7 @@ export async function assertCapsCoverRedeemed(
     where: slotHolderWhere(couponId, now),
     _count: { _all: true },
   });
-  const all = { settled: 0, reserved: 0 };
+  const all = { settled: 0, reserved: await openGuestCheckouts(tx, couponId, now) };
   const byUser = new Map<string, { settled: number; reserved: number }>();
   for (const group of groups) {
     const kind = group.status === 'CONFIRMED' ? 'settled' : 'reserved';

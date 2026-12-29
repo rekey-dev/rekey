@@ -21,6 +21,7 @@ import { publicApiBase } from '../billing/shared';
 import { ReleaseDownloadAccessCard } from '../releases/ReleaseDownloadAccessCard';
 import { ReleaseManifestCard } from '../releases/ReleaseManifestCard';
 import { ReleaseSigningKeyCard } from '../releases/ReleaseSigningKeyCard';
+import { readUploadCheck } from '@/lib/release-upload-check';
 import { ReleaseStorageCard } from '../releases/ReleaseStorageCard';
 
 function str(value: string | string[] | undefined): string | undefined {
@@ -54,7 +55,7 @@ function ConnectCard({ applicationId }: { applicationId: string }): React.JSX.El
         <p className="mt-1 text-sm text-[var(--color-muted-fg)]">
           Your app asks Rekey whether there is a newer version. Rekey answers only for a customer whose licence is valid
           on that computer, and offers only the builds their plan includes. Your app needs the{' '}
-          <Link href={`/applications/${applicationId}/api-keys`} className="text-[var(--color-primary)] hover:underline">
+          <Link href={`/applications/${applicationId}/api-keys`} className="text-[var(--color-primary)] underline underline-offset-2">
             publishable key
           </Link>{' '}
           and this server&apos;s address.
@@ -135,7 +136,7 @@ export default async function ReleaseSetupPage({
           <>
             How your app checks for updates, who may download, and where installers are stored. Versions themselves are
             in{' '}
-            <Link href={`/applications/${id}/releases`} className="text-[var(--color-primary)] hover:underline">
+            <Link href={`/applications/${id}/releases`} className="text-[var(--color-primary)] underline underline-offset-2">
               Releases
             </Link>
             .
@@ -148,7 +149,15 @@ export default async function ReleaseSetupPage({
           message={ACCESS_SAVED[accessSaved] ?? 'Saved.'}
         />
       )}
-      {sp.storageSaved === '1' && <SavedBanner params={['storageSaved']} message="Storage credentials saved." />}
+      {sp.storageSaved === 'cors' && (
+        <SavedBanner params={['storageSaved']} message="Storage saved, and your bucket now accepts uploads from this panel." />
+      )}
+      {sp.storageSaved === '1' && (
+        <SavedBanner
+          params={['storageSaved']}
+          message="Storage saved. The key could not set your bucket's CORS rule. Under Where installers are stored, choose Check uploads to see why, or add the rule yourself."
+        />
+      )}
       {sp.signingKeySaved === '1' && <SavedBanner params={['signingKeySaved']} message="Signing key saved. Files are published only when their signature checks out." />}
       {sp.signingKeyRemoved === '1' && <SavedBanner params={['signingKeyRemoved']} message="Signing key removed." />}
       {sp.storageRemoved === '1' && <SavedBanner params={['storageRemoved']} message="Storage credentials removed." />}
@@ -183,6 +192,7 @@ export default async function ReleaseSetupPage({
         applicationId={id}
         storage={storage}
         uploads={overview.storage}
+        uploadCheck={readUploadCheck(str(sp.uploadCheck))}
         error={{ code: storageError, detail, fix }}
         {...(setsLimit && { limit: { error: limitError, detail, fix } })}
       />

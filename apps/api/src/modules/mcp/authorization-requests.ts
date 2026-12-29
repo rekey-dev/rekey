@@ -33,6 +33,8 @@ export interface AuthorizationRequest {
   codeChallenge: string;
   /** The scope the client asked for, re-granted at each step so a setting changed in between still applies. */
   scope?: string | undefined;
+  /** The MCP server the client asked for, as sent. Absent means the hosted account tools. */
+  resource?: string | undefined;
   state?: string | undefined;
   nonce?: string | undefined;
 }

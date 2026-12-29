@@ -49,6 +49,8 @@ export type SubscriptionEventType =
   | 'subscription.activated'
   | 'subscription.canceled'
   | 'subscription.past_due'
+  | 'subscription.resumed'
+  | 'subscription.plan_changed'
   // The one member that is not a status transition. `enqueueSubscriptionEvent`
   // needs no branch for it: the payload it builds already carries entitlements
   // resolved through `resolveForSubscription`, which already applies overrides,
@@ -85,12 +87,16 @@ export type DunningEventType =
  * something narrower, which is the kind of resemblance that gets acted on
  * wrongly. One representation, and it is the unambiguous one.
  *
+ * `extra` is added to `data.subscription`: `subscription.plan_changed` carries
+ * `previousPlanSlug` there.
+ *
  * Returns the delivery-row ids to kick after the caller's commit.
  */
 export async function enqueueSubscriptionEvent(
   client: WebhookDbClient,
   type: SubscriptionEventType,
   subscriptionId: string,
+  extra: { previousPlanSlug?: string } = {},
 ): Promise<string[]> {
   const sub = await client.subscription.findUnique({
     where: { id: subscriptionId },
@@ -115,6 +121,7 @@ export async function enqueueSubscriptionEvent(
         status: sub.status,
         provider: sub.provider,
         planSlug: sub.plan.slug,
+        ...extra,
         planName: sub.plan.name,
         planKind: sub.plan.kind,
         // What this subscriber pays. A subscription on a plan with no flat
@@ -177,7 +184,7 @@ async function resolveEntitlementsOrOmit(
  * is the whole point.
  *
  * `payment.refunded` also carries `data.refund`, the one refund that was just
- * recorded; `data.payment.refundedAmount` is the running total after it.
+ * recorded, with `chargeback: true` when the bank took the money back; `data.payment.refundedAmount` is the running total after it.
  *
  * Returns the delivery-row ids to kick after the caller's commit.
  */
@@ -186,6 +193,7 @@ export async function enqueuePaymentEvent(
   type: PaymentEventType,
   paymentId: string,
   refund?: Pick<Refund, 'id' | 'amount' | 'currency' | 'status' | 'providerRefundId' | 'createdAt'>,
+  chargeback = false,
 ): Promise<string[]> {
   const payment = await client.payment.findUnique({
     where: { id: paymentId },
@@ -218,6 +226,7 @@ export async function enqueuePaymentEvent(
           status: refund.status.toLowerCase(),
           providerRefundId: refund.providerRefundId,
           createdAt: refund.createdAt.toISOString(),
+          ...(chargeback && { chargeback: true }),
         },
       }),
     },

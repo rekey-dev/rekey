@@ -71,6 +71,12 @@ export interface CheckoutDiscount {
   couponId: string;
   /** The coupon code as stored (lowercase), for the provider-side label. */
   code: string;
+  /**
+   * Set when the discount also comes off renewals: the percentage, for this
+   * many months, or every payment when null. Only a provider that declares
+   * `discounts.multiplePayments` is handed it.
+   */
+  renewals?: { basisPoints: number; months: number | null };
 }
 
 export interface CheckoutSessionInput {
@@ -94,6 +100,18 @@ export interface CheckoutSessionInput {
    * it on a basket a server creates; the other providers do not read it.
    */
   buyerIp?: string;
+  /** The provider works out the tax inside the price. Only ever set for Stripe. */
+  tax?: 'inclusive';
+}
+
+/**
+ * A one-time checkout for a buyer nobody has identified. There is no end user
+ * to pass, so the provider's own page asks for the email address, and the
+ * completion event has to report it.
+ */
+export interface GuestCheckoutInput extends Omit<CheckoutSessionInput, 'endUser' | 'trial' | 'buyerIp'> {
+  /** When the page must stop taking payment. Absent = the provider's own lifetime. */
+  expiresAt?: Date;
 }
 
 export interface CheckoutSessionResult {
@@ -388,6 +406,33 @@ export type WebhookInspection =
   | { state: 'disabled' }
   | { state: 'missing_events'; events: string[] };
 
+export interface SubscriptionPlanChangeInput {
+  providerSubId: string;
+  /** The plan moved to, at the price moved to, with that price's registration. */
+  target: PricedPlan;
+  /** False when what the current plan gave for this period was handed over up front, so its unused time is worth nothing back. */
+  creditUnusedTime: boolean;
+  /** The discount on the subscription was for the plan being left, so it ends with it. */
+  endDiscount?: boolean;
+}
+
+/** What a subscription bills at the provider. */
+export interface SubscriptionPlanSnapshot {
+  providerPriceId: string;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
+}
+
+/** Amounts in the smallest unit of `currency`, as the provider reports them. */
+export interface SubscriptionPlanChangePreview {
+  currency: string;
+  amountDueNow: number;
+  /** Taken off the payments that follow. */
+  credit: number;
+  renewalAmount: number;
+  renewsAt: Date | null;
+}
+
 /**
  * The methods every BillingProvider must implement. Synchronous failures
  * should throw `RekeyError` with a `BILLING_*` code; asynchronous state
@@ -427,6 +472,12 @@ export interface BillingProvider {
    * Same rule for `input.discount`: apply it to the single charge, or throw.
    */
   createOneTimeCheckout(input: CheckoutSessionInput): Promise<CheckoutSessionResult>;
+
+  /**
+   * `createOneTimeCheckout` for a buyer with no account. Present only when the
+   * module declares `capabilities.guestCheckout`. Same discount rule.
+   */
+  createGuestCheckout?(input: GuestCheckoutInput): Promise<CheckoutSessionResult>;
 
   /**
    * Create the provider-side session for the Rekey-hosted page. Present only
@@ -504,6 +555,42 @@ export interface BillingProvider {
 
   /** Cancel a subscription. Default = at period end. */
   cancelSubscription(input: CancelSubscriptionInput): Promise<void>;
+
+  /**
+   * Withdraw a cancellation scheduled for the end of the period, so the
+   * subscription renews as before. Optional, and absent means cannot: a
+   * provider that ends the agreement at request time has nothing to resume.
+   */
+  resumeSubscription?(input: { providerSubId: string }): Promise<void>;
+
+  /**
+   * Move a running subscription to another plan's price, charging or crediting
+   * the difference as `planChangeBilling` says. A payment the provider cannot
+   * take must leave the subscription as it was and throw. A subscription
+   * already on the target price is returned as it stands, so a repeated call
+   * after a lost answer is safe.
+   *
+   * OPTIONAL, and absent means **cannot**: the buyer cancels and buys the
+   * other plan. A provider that has this has the preview and the read too.
+   */
+  changeSubscriptionPlan?(input: SubscriptionPlanChangeInput & { idempotencyKey: string }): Promise<SubscriptionPlanSnapshot>;
+
+  /** What `changeSubscriptionPlan` would charge, as the provider works it out. Changes nothing for the customer; with tax collection on it sets the target price to tax-inclusive, as a checkout of that plan does. */
+  previewSubscriptionPlanChange?(input: SubscriptionPlanChangeInput): Promise<SubscriptionPlanChangePreview>;
+
+  /** The price a subscription is on right now at the provider, or null when it holds none or several. Read-only. */
+  readSubscriptionPlan?(input: { providerSubId: string }): Promise<SubscriptionPlanSnapshot | null>;
+
+  /**
+   * A page on the provider where the payer replaces the card a subscription
+   * charges. The payer comes back to `returnUrl` where the provider supports
+   * it (PayPal does not). This is what a failed-payment email leads to.
+   *
+   * OPTIONAL, and absent means **cannot**: the buyer of a provider without it
+   * is told to pay again from the provider's own email, not sent to a page
+   * that does not exist.
+   */
+  createPaymentUpdateLink?(input: { providerSubId: string; returnUrl: string }): Promise<{ url: string }>;
 
   /**
    * Page through the subscriptions this provider already knows about, so an

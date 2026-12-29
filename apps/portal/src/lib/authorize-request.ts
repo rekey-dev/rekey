@@ -17,13 +17,24 @@ import { cookieSecure } from './cookie-secure';
 import { portalCustomHost } from './public-base';
 import { redirectWhenTwoFactorRequired } from './two-factor-redirect';
 
-export interface AuthorizationPreview {
+/** What any consent screen shows, whether the app sent the browser here or a device showed a code. */
+export interface ConsentRequest {
   client_id: string;
   client_name: string | null;
-  redirect_uri: string;
   scope: string;
+  /** The Application's own MCP server the app wants to use. Null or absent for the account itself. */
+  resource?: {
+    uri: string;
+    name: string;
+    description: string | null;
+    scopes: Array<{ name: string; description: string }>;
+  } | null;
   account: { email: string };
   organizations: Array<{ id: string; name: string; role: string }>;
+}
+
+export interface AuthorizationPreview extends ConsentRequest {
+  redirect_uri: string;
 }
 
 export type AuthorizeCallResult<T> =
@@ -40,9 +51,19 @@ export async function authorizeCall<T>(
   body: Record<string, unknown>,
   accessToken?: string,
 ): Promise<AuthorizeCallResult<T>> {
+  return oauthCall(config, `authorize/${step}`, body, accessToken);
+}
+
+/** One POST to the Application's authorization server, under `/oauth/`. */
+export async function oauthCall<T>(
+  config: PortalConfig,
+  path: string,
+  body: Record<string, unknown>,
+  accessToken?: string,
+): Promise<AuthorizeCallResult<T>> {
   let res: Response;
   try {
-    res = await fetch(`${rekeyApiUrl()}/api/v1/mcp/${encodeURIComponent(config.slug)}/oauth/authorize/${step}`, {
+    res = await fetch(`${rekeyApiUrl()}/api/v1/mcp/${encodeURIComponent(config.slug)}/oauth/${path}`, {
       method: 'POST',
       headers: {
         ...(await publishableKeyCallHeaders()),
@@ -76,12 +97,18 @@ const SCOPE_WORDS: Record<string, string> = {
   'mcp:account': 'Read your account details, subscription, credits, devices and licences, without changing them',
 };
 
-/** Each scope with its plain description, or null for one this page has no words for. */
-export function describeScopes(scope: string): Array<{ scope: string; words: string | null }> {
+/**
+ * Each scope with its plain description, or null for one this page has no
+ * words for. An MCP server's own scopes use the words its operator gave.
+ */
+export function describeScopes(
+  scope: string,
+  own: Array<{ name: string; description: string }> = [],
+): Array<{ scope: string; words: string | null }> {
   return scope
     .split(/\s+/)
     .filter(Boolean)
-    .map((s) => ({ scope: s, words: SCOPE_WORDS[s] ?? null }));
+    .map((s) => ({ scope: s, words: own.find((o) => o.name === s)?.description ?? SCOPE_WORDS[s] ?? null }));
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

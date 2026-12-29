@@ -5,7 +5,7 @@
  * token, then call /user and /user/emails to identify the account.
  */
 
-import { fetchJsonWithTimeout } from './_oauth2-base.js';
+import { fetchJsonWithTimeout, pkceParams, tokenExchangeRefused } from './_oauth2-base.js';
 import type {
   BuildAuthUrlInput,
   ExchangeInput,
@@ -39,6 +39,7 @@ export class GithubProvider implements OAuthProvider {
       scope: (input.scopes ?? DEFAULT_SCOPES).join(' '),
       state: input.state,
       allow_signup: 'true',
+      ...pkceParams(input.codeChallenge),
     });
     return `${AUTH_URL}?${params.toString()}`;
   }
@@ -52,11 +53,12 @@ export class GithubProvider implements OAuthProvider {
         client_secret: input.config.clientSecret,
         code: input.code,
         redirect_uri: input.config.redirectUri,
+        ...(input.codeVerifier !== undefined && { code_verifier: input.codeVerifier }),
       }),
     });
-    if (!tokenRes.ok) throw new Error(`GitHub token exchange failed: HTTP ${tokenRes.status}`);
     const tokenData = (tokenRes.data ?? {}) as { access_token?: string };
-    if (!tokenData.access_token) throw new Error('GitHub token response missing access_token');
+    // GitHub answers a refused exchange with 200 and an `error` body.
+    if (!tokenRes.ok || !tokenData.access_token) throw tokenExchangeRefused('GitHub', tokenRes);
 
     const userRes = await fetchJsonWithTimeout(USER_URL, {
       headers: {

@@ -13,6 +13,7 @@ import { buildApp } from '../src/app.js';
 import { prisma } from '../src/lib/prisma.js';
 import { emailService } from '../src/modules/email/email.service.js';
 import { renderForEvent } from '../src/modules/email/email.service.js';
+import { emailedInviteToken } from '../src/modules/organizations/invitation-token.js';
 import { operatorsConfirmTheirEmail } from './confirmed-accounts.js';
 import { as, invite, orgApp, type OrgApp } from './organization-fixtures.js';
 
@@ -87,7 +88,7 @@ describe('emailing an organization invitation', () => {
       inviterEmail: o.owner.email,
       organizationName: 'Org mail-shared',
       roleName: 'Admin',
-      inviteUrl: `${PORTAL}/${await slugOf(o)}/invitation-link?token=${encodeURIComponent(data.token)}`,
+      inviteUrl: `${PORTAL}/${await slugOf(o)}/invitation-link?token=${encodeURIComponent(emailedInviteToken(data.token))}`,
     });
   });
 
@@ -101,7 +102,7 @@ describe('emailing an organization invitation', () => {
     const spy = capture();
     const { token } = await invite(app, o, o.owner, 'domain@example.com');
     expect(sentInvitations(spy)[0]!.variables.inviteUrl).toBe(
-      `https://billing.example.test/invitation-link?token=${encodeURIComponent(token)}`,
+      `https://billing.example.test/invitation-link?token=${encodeURIComponent(emailedInviteToken(token))}`,
     );
   });
 
@@ -112,7 +113,7 @@ describe('emailing an organization invitation', () => {
     const spy = capture();
     const { token } = await invite(app, o, o.owner, 'appurl@example.com');
     expect(sentInvitations(spy)[0]!.variables.inviteUrl).toBe(
-      `https://app.example.test/accept-invitation?token=${encodeURIComponent(token)}`,
+      `https://app.example.test/accept-invitation?token=${encodeURIComponent(emailedInviteToken(token))}`,
     );
   });
 
@@ -128,7 +129,7 @@ describe('emailing an organization invitation', () => {
     });
     const token = ok.json().data.token as string;
     expect(sentInvitations(spy)[0]!.variables.inviteUrl).toBe(
-      `https://app.example.test/team/join?t=${encodeURIComponent(token)}`,
+      `https://app.example.test/team/join?t=${encodeURIComponent(emailedInviteToken(token))}`,
     );
 
     const refused = await app.inject({
@@ -196,7 +197,7 @@ describe('emailing an organization invitation', () => {
     const fresh = res.json().data as { token: string; emailSent: boolean };
     expect(fresh.emailSent).toBe(true);
     expect(sentInvitations(spy)[0]!.variables.inviteUrl).toBe(
-      `${PORTAL}/${await slugOf(o)}/invitation-link?token=${encodeURIComponent(fresh.token)}`,
+      `${PORTAL}/${await slugOf(o)}/invitation-link?token=${encodeURIComponent(emailedInviteToken(fresh.token))}`,
     );
   });
 

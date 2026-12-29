@@ -56,6 +56,9 @@ const WEBHOOK_META: Record<string, WebhookMeta> = {
       'customer.subscription.deleted',
       'invoice.paid',
       'invoice.payment_failed',
+      'charge.refunded',
+      'charge.dispute.created',
+      'charge.dispute.closed',
     ],
     returnLabel: 'Copy the signing secret (whsec_…) Stripe shows, paste it below.',
   },
@@ -66,8 +69,13 @@ const WEBHOOK_META: Record<string, WebhookMeta> = {
       'BILLING.SUBSCRIPTION.CANCELLED',
       'BILLING.SUBSCRIPTION.SUSPENDED',
       'BILLING.SUBSCRIPTION.EXPIRED',
+      'CHECKOUT.ORDER.APPROVED',
       'PAYMENT.SALE.COMPLETED',
       'PAYMENT.SALE.DENIED',
+      'PAYMENT.SALE.REVERSED',
+      'PAYMENT.CAPTURE.COMPLETED',
+      'PAYMENT.CAPTURE.REVERSED',
+      'PAYMENT.CAPTURE.REFUNDED',
     ],
     returnLabel: 'Copy the generated Webhook ID, paste it below.',
   },
@@ -83,6 +91,7 @@ const WEBHOOK_META: Record<string, WebhookMeta> = {
       'order.paid',
       'refund.processed',
       'refund.failed',
+      'payment.dispute.lost',
     ],
     returnLabel: 'Set a secret on the webhook, then enter the SAME secret below.',
     manualIntro:
@@ -264,7 +273,7 @@ function WebhookSetup({
             </p>
           </div>
           <details className="group">
-            <summary className="cursor-pointer list-none text-xs font-medium text-[var(--color-primary)] hover:underline">
+            <summary className="cursor-pointer list-none text-xs font-medium text-[var(--color-primary)] underline underline-offset-2">
               Prefer to set it up by hand?
             </summary>
             <div className="mt-2 border-t border-[var(--color-border)] pt-2.5">{manualSteps}</div>

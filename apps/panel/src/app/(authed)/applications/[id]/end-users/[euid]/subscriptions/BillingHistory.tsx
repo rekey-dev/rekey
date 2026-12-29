@@ -7,7 +7,7 @@ import { Modal } from '@/components/Modal';
 import { getBillingTrail, TRAIL_PAGE_SIZE, type TrailOf } from '../../../billing-log/shared';
 
 const historyTrigger =
-  'cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
+  'cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
 async function Trail({
   applicationId,

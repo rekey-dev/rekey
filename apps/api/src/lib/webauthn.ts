@@ -77,7 +77,7 @@ export function rpConfigForApplication(application: Application): RpConfig {
       code: 'WEBAUTHN_NOT_CONFIGURED',
       message:
         'This Application has no WebAuthn config, passkey ceremonies cannot run.',
-      fix: 'Passkeys need `authConfig.webauthn = { rpId, rpOrigins }`, which no panel screen or operator route can set yet. Offer password or magic link sign-in instead.',
+      fix: 'Turn passkeys on in the panel under Sign-in methods, Verification and sessions, More options, or send `webauthn: { rpId, rpOrigins }` to PATCH /api/v1/tenant/applications/:id/auth-config.',
     });
   }
   return {

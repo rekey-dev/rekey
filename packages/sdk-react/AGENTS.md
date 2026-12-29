@@ -16,12 +16,12 @@ You *can* hand-roll a form — `useUser()` + `RekeyBrowserClient` are the primit
 
 <!-- snippet: no-check a fragment: no imports, and values from the surrounding code -->
 ```ts
-<RekeyProvider apiUrl publishableKey? initialUser? accessToken? meEndpoint?>{children}</RekeyProvider>
+<RekeyProvider apiUrl publishableKey? initialUser? accessToken? refreshUrl? getToken? onSignedOut? meEndpoint?>{children}</RekeyProvider>
 useUser()                       → { user, signedIn, loading }
-useRekey()                      → { refresh }
+useRekey()                      → { refresh, client, getAccessToken }
 <SignedIn> / <SignedOut> / <Loading> / <RekeyLoading> / <RekeyLoaded>
 <Protect authorization={…}>     → renders a server-resolved entitlement/role decision
-Auth widgets                    → SignIn, SignUp, UserButton, SignInButton, SignUpButton, SignOutButton
+Auth widgets                    → SignIn, SignUp, UserProfile, UserButton, SignInButton, SignUpButton, SignOutButton
 Org widgets                     → OrganizationSwitcher, CreateOrganization, OrganizationProfile
 Billing widgets                 → PricingTable, CheckoutButton, ProviderPicker, PriceFallbackNotice, CouponQuote
 Theming                         → Themed, useAppearance, Appearance
@@ -41,13 +41,14 @@ Browser → your customer's server → @rekey.dev/node → Rekey
 SSR seeds <RekeyProvider initialUser={user} accessToken={accessToken}>
 ```
 
-The `accessToken` here is the **end-user's** JWT, *not* the Application secret. It's safe to expose to client JS for the duration of the user's session — but rotate it via cookie on the server.
+The `accessToken` here is the **end-user's** JWT, *not* the Application secret. It's safe to expose to client JS for the duration of the user's session — but rotate it via cookie on the server, and pass `refreshUrl` (your route that returns `{ accessToken }` from `refreshSession()`) so an open page does not go stale after 15 minutes. Never return the refresh token to the browser.
 
-The provider's `meEndpoint` defaults to `/api/v1/users/me/by-token`. The server-side Rekey API today requires both an Application secret and a user JWT for `/users/me` — so for the browser to call it directly, your customer's app needs a tiny passthrough route that adds the secret. Or pre-fetch `initialUser` server-side (the recommended pattern) and skip the round-trip.
+The provider's `meEndpoint` defaults to `/api/v1/auth/me`, which takes the user token alone, so no passthrough route is needed. Pre-fetch `initialUser` server-side (the recommended pattern) and the first render needs no round-trip.
 
 ## What NOT to do
 
 - Don't ship the Application secret key to the browser. Ever. Even in a hidden field, even encoded.
 - Don't use `useUser()` outside `<RekeyProvider>` — it throws explicitly.
-- Don't add styled sign-in/sign-up components here. Headless on purpose. Customers style their own.
+- Don't throw from an `action` or `mfaAction` given to `<SignIn>`. Return `{ error: { code, message } }`: Next.js hides thrown messages in production.
+- Don't keep the session from `<SignIn onSuccess>` in `localStorage`. Send it to your server for httpOnly cookies.
 - Don't pre-render `<SignedIn>` content during SSR with `loading=true` — the helper returns null until the provider resolves, which is correct.

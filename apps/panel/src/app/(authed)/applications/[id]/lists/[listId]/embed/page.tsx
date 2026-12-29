@@ -59,7 +59,7 @@ export default async function ListEmbedPage({
             <>
               Public capture is off, so the examples marked &ldquo;needs Public capture&rdquo; are refused. The
               others work as they are.{' '}
-              <Link href={`${settingsHref}#capture`} className="text-[var(--color-primary)] hover:underline">
+              <Link href={`${settingsHref}#capture`} className="text-[var(--color-primary)] underline underline-offset-2">
                 Change in Settings
               </Link>
             </>
@@ -81,7 +81,7 @@ export default async function ListEmbedPage({
             </div>
             <CopyButton value={s.code} label="Copy" />
           </div>
-          <pre className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-xs">
+          <pre tabIndex={0} className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-xs">
             <code>{s.code}</code>
           </pre>
         </Card>

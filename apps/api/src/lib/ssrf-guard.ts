@@ -17,6 +17,7 @@
  * env flag is the documented escape hatch for self-hosters on private networks.
  */
 
+import { isDevLoopback } from './dev-loopback.js';
 import { lookup } from 'node:dns/promises';
 import type { LookupAddress, LookupOptions } from 'node:dns';
 import { isIP } from 'node:net';
@@ -223,6 +224,7 @@ export async function assertSafeHost(host: string, options: SafeUrlOptions = {})
 
   const bare = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!bare) throw blocked('host is empty.');
+  if (isDevLoopback(bare)) return [];
   if (bare === 'localhost' || bare.endsWith('.localhost')) {
     throw blocked('loopback hostnames are not allowed.');
   }
@@ -275,6 +277,7 @@ export async function assertSafeUrlResolved(
   const rawHost = parsed.hostname.toLowerCase();
   const host =
     rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (isDevLoopback(host)) return [];
   if (host === 'localhost' || host.endsWith('.localhost')) {
     throw blocked('loopback hostnames are not allowed.');
   }

@@ -11,9 +11,9 @@ import { TableScroller } from '@/components/TableScroller';
 
 function statusTone(code: number): string {
   if (code >= 500) return 'text-red-600 dark:text-red-400';
-  if (code >= 400) return 'text-amber-600 dark:text-amber-400';
+  if (code >= 400) return 'text-amber-700 dark:text-amber-400';
   if (code >= 300) return 'text-blue-600 dark:text-blue-400';
-  return 'text-green-600 dark:text-green-400';
+  return 'text-green-700 dark:text-green-400';
 }
 
 function methodTone(method: string): string {
@@ -21,10 +21,10 @@ function methodTone(method: string): string {
     case 'GET':
       return 'text-blue-600 dark:text-blue-400';
     case 'POST':
-      return 'text-green-600 dark:text-green-400';
+      return 'text-green-700 dark:text-green-400';
     case 'PATCH':
     case 'PUT':
-      return 'text-amber-600 dark:text-amber-400';
+      return 'text-amber-700 dark:text-amber-400';
     case 'DELETE':
       return 'text-red-600 dark:text-red-400';
     default:

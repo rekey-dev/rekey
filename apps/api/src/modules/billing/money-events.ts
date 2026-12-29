@@ -121,6 +121,9 @@ export async function logPaymentRecorded(tx: Db, payment: LoggedPayment, origin:
   );
 }
 
+/** Why a guest's payment bought nothing: there was nobody it could be given to. */
+export type GuestNotAppliedReason = 'guest_email_missing' | 'guest_customer_banned' | 'guest_account_refused';
+
 /**
  * A charge was recorded and nothing was granted for it, and why.
  *
@@ -131,7 +134,7 @@ export async function logPaymentNotApplied(
   tx: Db,
   payment: LoggedPayment,
   why: {
-    reason: 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan' | 'no_subscription' | 'duplicate_completion';
+    reason: 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan' | 'no_subscription' | 'duplicate_completion' | GuestNotAppliedReason;
     expected: LoggedPrice | null;
     /** The subscription the charge named, which the payment is not linked to. */
     subscriptionId?: string | undefined;
@@ -260,6 +263,57 @@ export async function logSubscriptionCanceled(
       ...originFields({ ...origin, provider: origin.provider ?? sub.provider }),
       ...subscriptionFields(sub),
       data: { planSlug: sub.plan.slug, atPeriodEnd: how.atPeriodEnd, cause: how.cause },
+    },
+    origin.log,
+  );
+}
+
+/**
+ * A cancellation scheduled for the end of the period was withdrawn.
+ *
+ * @example
+ * await logSubscriptionResumed(tx, sub.id, { actor: { type: 'end_user', id: endUser.id } });
+ */
+export async function logSubscriptionResumed(tx: Db, subscriptionId: string, origin: Origin): Promise<void> {
+  const sub = await subscriptionForLog(tx, subscriptionId);
+  if (sub === null) return;
+  await recordMoneyPathBillingEvent(
+    tx,
+    {
+      type: 'subscription.resumed',
+      applicationId: sub.applicationId,
+      ...originFields({ ...origin, provider: origin.provider ?? sub.provider }),
+      ...subscriptionFields(sub),
+      data: { planSlug: sub.plan.slug },
+    },
+    origin.log,
+  );
+}
+
+/**
+ * A running subscription moved to another plan. Read through `tx` after the
+ * move, so the envelope names the plan and the price it is on now.
+ *
+ * @example
+ * await logSubscriptionPlanChanged(tx, sub.id, { fromPlanSlug: 'pro', before, cause: 'end_user' }, { actor: { type: 'end_user', id: endUser.id } });
+ */
+export async function logSubscriptionPlanChanged(
+  tx: Db,
+  subscriptionId: string,
+  change: { fromPlanSlug: string; before: LoggedPrice | null; cause: 'end_user' | 'provider' },
+  origin: Origin,
+): Promise<void> {
+  const sub = await subscriptionForLog(tx, subscriptionId);
+  const after = sub === null ? null : priceOf(sub);
+  if (sub === null || after === null) return;
+  await recordMoneyPathBillingEvent(
+    tx,
+    {
+      type: 'subscription.plan_changed',
+      applicationId: sub.applicationId,
+      ...originFields({ ...origin, provider: origin.provider ?? sub.provider }),
+      ...subscriptionFields(sub),
+      data: { fromPlanSlug: change.fromPlanSlug, toPlanSlug: sub.plan.slug, before: loggedPrice(change.before), after, cause: change.cause },
     },
     origin.log,
   );

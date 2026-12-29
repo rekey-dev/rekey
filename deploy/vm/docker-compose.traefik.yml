@@ -1,0 +1,36 @@
+# The reverse proxy for a single-server install. docker-compose.prod.yml
+# labels its services for a Traefik with a `websecure` entrypoint and a
+# `letsencrypt` resolver on the `dokploy-network` network; on a host with no
+# Dokploy, this file is that Traefik.
+#
+#   docker compose -f docker-compose.prod.yml -f deploy/vm/docker-compose.traefik.yml up -d --build
+
+services:
+  traefik:
+    image: traefik:v3.6
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=dokploy-network
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?set ACME_EMAIL in .env, the address Let's Encrypt writes to about expiring certificates}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - rekey_letsencrypt:/letsencrypt
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    networks:
+      dokploy-network: {}
+
+volumes:
+  rekey_letsencrypt:

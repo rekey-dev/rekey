@@ -43,7 +43,9 @@ import {
   issueUserAccessTokenForApp,
   issueMfaChallengeToken,
   verifyMfaChallengeToken,
+  type SlotlessSession,
 } from '../../lib/jwt.js';
+import type { WebsiteClaim } from '../../lib/website-caller.js';
 import {
   issueRefreshToken,
   lookupRefreshToken,
@@ -109,8 +111,9 @@ import {
   type AuthEmailReservation,
 } from '../email/auth-email-caps.js';
 import { judgeReplay, REFRESH_REUSE_WINDOW_MS, type ReuseReason } from '../../lib/refresh-reuse-window.js';
-import { withSavepoint } from '../../lib/savepoint.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
+import { invitationForSignUp } from '../organizations/invitation-sign-up.js';
+import { redeemInvitation } from '../organizations/organizations.service.js';
 import {
   assertVerifiedForCredential,
   claimPendingWelcome,
@@ -123,6 +126,7 @@ import {
   userSnapshot,
   welcomeTiming,
 } from './user-lifecycle.js';
+import { accountForProvenMailbox } from './mailbox-sign-in.js';
 import { recordActivitySafely } from '../end-users/daily-activity.js';
 import type { ClientContext } from '../../lib/client-platform.js';
 
@@ -147,6 +151,12 @@ export interface SignUpInput {
    * a browser cannot vouch for an address it typed.
    */
   emailVerified?: boolean;
+  /**
+   * A team invitation issued to this same address. While usable it opens a
+   * closed sign-up for this one account and joins it to the team. One that is
+   * not usable counts as not sent.
+   */
+  invitationToken?: string;
 }
 
 export interface SignInInput {
@@ -234,6 +244,16 @@ function redact(user: EndUser): PublicEndUser {
 }
 
 /**
+ * An end-user as a secret-key caller sees it: `redact` plus `bannedAt`.
+ *
+ * @example
+ *   const items = rows.map(serverEndUser);
+ */
+export function serverEndUser(user: EndUser): ServerEndUser {
+  return { ...redact(user), bannedAt: user.bannedAt };
+}
+
+/**
  * Ceiling on stored `metadata`, measured on the POST-merge object.
  *
  * `metadata` is free-form and end-user-writable, which makes it the one place
@@ -274,7 +294,7 @@ export { METADATA_MAX_BYTES, assertMetadataWithinLimit } from '../../lib/metadat
  * distinct, non-retryable terminal state. The customer's app should treat it
  * as "this user is gone" and stop re-prompting for credentials.
  */
-function assertEndUserNotErased(user: Pick<EndUser, 'erasedAt'>): void {
+export function assertEndUserNotErased(user: Pick<EndUser, 'erasedAt'>): void {
   if (user.erasedAt !== null) {
     throw new RekeyError({
       statusCode: 410,
@@ -380,26 +400,50 @@ export interface DeviceContext {
   client?: ClientContext | null;
   /** `request.internalCaller`: the request proved INTERNAL_CALLER_SECRET (our hosted portal or panel). */
   internalCaller?: boolean;
+  /** `websiteClaim(request)`: the website whose server is calling, when it names one. */
+  website?: WebsiteClaim | null;
 }
 
 /**
- * A primary sign-in that becomes a portal session: the Application requires a
- * device binding, the request names no device, and it proved the caller
- * secret. The portal is a browser on many machines, so it cannot hold a slot.
+ * The kind of slotless session a primary sign-in becomes, or null for an
+ * ordinary one. The Application requires a device binding, the request names
+ * no device, and the caller proved to be our portal or a listed website's
+ * server. Both are browsers on many machines, so neither can hold a slot.
  */
-function isPortalSignIn(application: Application, device: DeviceContext | undefined): boolean {
-  if (device?.internalCaller !== true || device.primary === false) return false;
-  if (device.fingerprint || device.deviceId) return false;
-  return AuthConfigSchema.parse(application.authConfig).deviceBinding === 'required';
+function slotlessSignIn(application: Application, device: DeviceContext | undefined): SlotlessSession | null {
+  if (!device || device.primary === false || device.fingerprint || device.deviceId) return null;
+  if (AuthConfigSchema.parse(application.authConfig).deviceBinding !== 'required') return null;
+  if (device.internalCaller === true) return 'portal';
+  return device.website?.allowed === true ? 'website' : null;
+}
+
+function websiteSignInRefused(claim: Extract<WebsiteClaim, { allowed: false }>): RekeyError {
+  const needsKey = claim.reason === 'needs_secret_key';
+  return new RekeyError({
+    statusCode: 403,
+    code: 'WEBSITE_SIGN_IN_NOT_ALLOWED',
+    message: needsKey
+      ? 'Signing in without a device needs a secret key, and this request did not use one.'
+      : 'The website named in `X-Rekey-Website` may not sign users in without a device on this Application.',
+    fix: needsKey
+      ? "Call from your website's own server with the Application's secret key. A desktop app or a browser sends " +
+        '`device: { fingerprint, label? }` instead; see docs/devices.md.'
+      : 'Add the address under Panel → your product → Settings → Sign-in methods → Devices, or in ' +
+        '`websiteOrigins` with PATCH /api/v1/tenant/applications/:id/auth-config. It is compared as scheme, host ' +
+        'and port, so https://example.com and https://www.example.com are two entries.',
+  });
 }
 
 /**
  * Whether `/auth/refresh` takes a refresh row of this kind. A portal row only
- * from a request that proved the caller secret: anywhere else it would be a
- * session that sidesteps `max_devices`.
+ * from a request that proved the caller secret, a website row only from a
+ * listed website's server: anywhere else it would be a session that sidesteps
+ * `max_devices`.
  */
 function refreshableKind(kind: string, device: DeviceContext | undefined): boolean {
-  return kind === 'session' || (kind === 'portal' && device?.internalCaller === true);
+  if (kind === 'portal') return device?.internalCaller === true;
+  if (kind === 'website') return device?.website?.allowed === true;
+  return kind === 'session';
 }
 
 /**
@@ -414,17 +458,19 @@ export function assertDeviceBindingSatisfiable(
   application: Application,
   device: DeviceContext | undefined,
 ): void {
-  if (device?.fingerprint || device?.deviceId || isPortalSignIn(application, device)) return;
+  if (device?.fingerprint || device?.deviceId || slotlessSignIn(application, device)) return;
   const { deviceBinding } = AuthConfigSchema.parse(application.authConfig);
   if (deviceBinding === 'required' && device?.primary !== false) {
+    if (device?.website?.allowed === false) throw websiteSignInRefused(device.website);
     throw new RekeyError({
       statusCode: 400,
       code: 'DEVICE_FINGERPRINT_REQUIRED',
       message: 'This Application requires a device binding on sign-in.',
       fix:
         'Send `device: { fingerprint, label? }` in the request body from a client that computes a stable ' +
-        'fingerprint, such as a desktop or mobile app; see docs/devices.md. The hosted portal is the one ' +
-        "exception: it signs users in without a device when the deployment's operator has configured its " +
+        'fingerprint, such as a desktop or mobile app; see docs/devices.md. A website signs users in without a ' +
+        'device from its own server, with the secret key and its address in `X-Rekey-Website`, once the address is ' +
+        "listed in `authConfig.websiteOrigins`. The hosted portal does so when the deployment's operator has configured its " +
         'server credential (INTERNAL_CALLER_SECRET on a self-hosted deployment). That is deployment ' +
         'configuration, not something an application developer sets or copies into their own server.',
     });
@@ -584,6 +630,7 @@ async function replayContextMismatch(
   device: DeviceContext | undefined,
 ): Promise<ReuseReason | null> {
   if (presented.kind === 'portal' && device?.internalCaller !== true) return 'portal_without_caller_secret';
+  if (presented.kind === 'website' && device?.website?.allowed !== true) return 'website_without_proof';
   if (presented.applicationId !== application.id || !refreshableKind(presented.kind, device)) {
     return 'wrong_application';
   }
@@ -813,8 +860,8 @@ type PairOrigin =
         impersonation: ImpersonationContext | undefined;
         /** `sessionsInvalidBefore` as the session middleware read it when it admitted the request. */
         stamp: Date | null;
-        /** `request.portalSession`: the session being re-minted is a portal session, and so is the new one. */
-        portal: boolean;
+        /** `request.slotlessSession`: the kind of session being re-minted, which the new one keeps. */
+        slotless: SlotlessSession | null;
       };
     };
 
@@ -852,7 +899,7 @@ async function issuePair(
   // picking a different sign-in method. It runs AFTER the verification gate so
   // an unconfirmed address does not register devices it cannot use.
   const deviceId = await bindDevice(application, endUser, device);
-  const portal = 'session' in origin ? origin.session.portal : isPortalSignIn(application, device);
+  const slotless = 'session' in origin ? origin.session.slotless : slotlessSignIn(application, device);
   // The refresh row first: it mints the session id the access token carries
   // as `sid`, which is what lets a single-session revoke end this pair. A
   // sign-in writes it with its `session.created` in one transaction, so the
@@ -863,7 +910,7 @@ async function issuePair(
     activeOrganizationId: activeOrganizationId ?? null,
     deviceId,
     client: device?.client ?? null,
-    kind: portal ? ('portal' as const) : ('session' as const),
+    kind: slotless ?? ('session' as const),
   };
   const basis: SessionBasis =
     'credential' in origin
@@ -898,7 +945,7 @@ async function issuePair(
     ...(activeOrganizationId && { activeOrganizationId }),
     ...(deviceId && { deviceId }),
     sessionId: refresh.record.sessionId,
-    portal,
+    slotless,
   });
   return {
     endUser: redact(endUser),
@@ -971,7 +1018,7 @@ export async function issueSessionOrMfaChallenge(
   };
 }
 
-type HeldAuthEmail = Extract<AuthEmailReservation, { allowed: true }>;
+export type HeldAuthEmail = Extract<AuthEmailReservation, { allowed: true }>;
 
 /**
  * Answer a browser caller's request without waiting: send the mail, or, when
@@ -979,7 +1026,7 @@ type HeldAuthEmail = Extract<AuthEmailReservation, { allowed: true }>;
  * A dispatch that was attempted keeps its reservation whatever the transport
  * said, so a failing transport cannot be used to mint links without limit.
  */
-function sendOrGiveBack(reserved: HeldAuthEmail, send: (() => Promise<unknown>) | null): void {
+export function sendOrGiveBack(reserved: HeldAuthEmail, send: (() => Promise<unknown>) | null): void {
   if (send) void send().catch(() => undefined);
   else void reserved.unsent();
 }
@@ -990,7 +1037,7 @@ function sendOrGiveBack(reserved: HeldAuthEmail, send: (() => Promise<unknown>) 
  * known address is refused at the cap by `reserveAuthEmail`; without this an
  * unknown one never would be, and the 429 would say which is which.
  */
-async function refuseQuietRequestOverCap(reserved: HeldAuthEmail): Promise<void> {
+export async function refuseQuietRequestOverCap(reserved: HeldAuthEmail): Promise<void> {
   const quiet = await reserved.unsent();
   if (!quiet.allowed) throw authEmailCappedError(quiet.retryAfterSeconds);
 }
@@ -1042,7 +1089,7 @@ export async function ensurePasswordNotBreached(
   }
 }
 
-function ensureMagicLinkMethodEnabled(application: Application): void {
+export function ensureMagicLinkMethodEnabled(application: Application): void {
   const config = AuthConfigSchema.parse(application.authConfig);
   if (!authMethodEnabled(config, 'magic_link')) {
     throw new RekeyError({
@@ -1241,8 +1288,20 @@ export const authService = {
     ensurePasswordMethodEnabled(input.application);
 
     const config = AuthConfigSchema.parse(input.application.authConfig);
-    assertSignupAllowed(config, input.authKind, input.email);
+    const invitation =
+      input.invitationToken === undefined
+        ? null
+        : await invitationForSignUp({
+            application: input.application,
+            email: input.email,
+            rawToken: input.invitationToken,
+          });
+    // An invitation stands in for the sign-up mode only. The email domain
+    // rules are the operator's and still apply: a team owner is a customer.
+    assertSignupAllowed(invitation ? { ...config, signupMode: 'public' } : config, input.authKind, input.email);
     const vouched = input.emailVerified === true;
+    const mailboxProven = invitation?.mailboxProven === true;
+    const verified = vouched || mailboxProven;
     if (vouched && input.authKind === 'publishable') {
       throw new RekeyError({
         statusCode: 403,
@@ -1285,7 +1344,7 @@ export const authService = {
     // tenant PATCH endpoint.
     const defaultRole = await applicationRolesService.getDefault(input.application.id);
 
-    const welcome = welcomeTiming(input.application, vouched);
+    const welcome = welcomeTiming(input.application, verified);
     let endUser: EndUser;
     let deliveryIds: string[];
     try {
@@ -1298,7 +1357,7 @@ export const authService = {
             applicationId: input.application.id,
             email: input.email.toLowerCase(),
             passwordHash,
-            emailVerified: vouched,
+            emailVerified: verified,
             role: defaultRole.name,
             createdVia: 'password',
             welcomeEmailPending: welcome === 'pending',
@@ -1312,9 +1371,22 @@ export const authService = {
           type: 'user.created',
           data: { user: userSnapshot(created), via: 'password' },
         });
-        return { endUser: created, deliveryIds: ids };
+        if (!invitation) return { endUser: created, deliveryIds: ids };
+        const joined = await redeemInvitation(tx, {
+          application: input.application,
+          actorEndUserId: created.id,
+          rawToken: invitation.rawToken,
+          usableRoles: invitation.usableRoles,
+        });
+        return { endUser: created, deliveryIds: [...ids, ...joined.deliveryIds] };
       }));
     } catch (e) {
+      if (invitation && e instanceof RekeyError) {
+        // Used or revoked since it was read above. The account was rolled
+        // back with it, so judge the sign-up as if no token had been sent.
+        const { invitationToken: _spent, ...withoutInvitation } = input;
+        return this.signUp(withoutInvitation);
+      }
       if ((e as { code?: string }).code === 'P2002') {
         // Where a new address is refused a session anyway, a taken one gets
         // the very same refusal: a 409 here would tell anyone holding the
@@ -1322,7 +1394,9 @@ export const authService = {
         // mail instead. A secret key is the customer's own server and keeps
         // the 409; so does an Application that hands out a session at sign-up,
         // where a live session is an answer no refusal can imitate.
-        if (config.requireEmailVerification && input.authKind === 'publishable') {
+        // An emailed invitation proves the caller owns the address, so it is
+        // told plainly to sign in.
+        if (config.requireEmailVerification && input.authKind === 'publishable' && !mailboxProven) {
           void mailSignUpAttemptNotice(input.application, input.email.toLowerCase(), input.appUrl).catch(
             () => undefined,
           );
@@ -1357,7 +1431,7 @@ export const authService = {
     // create accounts nobody, including their owner, could reach. (A user who
     // never got the mail can ask for another from /auth/resend-verification,
     // which needs no session.)
-    if (!vouched && (config.sendVerificationEmailOnSignUp || config.requireEmailVerification)) {
+    if (!verified && (config.sendVerificationEmailOnSignUp || config.requireEmailVerification)) {
       void deliverVerificationEmail({
         application: input.application,
         endUser,
@@ -1734,10 +1808,11 @@ export const authService = {
         statusCode: 401,
         code: 'REFRESH_TOKEN_INVALID',
         message: 'This refresh token is not valid for session refresh.',
-        fix: 'Refresh it where it was issued (the OAuth token endpoint for an MCP grant, the hosted portal for a portal session), or sign in again.',
+        fix: 'Refresh it where it was issued (the OAuth token endpoint for an MCP grant, the hosted portal for a portal session, the website\'s own server with its secret key and `X-Rekey-Website` for a website session), or sign in again.',
       });
     }
-    const portal = outcome.token.kind === 'portal';
+    const slotless =
+      outcome.token.kind === 'portal' || outcome.token.kind === 'website' ? outcome.token.kind : null;
 
     // Everything that can refuse runs BEFORE the rotation. `rotateRefreshToken`
     // spends the presented token: once it has run, a refusal below would leave
@@ -1793,8 +1868,8 @@ export const authService = {
     // the reuse detection burned the family. So the decision (blocked, over
     // the limit, released) is made here with nothing written, and the write
     // happens once `rotateRefreshToken` has succeeded.
-    // A portal chain never binds a device, whatever the request sends.
-    const plan = portal
+    // A slotless chain never binds a device, whatever the request sends.
+    const plan = slotless
       ? null
       : await planDeviceBinding(application, endUser, {
           ...device,
@@ -1889,7 +1964,7 @@ export const authService = {
       ...(oid && { activeOrganizationId: oid }),
       ...(deviceId && { deviceId }),
       sessionId: replacement.record.sessionId,
-      portal,
+      slotless,
     });
     return {
       endUser: redact(endUser),
@@ -1920,15 +1995,15 @@ export const authService = {
     impersonation: ImpersonationContext | undefined;
     /** `req.sessionStamp`: the stamp the session middleware admitted this request against. */
     sessionStamp: Date | null;
-    /** `req.portalSession`: the current session is a portal session. */
-    portalSession?: boolean;
+    /** `req.slotlessSession`: the kind the current session is, when it holds no device slot. */
+    slotlessSession?: SlotlessSession | null;
     device?: DeviceContext;
   }): Promise<AuthResult> {
     const endUser = await prisma.endUser.findUniqueOrThrow({ where: { id: args.endUserId } });
     return issuePair(
       args.application,
       endUser,
-      { session: { impersonation: args.impersonation, stamp: args.sessionStamp, portal: args.portalSession === true } },
+      { session: { impersonation: args.impersonation, stamp: args.sessionStamp, slotless: args.slotlessSession ?? null } },
       args.device,
       args.activeOrganizationId ?? undefined,
     );
@@ -2551,71 +2626,18 @@ export const authService = {
       });
     }
 
-    // Before the token is consumed, so a banned account's link leaves no trace:
-    // no `emailVerified` promotion, no `user.updated`, no welcome mail. The ban
-    // deletes outstanding links; this catches one minted by a racing request.
-    // `issueSessionOrMfaChallenge` still gates whatever slips past this read.
-    const holder = await prisma.endUser.findFirst({
-      where: outcome.token.endUserId
-        ? { id: outcome.token.endUserId }
-        : { applicationId: input.application.id, email: outcome.token.email },
-      select: { erasedAt: true, bannedAt: true },
-    });
-    if (holder) assertEndUserCanAuthenticate(holder);
-
-    // Read BEFORE the transaction, as sign-up does: `getDefault` goes through
-    // the global client, so inside the callback it checked out a second pool
-    // connection while the transaction held the first. N concurrent verifies
-    // on a pool of N then each held one connection and waited for another
-    // until the transaction timeout.
-    const defaultRole = await applicationRolesService.getDefault(input.application.id);
-
-    // Atomic: consume the token + (when needed) create the user. If
-    // anything fails, the token stays unconsumed and the user isn't
-    // created, operator retry is safe.
-    const proof = {
-      via: 'magic_link' as const,
-      ip: input.device?.ip ?? null,
-      userAgent: input.device?.userAgent ?? null,
-    };
-    const { endUser, deliveryIds, welcomeNow, createdHere, claimed, mailboxProven } = await prisma.$transaction(async (tx): Promise<{
-      endUser: EndUser;
-      deliveryIds: string[];
-      welcomeNow: boolean;
-      createdHere: boolean;
-      claimed?: { noticeDue: boolean };
-      mailboxProven?: boolean;
-    }> => {
-      // The link is proof of the mailbox, so an account nobody had confirmed
-      // goes to its holder with every earlier credential removed: whoever
-      // registered the address first must not keep a way in.
-      const signInTo = async (existing: EndUser) => {
-        const claim = await claimUnverifiedAccount(tx, existing, proof);
-        if (claim.kind === 'claimed') {
-          return {
-            endUser: claim.user,
-            deliveryIds: claim.deliveryIds,
-            welcomeNow: claim.welcome,
-            createdHere: false,
-            claimed: { noticeDue: claim.signInMethodsRemoved },
-          };
-        }
-        return {
-          endUser: existing.emailVerified
-            ? existing
-            : await tx.endUser.findUniqueOrThrow({ where: { id: existing.id } }),
-          deliveryIds: [],
-          welcomeNow: false,
-          createdHere: false,
-          mailboxProven: claim.kind === 'held_for_mfa',
-        };
-      };
-
-      const consumed = await tx.magicLinkToken.updateMany({
-        where: { id: outcome.token.id, consumedAt: null },
-        data: { consumedAt: new Date() },
-      });
-      if (consumed.count !== 1) {
+    const { endUser, createdHere, mailboxProven } = await accountForProvenMailbox({
+      application: input.application,
+      email: outcome.token.email,
+      endUserId: outcome.token.endUserId,
+      device: input.device,
+      authKind: input.authKind,
+      spendProof: async (tx) => {
+        const consumed = await tx.magicLinkToken.updateMany({
+          where: { id: outcome.token.id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+        if (consumed.count === 1) return;
         // Lost a race with another request; treat as already-used.
         throw new RekeyError({
           statusCode: 401,
@@ -2623,90 +2645,15 @@ export const authService = {
           message: 'Magic-link token has already been used.',
           fix: 'Request a fresh magic link.',
         });
-      }
-
-      // Existing user: stale-email check, then return.
-      if (outcome.token.endUserId) {
-        const existing = await tx.endUser.findUniqueOrThrow({
-          where: { id: outcome.token.endUserId },
-        });
-        if (existing.email !== outcome.token.email) {
-          throw new RekeyError({
-            statusCode: 401,
-            code: 'MAGIC_LINK_STALE',
-            message:
-              'Magic-link token was issued for a different email than is currently on the account.',
-            fix: 'Request a fresh magic link.',
-          });
-        }
-        return signInTo(existing);
-      }
-
-      // New user: create with verified email + default role. Re-check the
-      // signup policy at the moment of creation, a token minted earlier must
-      // not let a publishable key create a user in a `secret_only` app.
-      assertSignupAllowed(
-        AuthConfigSchema.parse(input.application.authConfig),
-        input.authKind,
-        outcome.token.email,
-      );
-      assertDeviceBindingSatisfiable(input.application, input.device);
-      // Workspace ceiling, checked inside the same transaction as the create.
-      // Throwing here rolls the token consume back too, so a link rejected for
-      // quota stays usable and works once the workspace has room again.
-      await assertEndUserQuota(input.application.tenantId, tx);
-      let created: EndUser;
-      try {
-        // Inside a savepoint so the P2002 below leaves the transaction usable
-        // for the read that recovers from it.
-        created = await withSavepoint(tx, () =>
-          tx.endUser.create({
-            data: {
-              applicationId: input.application.id,
-              email: outcome.token.email,
-              emailVerified: true,
-              role: defaultRole.name,
-              createdVia: 'magic_link',
-            },
-          }),
-        );
-      } catch (e) {
-        // The address gained an account after this link was minted: another
-        // link's consume won the create, or someone signed up with a password
-        // in between. This link is still a valid, now-spent proof of the
-        // mailbox, so it signs in to that user, claiming it first when the
-        // address was unconfirmed. Whoever created the row announced it, so
-        // this consume enqueues no `user.created`.
-        if ((e as { code?: string }).code === 'P2002') {
-          const winner = await tx.endUser.findUniqueOrThrow({
-            where: {
-              applicationId_email: {
-                applicationId: input.application.id,
-                email: outcome.token.email,
-              },
-            },
-          });
-          return signInTo(winner);
-        }
-        throw e;
-      }
-      const welcomeAtCreation = welcomeTiming(input.application, created.emailVerified) === 'now';
-      // Written with the row and the token consume, so the three commit or
-      // roll back together.
-      const ids = await enqueueEvent(tx, {
-        applicationId: input.application.id,
-        type: 'user.created',
-        data: { user: userSnapshot(created), via: 'magic_link' },
-      });
-      return { endUser: created, deliveryIds: ids, welcomeNow: welcomeAtCreation, createdHere: true };
+      },
+      staleProof: () =>
+        new RekeyError({
+          statusCode: 401,
+          code: 'MAGIC_LINK_STALE',
+          message: 'Magic-link token was issued for a different email than is currently on the account.',
+          fix: 'Request a fresh magic link.',
+        }),
     });
-    kickDeliveries(deliveryIds);
-
-    // Only when THIS consume created the user, or verified an account whose
-    // welcome sign-up held back. A consume that lost the create race to
-    // another link signs in to a user it did not create.
-    if (welcomeNow) sendWelcomeEmail(input.application, endUser.email);
-    if (claimed?.noticeDue) sendAccountClaimedEmail(input.application, endUser.email);
 
     return issueSessionOrMfaChallenge(
       input.application,
@@ -2723,14 +2670,16 @@ export const authService = {
    * one is single-use and the user will click the most recent one).
    *
    * Returns a delivery shape mirroring `requestPasswordReset`: when
-   * transport is configured we send and hide the token; otherwise we
-   * return the raw value for the caller to forward.
+   * transport is configured we send and hide the token; otherwise a
+   * secret-key caller gets the raw value to forward.
    */
   async sendVerificationEmail(input: {
     application: Application;
     endUserId: string;
     /** Optional URL with `{token}` substituted. */
     verifyUrl?: string;
+    /** Which credential the caller presented; a publishable key never gets the raw token. */
+    authKind?: AuthKind;
   }): Promise<{
     emailSent: boolean;
     verificationToken: string | null;
@@ -2761,6 +2710,9 @@ export const authService = {
       ...(input.verifyUrl !== undefined && { verifyUrl: input.verifyUrl }),
     });
     if (cappedForSeconds !== undefined) throw authEmailCappedError(cappedForSeconds);
+    // The token is for a server to forward. In a browser it would let whoever
+    // signed up with an address confirm it without ever opening its mailbox.
+    if (input.authKind === 'publishable') return { emailSent: sent.emailSent, verificationToken: null };
     return sent;
   },
 
@@ -3350,7 +3302,7 @@ export const authService = {
     // Erased only, not banned: the customer's backend has to be able to read
     // a banned user.
     assertEndUserNotErased(endUser);
-    return { ...redact(endUser), bannedAt: endUser.bannedAt };
+    return serverEndUser(endUser);
   },
 
   async getById(applicationId: string, endUserId: string): Promise<PublicEndUser> {

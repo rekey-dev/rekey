@@ -26,6 +26,8 @@ export async function createPlan(applicationId: string, formData: FormData): Pro
   const licenseKind = String(formData.get('licenseKind') ?? '');
   const licenseDurationDays = Number(formData.get('licenseDurationDays') ?? 0);
   const licenseSeatsAllowed = Number(formData.get('licenseSeatsAllowed') ?? 0);
+  const licenseUpdateDays = Math.floor(Number(formData.get('licenseUpdateDays') ?? 0));
+  const licenseTrialDays = Number(formData.get('licenseTrialDays') ?? 0);
   const meterSlug = String(formData.get('meterSlug') ?? '').trim();
   const creditsAmount = Number(formData.get('creditsAmount') ?? 0);
   const priorityText = String(formData.get('priority') ?? '').trim();
@@ -45,6 +47,8 @@ export async function createPlan(applicationId: string, formData: FormData): Pro
     if (licenseKind) body.licenseKind = licenseKind;
     if (licenseKind === 'TIMED' && licenseDurationDays > 0) body.licenseDurationDays = licenseDurationDays;
     if (licenseKind === 'SEATS' && licenseSeatsAllowed > 0) body.licenseSeatsAllowed = licenseSeatsAllowed;
+    if (licenseKind !== 'TIMED' && licenseUpdateDays > 0) body.licenseUpdateDays = licenseUpdateDays;
+    if (licenseTrialDays > 0) body.licenseTrialDays = licenseTrialDays;
   }
   if (kind === 'USAGE') {
     if (meterSlug) body.meterSlug = meterSlug;
@@ -148,6 +152,13 @@ export async function editPlan(
   // Empty is a value here too: "Any time" clears the requirement.
   const requiresPlan = formData.get('requiresPlan');
   if (requiresPlan !== null) body.requiresPlan = String(requiresPlan) === '' ? null : String(requiresPlan);
+  // And here: it stops new trials. Only a licence plan's form has the field.
+  const trialDays = formData.get('licenseTrialDays');
+  if (trialDays !== null) {
+    const text = String(trialDays).trim();
+    if (text !== '' && (!/^\d{1,3}$/.test(text) || Number(text) < 1 || Number(text) > 365)) redirect(back('trialDays'));
+    body.licenseTrialDays = text === '' ? null : Number(text);
+  }
 
   try {
     await api({

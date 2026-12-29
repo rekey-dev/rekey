@@ -101,6 +101,11 @@ const ELEVATED_KEY_SCOPES = [
     help: 'Read every address on a list with GET /lists/:key/members, to sync it to your email tool. Minting it needs the Lists and contacts scope. Not part of Full access.',
   },
   {
+    value: 'users:manage',
+    label: 'users:manage',
+    help: 'Ban, unban, sign out and delete any customer from your server. Only a workspace owner can create a key with it. Not part of Full access.',
+  },
+  {
     value: 'data:read',
     label: 'data:read',
     help: 'Read every app data document of this product, server-only collections included. Not part of Full access.',

@@ -18,6 +18,7 @@ import { VERSION_STATUS, channelParam, nextPatchVersion, takesNewFiles, versionA
 import {
   addUploadedFile,
   attachSignature,
+  explainNoAnswer,
   linkHostedFile,
   saveVersionAdvanced,
   saveVersionNotes,
@@ -160,7 +161,7 @@ export default async function ReleaseVersionPage({
                 title="Link a hosted file"
                 description="Add an installer that is already online, such as on your own download server."
                 trigger="Link a hosted file"
-                triggerClassName="text-sm text-[var(--color-primary)] hover:underline"
+                triggerClassName="text-sm text-[var(--color-primary)] underline underline-offset-2"
               >
                 <HostedFileForm
                   key={savedStateKey(files.map((f) => f.id))}
@@ -184,6 +185,7 @@ export default async function ReleaseVersionPage({
             start={startReleaseUpload.bind(null, id)}
             add={addUploadedFile.bind(null, id)}
             attach={attachSignature.bind(null, id)}
+            explainNoAnswer={explainNoAnswer.bind(null, id)}
             setupHref={setupHref}
             rows={<FileRows {...fileRows} />}
             fileCount={files.length}
@@ -193,9 +195,9 @@ export default async function ReleaseVersionPage({
             <FilesTable {...fileRows} />
             <div className="text-sm text-[var(--color-muted-fg)]">
               Published versions can&apos;t take new files.{' '}
-              <WithdrawVersion applicationId={id} target={target} version={target.version} triggerClassName="text-[var(--color-primary)] hover:underline" label="Withdraw" />{' '}
+              <WithdrawVersion applicationId={id} target={target} version={target.version} triggerClassName="text-[var(--color-primary)] underline underline-offset-2" label="Withdraw" />{' '}
               to add more, or{' '}
-              <Link href={versionHref(id, nextVersion, target.channel)} className="text-[var(--color-primary)] hover:underline">
+              <Link href={versionHref(id, nextVersion, target.channel)} className="text-[var(--color-primary)] underline underline-offset-2">
                 start <span className="font-mono">{nextVersion}</span>
               </Link>
               .

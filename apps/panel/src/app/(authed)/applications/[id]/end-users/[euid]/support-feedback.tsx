@@ -41,10 +41,25 @@ export const SUPPORT_DONE: Record<string, { tone: 'success' | 'info'; text: stri
     text: 'A new reset link was made, but the email could not be sent, because this product has no working way to send email. Check Emails, Delivery.',
   },
   'session-revoked': { tone: 'success', text: 'Session revoked.' },
+  'two-factor-removed': {
+    tone: 'success',
+    text: 'Two-step sign-in removed, and the reason recorded. They can sign in without a code now.',
+  },
+  'two-factor-not-on': { tone: 'info', text: 'Nothing to remove: this account has no authenticator app.' },
 };
 
 export const SUPPORT_ERR: Record<string, string> = {
   REASON_REQUIRED: 'Say why you are sending a reset. It goes in the audit trail.',
+  TWO_FACTOR_REASON_REQUIRED: 'Say why you are removing two-step sign-in. It goes in the audit trail.',
+  NEW_EMAIL_REQUIRED: 'Enter the new email address.',
+  EMAIL_REASON_REQUIRED: 'Say why you are changing the email address. It goes in the audit trail.',
+  VALIDATION_ERROR: 'Nothing was changed: that is not a complete email address, or the reason is too long.',
+  EMAIL_ALREADY_EXISTS:
+    'Nothing was changed: another customer of this product already has that email address. Find them on the Customers page.',
+  EMAIL_CHANGE_SAME_ADDRESS: 'Nothing was changed: that is already the address on this account.',
+  EMAIL_CHANGE_DOMAIN_NOT_ALLOWED:
+    'Nothing was changed: the sign-up rules of this product do not accept that address. See Settings, Sign-in methods.',
+  EMAIL_NOT_VERIFIED: 'Confirm your own email address first, then try again.',
   EMAIL_ALREADY_VERIFIED: 'That address is already verified; there is nothing to send.',
   END_USER_HAS_NO_PASSWORD:
     'This account has no password. They sign in with another account such as Google, a passkey or a magic link. A reset would leave them on a form they cannot complete.',
@@ -79,7 +94,18 @@ export function SupportFeedback({
   const impEnded = done?.startsWith('impersonations-ended:') ? Number(done.split(':')[1]) : null;
   const devicesReset = done?.startsWith('devices-reset:') ? done.split(':').slice(1).map((n) => Number(n) || 0) : null;
 
-  if (!result && signedOut === null && impEnded === null && devicesReset === null && error === undefined) return null;
+  const emailChanged = done?.startsWith('email-changed:') ? done.split(':').slice(1).map((n) => n === '1') : null;
+
+  if (
+    !result &&
+    signedOut === null &&
+    impEnded === null &&
+    devicesReset === null &&
+    emailChanged === null &&
+    error === undefined
+  ) {
+    return null;
+  }
 
   return (
     <>
@@ -98,6 +124,17 @@ export function SupportFeedback({
           {impEnded === 0
             ? 'Nobody was signed in as this customer, so there was nothing to end.'
             : `Ended ${impEnded} live sign-in${impEnded === 1 ? '' : 's'} as this customer. Their tokens no longer work.`}
+        </Banner>
+      )}
+      {emailChanged !== null && (
+        <Banner tone="success">
+          Email address changed, the reason recorded, and the customer signed out everywhere.{' '}
+          {emailChanged[0]
+            ? 'The new address counts as verified.'
+            : 'The new address is unverified: use Resend verification to have them confirm it.'}{' '}
+          {emailChanged[1]
+            ? 'A notice went to the old address.'
+            : 'No notice went to the old address, because the email could not be sent or is switched off.'}
         </Banner>
       )}
       {devicesReset !== null && (

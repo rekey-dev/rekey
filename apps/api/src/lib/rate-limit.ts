@@ -787,6 +787,24 @@ export function authRateLimit(maxPerMinute: number): AuthRateLimitConfig {
   };
 }
 
+/**
+ * Per-route config for the OAuth token endpoint. A device waiting for its user
+ * to approve it (RFC 8628) asks every five seconds, so a few of them behind
+ * one address would spend the address's whole budget and refuse everyone
+ * else's sign-in there. Each device code therefore counts on its own. The code
+ * is 256 random bits, and the auth ceiling still holds what one address does.
+ */
+export function oauthTokenRateLimit(maxPerMinute: number): AuthRateLimitConfig {
+  return {
+    ...authRateLimit(maxPerMinute),
+    keyGenerator: (req) => {
+      const code = (req.body as Record<string, unknown> | null | undefined)?.device_code;
+      const key = authRateLimitKey(req);
+      return typeof code === 'string' ? `${key}:${createHash('sha256').update(code).digest('hex')}` : key;
+    },
+  };
+}
+
 /** Sign-ups a minute one secret key may make without naming the visitor. */
 export const DEFAULT_SIGN_UP_KEY_MAX = 120;
 

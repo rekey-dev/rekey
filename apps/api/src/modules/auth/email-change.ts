@@ -23,7 +23,7 @@
  *     after an hour.
  */
 
-import { Prisma, type Application } from '@prisma/client';
+import { Prisma, type Application, type EndUser } from '@prisma/client';
 import { AuthConfigSchema } from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
@@ -38,7 +38,7 @@ import { kickDeliveries } from '../webhooks/webhook.service.js';
 import { emailService } from '../email/email.service.js';
 import { applicationEmailScope, authEmailCappedError, reserveAuthEmail } from '../email/auth-email-caps.js';
 import { assertEndUserCanAuthenticate } from './auth.service.js';
-import { enqueueUserUpdated } from './user-lifecycle.js';
+import { enqueueUserUpdated, type UserUpdateSource } from './user-lifecycle.js';
 
 const LINK_LIFETIME_MS = 60 * 60 * 1000;
 
@@ -158,6 +158,47 @@ export async function requestEmailChange(input: {
 }
 
 /**
+ * Move an account to another address through the caller's transaction, which
+ * must already hold the account's credentials lock. Ends every session and
+ * every unspent link mailed to the old address, and writes `user.updated`.
+ * A taken address surfaces as the unique violation `isAddressTaken` knows.
+ *
+ * @example
+ *   await lockEndUserCredentials(tx, user.id);
+ *   const { deliveryIds } = await moveAccountToAddress(tx, { user, email, emailVerified: false, via: 'operator' });
+ */
+export async function moveAccountToAddress(
+  tx: Prisma.TransactionClient,
+  args: {
+    user: Pick<EndUser, 'id' | 'emailVerified'>;
+    email: string;
+    emailVerified: boolean;
+    via: UserUpdateSource;
+  },
+): Promise<{ user: EndUser; sessionsRevoked: number; deliveryIds: string[] }> {
+  const updated = await tx.endUser.update({
+    where: { id: args.user.id },
+    data: { email: args.email, emailVerified: args.emailVerified },
+  });
+  // Links already mailed to the old address must not outlive the change.
+  await tx.emailVerificationToken.deleteMany({ where: { endUserId: args.user.id, consumedAt: null } });
+  await tx.passwordResetToken.deleteMany({ where: { endUserId: args.user.id, consumedAt: null } });
+  await tx.magicLinkToken.deleteMany({ where: { endUserId: args.user.id, consumedAt: null } });
+  const sessionsRevoked = await revokeAllForEndUser(args.user.id, tx);
+  const deliveryIds = await enqueueUserUpdated(tx, {
+    user: updated,
+    changed: args.user.emailVerified === args.emailVerified ? ['email'] : ['email', 'emailVerified'],
+    via: args.via,
+  });
+  return { user: updated, sessionsRevoked, deliveryIds };
+}
+
+/** True for the unique violation raised when another account holds the address. */
+export function isAddressTaken(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+}
+
+/**
  * @example
  *   await confirmEmailChange({ application, token, sessionEndUserId: req.endUser?.id });
  */
@@ -229,23 +270,11 @@ export async function confirmEmailChange(input: {
         data: { consumedAt: new Date() },
       });
       if (spent.count !== 1) throw linkInvalid();
-      const updated = await tx.endUser.update({
-        where: { id: user.id },
-        data: { email: token.email, emailVerified: true },
-      });
-      // Links already mailed to the old address must not outlive the change.
-      await tx.emailVerificationToken.deleteMany({ where: { endUserId: user.id, consumedAt: null } });
-      await tx.passwordResetToken.deleteMany({ where: { endUserId: user.id, consumedAt: null } });
-      await tx.magicLinkToken.deleteMany({ where: { endUserId: user.id, consumedAt: null } });
-      await revokeAllForEndUser(user.id, tx);
-      return enqueueUserUpdated(tx, {
-        user: updated,
-        changed: user.emailVerified ? ['email'] : ['email', 'emailVerified'],
-        via: 'self',
-      });
+      const moved = await moveAccountToAddress(tx, { user, email: token.email, emailVerified: true, via: 'self' });
+      return moved.deliveryIds;
     });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw addressTaken();
+    if (isAddressTaken(err)) throw addressTaken();
     throw err;
   }
   kickDeliveries(deliveryIds);

@@ -419,6 +419,18 @@ describe('email-verification configuration', () => {
    * constant body for a publishable caller, the real outcome for a secret one,
    * no status-code difference, and no `EMAIL_ALREADY_VERIFIED`.
    */
+  it('never hands a browser caller the raw token, so an address is not confirmed without its mailbox', async () => {
+    const accessToken = await signUp().then((r) => (r.json().data as { accessToken: string }).accessToken);
+    const sent = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/send-verification',
+      headers: { authorization: `Bearer ${publishableKey}`, 'x-rekey-user-token': accessToken },
+      payload: {},
+    });
+    expect(sent.statusCode).toBe(200);
+    expect(sent.json().data).toEqual({ emailSent: false, verificationToken: null });
+  });
+
   describe('POST /auth/resend-verification', () => {
     const resend = (email: string, key: string, body: Record<string, unknown> = {}) =>
       app.inject({

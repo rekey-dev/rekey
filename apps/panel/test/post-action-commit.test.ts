@@ -52,6 +52,8 @@ const NOTHING_TO_REFRESH: Record<string, string> = {
   // The first half of an installer upload: returns the address the browser
   // sends the file to. Adding the file, which finishes it, revalidates.
   'startReleaseUpload': 'installer upload address',
+  // Asks the bucket why an upload got no answer. The page shows the reason itself.
+  'explainNoAnswer': 'why an upload got no answer',
 };
 
 describe('rule 1: every Server Action re-renders the page', () => {

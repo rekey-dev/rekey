@@ -189,7 +189,7 @@ export default async function CustomTemplatePage({
     return (
       <Card className="space-y-2">
         <p className="text-sm">No custom template with the key {key} in this product.</p>
-        <Link href={`/applications/${id}/email/custom`} className="text-sm text-[var(--color-primary)] hover:underline">
+        <Link href={`/applications/${id}/email/custom`} className="text-sm text-[var(--color-primary)] underline underline-offset-2">
           Back to custom templates
         </Link>
       </Card>
@@ -415,7 +415,7 @@ export default async function CustomTemplatePage({
           )}
           <div className="space-y-1 pt-2">
             <h4 className="text-xs font-semibold">Send from your backend</h4>
-            <pre className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-[11px]">
+            <pre tabIndex={0} className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-[11px]">
               {`await rekey.email.send({
   template: '${template.key}',
   to: user.email,

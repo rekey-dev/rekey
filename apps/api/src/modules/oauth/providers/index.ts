@@ -22,6 +22,7 @@ import { MicrosoftProvider } from './microsoft.js';
 import { DiscordProvider } from './discord.js';
 import { GitlabProvider } from './gitlab.js';
 import { SlackProvider } from './slack.js';
+import { AppleProvider } from './apple.js';
 import { OidcProvider } from './oidc.js';
 
 const registry = new Map<string, OAuthProvider>();
@@ -31,6 +32,7 @@ registry.set('microsoft', new MicrosoftProvider());
 registry.set('discord', new DiscordProvider());
 registry.set('gitlab', new GitlabProvider());
 registry.set('slack', new SlackProvider());
+registry.set('apple', new AppleProvider());
 registry.set('oidc', new OidcProvider());
 
 export function getOAuthProvider(name: string): OAuthProvider | null {
@@ -57,6 +59,7 @@ const DISPLAY_NAMES: Readonly<Record<string, string>> = {
   discord: 'Discord',
   gitlab: 'GitLab',
   slack: 'Slack',
+  apple: 'Apple',
   // The generic provider fronts whatever issuer the operator pointed it at, so
   // it cannot name the brand. "SSO" is what a user expects on that button.
   oidc: 'SSO',

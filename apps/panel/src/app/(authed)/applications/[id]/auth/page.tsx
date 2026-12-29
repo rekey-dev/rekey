@@ -1,6 +1,7 @@
 import * as React from 'react';
 import Link from '@/components/Link';
-import { readErrorFlash, getApplication } from '@/lib/api';
+import { api, readErrorFlash, getApplication } from '@/lib/api';
+import { Banner } from '@/components/Banner';
 import { ActionForm } from '@/components/ActionForm';
 import { PageHeader } from '@/components/PageHeader';
 import { ApiErrorText } from '@/components/api-error';
@@ -13,6 +14,7 @@ import { JumpList } from '@/components/JumpList';
 import { BlockedDomainsInput } from '@/components/BlockedDomainsInput';
 import { savedStateKey } from '@/lib/saved-state-key';
 import { MoreOptions } from '@/components/MoreOptions';
+import { AddressListField } from '@/components/AddressListField';
 
 
 
@@ -39,6 +41,14 @@ export default async function AuthMethodsPage({
   const saved = sp.saved === '1';
 
   const app = await getApplication(id);
+  const noEmailDelivery = await api<{ transport: string }>({
+    method: 'GET',
+    path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/email-config`,
+    interruptOnAccessError: false,
+  }).then(
+    (config) => config.transport === 'none',
+    () => false,
+  );
   const enabled = new Set(app.authConfig.methods ?? []);
   const oauthCount = Object.keys(app.oauthConfig ?? {}).length;
   // Prefer the 3-way signupMode; fall back to the legacy boolean for apps
@@ -110,6 +120,7 @@ export default async function AuthMethodsPage({
           { href: '#app-urls', label: 'Your product' },
           { href: '#passwords', label: 'Passwords & two-factor' },
           { href: '#sessions', label: 'Verification & sessions' },
+          { href: '#devices', label: 'Devices' },
         ]}
       />
 
@@ -156,7 +167,7 @@ export default async function AuthMethodsPage({
               </div>
               <Link
                 href={`/applications/${id}/oauth`}
-                className="shrink-0 text-xs font-medium text-[var(--color-primary)] hover:underline"
+                className="shrink-0 text-xs font-medium text-[var(--color-primary)] underline underline-offset-2"
               >
                 {oauthCount === 0 ? 'Configure →' : 'Manage →'}
               </Link>
@@ -468,8 +479,7 @@ export default async function AuthMethodsPage({
             title="Verification & sessions"
             description={
               <>
-                Whether an unverified address gets a session, how sessions are tied to devices, and
-                how access tokens are signed. To sign every customer out at once, use{' '}
+                Whether an unverified address gets a session, and how access tokens are signed. To sign every customer out at once, use{' '}
                 <Link href={`/applications/${id}/settings#force-logout`} className="underline">
                   Sign out all customers
                 </Link>{' '}
@@ -477,6 +487,22 @@ export default async function AuthMethodsPage({
               </>
             }
           />
+          {noEmailDelivery && (
+            <Banner tone="warning">
+              This product cannot send email yet, so customers have no way to confirm their address. They can still
+              sign up, sign in and join a team from an invitation link, which is shown to the person who invites them
+              to pass on. They cannot add a passkey or two-step sign-in until their address is confirmed, and with
+              &ldquo;Require a verified email&rdquo; on they cannot sign in at all.{' '}
+              <Link href={`/applications/${id}/email`} className="underline">
+                Set up email delivery
+              </Link>
+              , or confirm a customer yourself from{' '}
+              <Link href={`/applications/${id}/end-users`} className="underline">
+                Customers
+              </Link>
+              . If your own server sends the confirmation email, nothing here needs to change.
+            </Banner>
+          )}
           <Card className="space-y-5">
 
             <ToggleRow
@@ -510,12 +536,9 @@ export default async function AuthMethodsPage({
 
             <MoreOptions
               form="auth-sessions-edit"
-              summary="Token signing, devices, account deletion"
+              summary="Token signing, account deletion, passkeys"
               mustOpen={
                 tokenAlg !== 'HS256' ||
-                (app.authConfig.deviceBinding ?? 'optional') !== 'optional' ||
-                (app.authConfig.deviceRelease ?? 'self_service') !== 'self_service' ||
-                (app.authConfig.deviceOverLimit ?? 'keep') !== 'keep' ||
                 (app.authConfig.accountDeletion ?? 'self_service') !== 'self_service'
               }
             >
@@ -543,89 +566,6 @@ export default async function AuthMethodsPage({
                 </select>
               </Field>
 
-
-
-              {/* This setting exists on the schema, on the PATCH body, in the
-                  published OpenAPI and in the operator MCP tool, and had no
-                  control here, so device binding could only ever be switched on
-                  over the API or by an agent, and a deployment driven from the
-                  panel could not use the feature at all. The parity test that
-                  keeps those four surfaces in step compares API artifacts only,
-                  which is why the omission was silent. */}
-              <Field
-                label="Device binding"
-                hint={
-                  <>
-                    Binds each session to the device it was created on. The client sends an opaque
-                    fingerprint at sign-in; Rekey records a device, enforces the plan&apos;s{' '}
-                    <code className="text-xs">max_devices</code> limit (set under What is included), and
-                    puts the device id in the token as the <code className="text-xs">dev</code> claim.{' '}
-                    <strong>Required</strong> refuses a sign-in that carries no fingerprint, so turn
-                    it on only once your clients send one. Otherwise every sign-in fails. Devices
-                    are listed and released per customer under Customers.
-                  </>
-                }
-              >
-                <select
-                  name="deviceBinding"
-                  defaultValue={app.authConfig.deviceBinding ?? 'optional'}
-                  className={`${inputCls} w-full sm:w-72`}
-                >
-                  <option value="optional">Optional: bind when a fingerprint is sent</option>
-                  <option value="required">Required: refuse sign-in without a fingerprint</option>
-                </select>
-              </Field>
-
-              <Field
-                label="Device release"
-                hint={
-                  <>
-                    Who may free a device slot. <strong>Customers</strong> can release their own
-                    devices from your app. <strong>Operators only</strong> refuses that from the
-                    browser, so a customer at the limit asks your support team, who release it here
-                    under Customers (or your backend does, with a secret key). A release button
-                    your own backend offers keeps working; remove it if release should go through
-                    support. It only holds when device binding is <strong>Required</strong>;
-                    otherwise a customer at the limit signs in without a fingerprint and is not held
-                    by it.
-                  </>
-                }
-              >
-                <select
-                  name="deviceRelease"
-                  defaultValue={app.authConfig.deviceRelease ?? 'self_service'}
-                  className={`${inputCls} w-full sm:w-72`}
-                >
-                  <option value="self_service">Customers release their own devices</option>
-                  <option value="server_only">Operators only: release through support</option>
-                </select>
-              </Field>
-
-              <Field
-                label="Devices over the limit"
-                hint={
-                  <>
-                    What happens when a customer&rsquo;s device limit drops below the number of devices
-                    they have, after a downgrade or when a subscription ends. <strong>Keep</strong>{' '}
-                    leaves every device signed in and only refuses new ones.{' '}
-                    <strong>Release the oldest</strong> or <strong>the newest</strong> signs out the
-                    extra devices, counted by when each was first used, the next time any of the
-                    customer&rsquo;s devices signs in or refreshes its session. Like the limit itself, it
-                    only holds when device binding is <strong>Required</strong>.
-                  </>
-                }
-              >
-                <select
-                  name="deviceOverLimit"
-                  defaultValue={app.authConfig.deviceOverLimit ?? 'keep'}
-                  className={`${inputCls} w-full sm:w-72`}
-                >
-                  <option value="keep">Keep them all signed in</option>
-                  <option value="release_oldest">Release the oldest devices</option>
-                  <option value="release_newest">Release the newest devices</option>
-                </select>
-              </Field>
-
               <Field
                 label="Account deletion"
                 hint={
@@ -649,7 +589,171 @@ export default async function AuthMethodsPage({
                   <option value="off">Off: operators erase accounts</option>
                 </select>
               </Field>
+
+              <Field
+                label="Passkeys"
+                hint={
+                  <>
+                    Lets customers sign in with a fingerprint, face or security key. Enter the domain
+                    your app runs on, such as <code>example.com</code>, with no <code>https://</code>.
+                    A passkey made on that domain works on its subdomains too. Leave it empty to keep
+                    passkeys off.
+                  </>
+                }
+              >
+                <input
+                  name="passkeyDomain"
+                  defaultValue={app.authConfig.webauthn?.rpId ?? ''}
+                  placeholder="example.com"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={`${inputCls} w-full sm:w-72`}
+                />
+              </Field>
+
+              <AddressListField
+                kind="website"
+                name="passkeyPages"
+                label="Pages that may use passkeys"
+                initial={app.authConfig.webauthn?.rpOrigins ?? []}
+                placeholder="https://app.example.com"
+                addLabel="Add page"
+                empty="None listed, so passkeys work on https:// followed by the domain above."
+                hint={
+                  <>
+                    Each address customers sign in from, on the passkey domain or a subdomain of it.
+                    Use https, except for localhost while you build.
+                  </>
+                }
+              />
             </MoreOptions>
+          </Card>
+        </section>
+
+        {/* 6, Devices */}
+        <section id="devices" className="scroll-mt-28 md:scroll-mt-20 space-y-3">
+          <SectionHeader
+            title="Devices"
+            description="Whether a sign-in must come from a known device, and which of your websites are exempt."
+          />
+          <Card className="space-y-5">
+            <Field
+              label="Device binding"
+              hint={
+                <>
+                  Binds each session to the device it was created on. The client sends an opaque
+                  fingerprint at sign-in; Rekey records a device, enforces the plan&apos;s{' '}
+                  <code className="text-xs">max_devices</code> limit (set under What is included), and
+                  puts the device id in the token as the <code className="text-xs">dev</code> claim.{' '}
+                  <strong>Required</strong> refuses a sign-in that carries no fingerprint, so turn
+                  it on only once your apps send one. Your websites can sign in without one when listed below. Devices
+                  are listed and released per customer under Customers.
+                </>
+              }
+            >
+              <select
+                name="deviceBinding"
+                defaultValue={app.authConfig.deviceBinding ?? 'optional'}
+                className={`${inputCls} w-full sm:w-96`}
+              >
+                <option value="optional">Optional: bind when a fingerprint is sent</option>
+                <option value="required">Required: refuse sign-in without a fingerprint</option>
+              </select>
+            </Field>
+
+            <AddressListField
+              kind="website"
+              name="websiteOrigins"
+              label="Websites that sign in without a device"
+              initial={app.authConfig.websiteOrigins ?? []}
+              placeholder="https://example.com"
+              addLabel="Add website"
+              empty="No website is listed, so every sign-in needs a device while device binding is Required."
+              hint={
+                <>
+                  Lets a website run next to a desktop or mobile app without using up a customer&rsquo;s device limit.
+                  Applies while device binding is Required.
+                  <ul className="mt-2 list-disc space-y-1 pl-4">
+                    <li>
+                      A sign-in on a listed website takes no device slot. Desktop and mobile apps still have to send a
+                      device.
+                    </li>
+                    <li>
+                      It counts only when your website&rsquo;s server calls Rekey with a secret key and names this
+                      address in <code className="text-xs">X-Rekey-Website</code>. An app that copies the address is
+                      refused, so never put a secret key in an app. You can limit where secret keys work under{' '}
+                      <Link href={`/applications/${id}/access`} className="underline">
+                        Allowed origins &amp; IPs
+                      </Link>
+                      .
+                    </li>
+                    <li>
+                      Enter the address without a path. The <code className="text-xs">www.</code> form is a separate
+                      entry.
+                    </li>
+                    <li>After you remove a website, calls that name it are refused, so customers signed in there are signed out.</li>
+                  </ul>
+                  <a
+                    href="https://github.com/rekey-dev/rekey/blob/main/docs/devices.md#a-website-next-to-a-desktop-app"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-block underline underline-offset-2"
+                  >
+                    Set up a website and a desktop app
+                  </a>
+                </>
+              }
+            />
+
+            <Field
+              label="Device release"
+              hint={
+                <>
+                  Who may free a device slot. <strong>Customers</strong> can release their own
+                  devices from your app. <strong>Operators only</strong> refuses that from the
+                  browser, so a customer at the limit asks your support team, who release it here
+                  under Customers (or your backend does, with a secret key). A release button
+                  your own backend offers keeps working; remove it if release should go through
+                  support. It only holds when device binding is <strong>Required</strong>;
+                  otherwise a customer at the limit signs in without a fingerprint and is not held
+                  by it.
+                </>
+              }
+            >
+              <select
+                name="deviceRelease"
+                defaultValue={app.authConfig.deviceRelease ?? 'self_service'}
+                className={`${inputCls} w-full sm:w-96`}
+              >
+                <option value="self_service">Customers release their own devices</option>
+                <option value="server_only">Operators only: release through support</option>
+              </select>
+            </Field>
+
+            <Field
+              label="Devices over the limit"
+              hint={
+                <>
+                  What happens when a customer&rsquo;s device limit drops below the number of devices
+                  they have, after a downgrade or when a subscription ends. <strong>Keep</strong>{' '}
+                  leaves every device signed in and only refuses new ones.{' '}
+                  <strong>Release the oldest</strong> or <strong>the newest</strong> signs out the
+                  extra devices, counted by when each was first used, the next time any of the
+                  customer&rsquo;s devices signs in or refreshes its session. Like the limit itself, it
+                  only holds when device binding is <strong>Required</strong>.
+                </>
+              }
+            >
+              <select
+                name="deviceOverLimit"
+                defaultValue={app.authConfig.deviceOverLimit ?? 'keep'}
+                className={`${inputCls} w-full sm:w-96`}
+              >
+                <option value="keep">Keep them all signed in</option>
+                <option value="release_oldest">Release the oldest devices</option>
+                <option value="release_newest">Release the newest devices</option>
+              </select>
+            </Field>
           </Card>
         </section>
 
@@ -709,7 +813,7 @@ function Field({
 }): React.JSX.Element {
   return (
     <label className="block space-y-1">
-      <span className="text-xs font-medium text-[var(--color-fg)]">{label}</span>
+      <span className="block text-xs font-medium text-[var(--color-fg)]">{label}</span>
       {children}
       {hint && <span className="block text-xs text-[var(--color-muted-fg)]">{hint}</span>}
     </label>

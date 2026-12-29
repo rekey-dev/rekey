@@ -12,6 +12,7 @@ const VIA_LABEL: Record<string, string> = {
   byo_resend: 'Resend',
   byo_smtp: 'SMTP',
   default_resend: 'Default Resend',
+  default_smtp: 'Server SMTP',
   none: '—',
 };
 
@@ -140,10 +141,13 @@ export function EmailLogStatusFilter({
   basePath,
   active,
   pageSize,
+  extra,
 }: {
   basePath: string;
   active: string | undefined;
   pageSize?: number;
+  /** Other filters to carry on each link, such as the address searched for. */
+  extra?: Record<string, string>;
 }): React.JSX.Element {
   const opts: Array<{ value: string | undefined; label: string }> = [
     { value: undefined, label: 'All' },
@@ -154,7 +158,7 @@ export function EmailLogStatusFilter({
     { value: 'unknown', label: 'Unknown' },
   ];
   const buildHref = (value: string | undefined): string => {
-    const p = new URLSearchParams();
+    const p = new URLSearchParams(extra);
     if (value) p.set('status', value);
     // Preserve a non-default page size; offset intentionally omitted (reset to page 1).
     if (pageSize !== undefined && pageSize !== DEFAULT_PAGE_SIZE) p.set('ps', String(pageSize));

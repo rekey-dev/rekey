@@ -136,7 +136,9 @@ export function checkFileSignature(
   if (!key || !sig) return { status: 'invalid', reason: 'The signature is not a minisign signature.' };
   if (!key.keyId.equals(sig.keyId)) return { status: 'invalid', reason: 'The signature was made with another key than the signing key.' };
   if (!byKey(key, sig)) return { status: 'invalid', reason: 'The trusted comment of the signature does not verify against the signing key.' };
-  if (!upload) return { status: 'unverifiable', reason: 'The file is registered by address, so Rekey has never read it.' };
+  if (!upload) {
+    return { status: 'unverifiable', reason: 'The file is linked by address, so Rekey has not read it. The signature was made with your signing key.' };
+  }
   if (upload.status !== 'VERIFIED') return { status: 'unverifiable', reason: 'The uploaded file has not passed its check yet.' };
   if (sig.algorithm === 'Ed') {
     return upload.checkedLegacySignature === release.signature
@@ -164,7 +166,7 @@ const SIGNATURE_REFUSALS = {
   },
   unverifiable: {
     code: 'RELEASE_SIGNATURE_UNVERIFIABLE',
-    fix: "Upload the file through Rekey (POST /release-uploads), register it with its signature, wait for upload.status VERIFIED, and publish again. A file registered by address cannot be checked. Above 64 MiB, sign with minisign's default prehashed mode.",
+    fix: "Wait for each uploaded file's check to finish (upload.status VERIFIED) and publish again. Above 64 MiB, sign with minisign's default prehashed mode.",
   },
 } as const;
 
@@ -175,7 +177,9 @@ interface SignedFile {
 
 /**
  * Refuse publishing when a signing key is set and any file's signature does
- * not verify. No key, no refusal.
+ * not verify. No key, no refusal. A file linked by address passes when its
+ * signature is by the signing key: Rekey never reads hosted bytes, and Tauri
+ * still checks the file itself before installing it.
  *
  * @example
  * refuseUnsignedFiles(signingKey, files.map((release) => ({ release, upload: uploads.get(release.id) })));
@@ -183,8 +187,8 @@ interface SignedFile {
 export function refuseUnsignedFiles(signingKey: Pick<ReleaseSigningKey, 'publicKey'> | null, files: SignedFile[]): void {
   if (!signingKey) return;
   const failing = files
-    .map((file) => ({ file: file.release, check: checkFileSignature(signingKey, file.release, file.upload) }))
-    .filter(({ check }) => check.status !== 'verified');
+    .map((file) => ({ file: file.release, hosted: !file.upload, check: checkFileSignature(signingKey, file.release, file.upload) }))
+    .filter(({ check, hosted }) => check.status !== 'verified' && !(hosted && check.status === 'unverifiable'));
   if (failing.length === 0) return;
   const has = (status: SignatureCheckStatus) => failing.some(({ check }) => check.status === status);
   const refusal = has('invalid') ? SIGNATURE_REFUSALS.invalid : has('unsigned') ? SIGNATURE_REFUSALS.unsigned : SIGNATURE_REFUSALS.unverifiable;

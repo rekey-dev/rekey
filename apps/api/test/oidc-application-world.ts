@@ -50,7 +50,7 @@ export interface OidcApplicationWorld {
   setAuthConfig(fx: Fixture, patch: Record<string, unknown>): Promise<LightMyRequestResponse>;
   seedUser(fx: Fixture, email: string, metadata?: Record<string, unknown>): Promise<string>;
   registerClient(fx: Fixture): Promise<string>;
-  grant(fx: Fixture, args: { clientId: string; email: string; scope?: string }): Promise<Record<string, string>>;
+  grant(fx: Fixture, args: { clientId: string; email: string; scope?: string; resource?: string }): Promise<Record<string, string>>;
 }
 
 /** `getApp` is read on every call, so the world can be built before `beforeAll` has booted the app. */
@@ -159,7 +159,7 @@ export function oidcApplicationWorld(getApp: () => FastifyInstance): OidcApplica
   /** Run the authorize form to a code, then redeem it. */
   async function grant(
     fx: Fixture,
-    args: { clientId: string; email: string; scope?: string },
+    args: { clientId: string; email: string; scope?: string; resource?: string },
   ): Promise<Record<string, string>> {
     const { verifier, challenge } = pkce();
     const authorize = await app.inject({
@@ -172,6 +172,7 @@ export function oidcApplicationWorld(getApp: () => FastifyInstance): OidcApplica
         code_challenge: challenge,
         code_challenge_method: 'S256',
         ...(args.scope !== undefined && { scope: args.scope }),
+        ...(args.resource !== undefined && { resource: args.resource }),
         email: args.email,
         password: PASSWORD,
         consent: 'allow',

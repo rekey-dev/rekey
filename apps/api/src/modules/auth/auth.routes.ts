@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ClientHintSchema, CLIENT_PLATFORMS, DeviceBindingRequestSchema, type ClientHint } from '@rekey.dev/shared-types';
 import { requestClient, type ClientContext } from '../../lib/client-platform.js';
+import { websiteClaim, type WebsiteClaim } from '../../lib/website-caller.js';
 import { authService } from './auth.service.js';
 import {
   requirePublishableOrSecretKey,
@@ -25,6 +26,7 @@ import { accountCredentialRoutes, emailChangeConfirmRoutes } from './account-cre
 import { ok, okPage, okFlag, errs, ref, type JsonSchema } from '../../lib/openapi.js';
 import { PaginationQuery, parsePagination, paged, paginationJsonSchema } from '../../lib/pagination.js';
 import { CREDENTIAL_BODY_LIMIT, SIGN_UP_BODY_LIMIT, WEBAUTHN_BODY_LIMIT } from '../../lib/body-limits.js';
+import { startEmailCodeSignIn, verifyEmailCodeSignIn } from './email-code-sign-in.js';
 import { assertVerifiedForCredential } from './user-lifecycle.js';
 
 // ---------------------------------------------------------------------------
@@ -112,6 +114,7 @@ function deviceContext(
   label: string | null;
   client: ClientContext;
   internalCaller: boolean;
+  website: WebsiteClaim | null;
 } {
   const client = requestClient(req, hint);
   return {
@@ -121,6 +124,7 @@ function deviceContext(
     label: binding?.label ?? null,
     client,
     internalCaller: req.internalCaller,
+    website: websiteClaim(req),
   };
 }
 
@@ -157,9 +161,12 @@ const DEVICE_BODY_SCHEMA = {
 const DEVICE_ERRORS_403 =
   ' Or DEVICE_LIMIT_REACHED: the account is at its `max_devices` entitlement; `details.devices` ' +
   'lists the active devices to release, and `details.selfRelease` is false when only an operator or a ' +
-  'secret key may release one; or DEVICE_BLOCKED: an operator blocked this device.';
+  'secret key may release one; or DEVICE_BLOCKED: an operator blocked this device; or ' +
+  'WEBSITE_SIGN_IN_NOT_ALLOWED: `X-Rekey-Website` names a site that is not listed, or came with a publishable key.';
 const DEVICE_ERRORS_400 =
-  ' Or DEVICE_FINGERPRINT_REQUIRED: the Application requires a `device` binding on sign-in.';
+  ' Or DEVICE_FINGERPRINT_REQUIRED: the Application requires a `device` binding on sign-in. ' +
+  "A website's own server is exempt when it calls with the secret key and names a site listed in " +
+  '`authConfig.websiteOrigins` in the `X-Rekey-Website` header.';
 
 /**
  * Append an end-user activity event to the security-events log. Fire-and-forget
@@ -208,6 +215,7 @@ const SignUpBody = z.object({
   password: z.string().min(1).max(256),
   metadata: z.record(z.unknown()).optional(),
   emailVerified: z.boolean().optional(),
+  invitationToken: z.string().min(1).max(512).optional(),
   verifyUrl: TokenizedUrl.optional(),
   device: DeviceBindingRequestSchema.optional(),
   client: ClientHintSchema.optional(),
@@ -256,6 +264,15 @@ const MagicLinkRequestBody = z.object({
 
 const MagicLinkVerifyBody = z.object({
   token: z.string().min(1).max(512),
+  device: DeviceBindingRequestSchema.optional(),
+  client: ClientHintSchema.optional(),
+});
+
+const EmailCodeStartBody = z.object({ email: z.string().email().max(254) });
+
+const EmailCodeVerifyBody = z.object({
+  email: z.string().email().max(254),
+  code: z.string().min(1).max(16),
   device: DeviceBindingRequestSchema.optional(),
   client: ClientHintSchema.optional(),
 });
@@ -426,6 +443,18 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
                 "origin the Application has registered or inside its own hosted portal, as for " +
                 '/auth/resend-verification. Left out, the link goes to the default verification page.',
             },
+            invitationToken: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 512,
+              description:
+                'The token of an organization invitation sent to this same address. While the invitation ' +
+                'can be accepted, the account is created even when `authConfig.signupMode` is closed to ' +
+                'this caller, and joins the organization at the invited role in the same transaction. The ' +
+                'token from the emailed link also marks the address verified; the one from the ' +
+                'create-invitation response does not. A token that is unknown, expired, revoked, used or ' +
+                'for another address is ignored, so the sign-up is answered as if none was sent.',
+            },
             device: DEVICE_BODY_SCHEMA,
             client: CLIENT_BODY_SCHEMA,
           },
@@ -446,7 +475,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
             403:
               BOOTSTRAP_403 +
               DEVICE_ERRORS_403 +
-              ' Also: SIGNUP_DISABLED: public sign-up is off for this Application; or ' +
+              ' Also: SIGNUP_DISABLED: public sign-up is off for this Application and no usable ' +
+              '`invitationToken` came with the request; or ' +
               'EMAIL_VERIFIED_REQUIRES_SECRET_KEY: a publishable caller sent `emailVerified: true`; or ' +
               'SIGNUP_REQUIRES_SECRET_KEY: the Application only allows creating end-users with ' +
               "a secret key; or TENANT_QUOTA_EXCEEDED: the workspace's end-user limit is " +
@@ -472,6 +502,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         ...(body.metadata !== undefined && { metadata: body.metadata }),
         ...(body.emailVerified !== undefined && { emailVerified: body.emailVerified }),
         ...(body.verifyUrl !== undefined && { verifyUrl: body.verifyUrl }),
+        ...(body.invitationToken !== undefined && { invitationToken: body.invitationToken }),
         device: deviceContext(req, body.device, body.client),
         // Signup policy: a `secret_only` app refuses creation via a pub key.
         ...(req.authKind !== undefined && { authKind: req.authKind }),
@@ -880,6 +911,124 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.post(
+    '/email-code/start',
+    {
+      bodyLimit: CREDENTIAL_BODY_LIMIT,
+      config: { rateLimit: authRateLimit(10) },
+      schema: {
+        tags: ['Public · Auth'],
+        summary: 'Email a six-digit sign-in code to an address',
+        description:
+          'The magic link for a desktop app, or for someone who opens their mail on another device. ' +
+          'Governed by the same `magic_link` method switch and sign-up mode. Enumeration-safe: a ' +
+          'publishable key gets the same body whether the address has an account, may create one, or ' +
+          'neither. The code works once, for 10 minutes; five wrong tries end it, and a new request ' +
+          'replaces it. It is never returned in the response.',
+        security: [{ apiKey: [] }, { publishableKey: [] }],
+        body: {
+          type: 'object',
+          required: ['email'],
+          properties: { email: { type: 'string', format: 'email', maxLength: 254 } },
+        },
+        response: {
+          200: ok(
+            {
+              type: 'object',
+              properties: {
+                emailSent: {
+                  type: 'boolean',
+                  description:
+                    'Always true for a publishable key, whatever happened. A secret key is told whether ' +
+                    'a code went out.',
+                },
+                expiresInSeconds: { type: 'integer', description: 'How long a code that was sent works.' },
+              },
+              required: ['emailSent', 'expiresInSeconds'],
+            },
+            'Always 200; see field semantics.',
+          ),
+          ...errs({
+            ...BOOTSTRAP_ERRORS,
+            ...EMAIL_REQUEST_ERRORS,
+            400: 'AUTH_METHOD_DISABLED: the `magic_link` method, which sign-in codes share, is off for this Application.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = EmailCodeStartBody.parse(req.body);
+      const result = await startEmailCodeSignIn({
+        application: req.application!,
+        email: body.email,
+        ...(req.authKind !== undefined && { authKind: req.authKind }),
+      });
+      return { success: true, data: result };
+    },
+  );
+
+  app.post(
+    '/email-code/verify',
+    {
+      bodyLimit: CREDENTIAL_BODY_LIMIT,
+      config: { rateLimit: authRateLimit(10) },
+      schema: {
+        tags: ['Public · Auth'],
+        summary: 'Exchange an emailed sign-in code for a session',
+        description:
+          'Returns the same `SignInOutcome` shape as /magic-link/verify: MFA-enrolled users get a ' +
+          'challenge token; otherwise a full session. An address with no account gets one, when the ' +
+          'sign-up mode lets this caller create it. Every code that does not work, and every address ' +
+          'that was never sent one, gets the same 401.',
+        security: [{ apiKey: [] }, { publishableKey: [] }],
+        body: {
+          type: 'object',
+          required: ['email', 'code'],
+          properties: {
+            email: { type: 'string', format: 'email', maxLength: 254 },
+            code: { type: 'string', minLength: 1, maxLength: 16, description: 'The six digits from the email.' },
+            device: DEVICE_BODY_SCHEMA,
+            client: CLIENT_BODY_SCHEMA,
+          },
+        },
+        response: {
+          200: ok(ref('SignInOutcome'), 'A finished session, or an MFA challenge.'),
+          ...errs({
+            ...BOOTSTRAP_ERRORS,
+            400:
+              'AUTH_METHOD_DISABLED: the `magic_link` method, which sign-in codes share, is off for this Application.' +
+              DEVICE_ERRORS_400,
+            401:
+              BOOTSTRAP_401 +
+              ' Or SIGN_IN_CODE_INVALID: the code is wrong, expired, used, replaced by a newer one, ended by ' +
+              'five wrong tries, or was never sent.',
+            403:
+              BOOTSTRAP_403 +
+              DEVICE_ERRORS_403 +
+              ' Or END_USER_BANNED: an operator suspended the account. Also (new users only): SIGNUP_DISABLED: ' +
+              'public sign-up is off; or SIGNUP_REQUIRES_SECRET_KEY: this Application only allows creating ' +
+              "end-users with a secret key; or TENANT_QUOTA_EXCEEDED: the workspace's end-user limit is reached.",
+            503: 'DEPENDENCY_UNAVAILABLE: the code store (Redis) is unreachable. Answered for every address alike.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = EmailCodeVerifyBody.parse(req.body);
+      const outcome = await verifyEmailCodeSignIn({
+        application: req.application!,
+        email: body.email,
+        code: body.code,
+        device: deviceContext(req, body.device, body.client),
+        ...(req.authKind !== undefined && { authKind: req.authKind }),
+      });
+      if (!outcome.mfaRequired) {
+        recordEndUserEvent(req, 'user.signed_in', outcome.endUser.id, { via: 'email_code' });
+      }
+      return { success: true, data: shapeSignInOutcome(outcome) };
+    },
+  );
+
   // ---------- Passkey authentication (unauthenticated; pairs with /sign-in) ----------
   app.post(
     '/passkey/authenticate/start',
@@ -1241,8 +1390,8 @@ export async function authenticatedAuthRoutes(app: FastifyInstance): Promise<voi
         description:
           'Mints a 24-hour single-use verification token bound to (user, application, email). ' +
           'If email transport is configured (BYO Resend or RESEND_DEFAULT_*), we send the email ' +
-          'and `verificationToken` is null. Otherwise we return the raw token for the caller to ' +
-          'forward via their own provider.',
+          'and `verificationToken` is null. Otherwise a secret-key caller gets the raw token to ' +
+          'forward via their own provider; a publishable (browser) caller never does.',
         security: [
           { publishableKey: [], userToken: [] },
           { apiKey: [], userToken: [] },
@@ -1263,7 +1412,7 @@ export async function authenticatedAuthRoutes(app: FastifyInstance): Promise<voi
                 verificationToken: {
                   type: 'string',
                   nullable: true,
-                  description: 'Non-null only when the Application has no email transport configured.',
+                  description: 'Non-null only for a secret-key caller when the Application has no email transport configured.',
                 },
               },
               required: ['emailSent', 'verificationToken'],
@@ -1283,6 +1432,7 @@ export async function authenticatedAuthRoutes(app: FastifyInstance): Promise<voi
         application: req.application!,
         endUserId: req.endUser!.id,
         ...(body.verifyUrl !== undefined && { verifyUrl: body.verifyUrl }),
+        ...(req.authKind !== undefined && { authKind: req.authKind }),
       });
       return { success: true, data: result };
     },

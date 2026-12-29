@@ -54,6 +54,7 @@ import { operatorWriteTools } from '../src/modules/tenant-mcp/operator-write-too
  * point of listing them rather than filtering by shape.
  */
 const NOT_PATCHABLE: Record<string, string> = {
+  mcpResources: 'its own route, PUT /tenant/applications/:id/mcp-resources, which also refuses the hosted server',
   // KNOWN PRODUCT GAP, not an oversight in this test.
   //
   // `webauthn` ({ rpId, rpOrigins, rpName }) is required before any passkey
@@ -89,6 +90,7 @@ const NOT_IN_MCP: Record<string, string> = {
   // WHO decides, not about which surface happens to have a control. Reverted.
   oidcEnabled: 'operator-console decision, see docs/oidc-provider.md',
   dynamicClientRegistration: 'operator-console decision, see docs/oidc-provider.md',
+  deviceAuthorizationEnabled: 'operator-console decision, see docs/mcp.md',
 };
 
 /**

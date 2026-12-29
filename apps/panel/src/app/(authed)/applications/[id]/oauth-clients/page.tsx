@@ -72,6 +72,16 @@ async function revokeClient(
   redirect(`/applications/${applicationId}/oauth-clients?e=revoked`);
 }
 
+async function setDeviceSignIn(applicationId: string, on: boolean, _formData: FormData): Promise<void> {
+  'use server';
+  await api({
+    method: 'PATCH',
+    path: `/api/v1/tenant/applications/${encodeURIComponent(applicationId)}/auth-config`,
+    body: { deviceAuthorizationEnabled: on },
+  });
+  redirect(`/applications/${applicationId}/oauth-clients?e=${on ? 'device_on' : 'device_off'}`);
+}
+
 const FLAGS: Record<string, { tone: 'success' | 'info'; text: string }> = {
   revoked: { tone: 'success', text: 'Client revoked. Its codes and tokens no longer resolve.' },
   reg_closed: {
@@ -79,6 +89,11 @@ const FLAGS: Record<string, { tone: 'success' | 'info'; text: string }> = {
     text: 'Open registration is off. Existing clients keep working; no new ones can register.',
   },
   reg_open: { tone: 'info', text: 'Open registration is on. Anyone can register a client.' },
+  device_on: { tone: 'success', text: 'Sign-in from a CLI or TV is on. Registered clients can ask for a code.' },
+  device_off: {
+    tone: 'success',
+    text: 'Sign-in from a CLI or TV is off. Codes already shown stop working; devices already signed in stay signed in.',
+  },
   oidc_saved: { tone: 'success', text: 'OpenID Connect provider settings saved.' },
 };
 
@@ -111,6 +126,10 @@ export default async function OAuthClientsPage({
 
   const registrationOpen =
     (app.authConfig as { dynamicClientRegistration?: boolean }).dynamicClientRegistration !== false;
+
+  const mcpEnabled = (app.authConfig as { mcpEnabled?: boolean }).mcpEnabled === true;
+  const deviceSignIn =
+    (app.authConfig as { deviceAuthorizationEnabled?: boolean }).deviceAuthorizationEnabled === true;
 
   // A failed read must not take the page down, the toggle is the control an
   // operator reaches for when something has gone wrong, and it does not depend
@@ -255,6 +274,32 @@ export default async function OAuthClientsPage({
               className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]"
             >
               {registrationOpen ? 'Close registration' : 'Open registration'}
+            </SubmitButton>
+          </ActionForm>
+        </div>
+      </section>
+
+      <section id="device-sign-in" className="scroll-mt-28 md:scroll-mt-20 rounded-lg border border-[var(--color-border)] p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+          <div>
+            <h2 className="text-sm font-semibold">Sign in from a CLI or TV</h2>
+            <p className="mt-1 max-w-2xl text-sm text-[var(--color-muted-fg)]">
+              For apps that cannot open a browser. The app shows a short code; your customer types it
+              on their phone or computer, signs in there and allows it.{' '}
+              {deviceSignIn
+                ? 'On. Any registered client below can ask for a code.'
+                : 'Off. Leave it off unless one of your clients needs it: someone can be talked into typing a code they did not ask for.'}
+              {deviceSignIn && !oidcEnabled && !mcpEnabled
+                ? ' It does nothing until OpenID Connect (above) or the MCP server is on.'
+                : null}
+            </p>
+          </div>
+          <ActionForm action={setDeviceSignIn.bind(null, id, !deviceSignIn)} className="shrink-0">
+            <SubmitButton
+              pendingLabel="Saving…"
+              className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]"
+            >
+              {deviceSignIn ? 'Turn off' : 'Turn on'}
             </SubmitButton>
           </ActionForm>
         </div>

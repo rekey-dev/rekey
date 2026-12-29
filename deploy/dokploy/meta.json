@@ -1,0 +1,13 @@
+{
+  "id": "rekey",
+  "name": "Rekey",
+  "version": "main",
+  "description": "Sell, license and update your software from one server you run: customer sign-in, payments through your own provider account, licence keys that work offline, and update feeds for installed apps.",
+  "logo": "rekey.svg",
+  "links": {
+    "github": "https://github.com/rekey-dev/rekey",
+    "website": "https://rekey.dev/",
+    "docs": "https://github.com/rekey-dev/rekey/blob/main/docs/deploy-dokploy.md"
+  },
+  "tags": ["licensing", "billing", "auth", "payments", "self-hosted"]
+}

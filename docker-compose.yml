@@ -170,6 +170,8 @@ services:
       # nested mapping and rejects. Unquoted, this made every `docker compose`
       # command on the repo fail — including quickstart step one.
       ENCRYPTION_KEY:    "${ENCRYPTION_KEY:?generate one with openssl rand -hex 32}"
+      # Set only while ENCRYPTION_KEY is being replaced: docs/secrets-leaked.md.
+      ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       SUPER_ADMIN_KEY:   "${SUPER_ADMIN_KEY:?set SUPER_ADMIN_KEY in .env (openssl rand -hex 32)}"
       API_URL:           http://api:3030
       # Public panel origin — the operator MCP OAuth authorize endpoint
@@ -203,6 +205,18 @@ services:
       # `invite` (or `closed`) in the same edit. The API logs a warning at boot
       # when it finds `open` with NODE_ENV=production.
       OPERATOR_SIGNUP_MODE: ${OPERATOR_SIGNUP_MODE:-open}
+      # Lets a webhook endpoint be a private or localhost address, and plain
+      # http. Set `true` in .env to send webhooks to an app running on this
+      # machine while you try things out; leave it unset on a public server.
+      WEBHOOK_ALLOW_PRIVATE_TARGETS: ${WEBHOOK_ALLOW_PRIVATE_TARGETS:-}
+      # Optional SMTP server for your own password reset, team invitations and
+      # alerts. Never used for a product's mail to its customers.
+      SMTP_DEFAULT_HOST: ${SMTP_DEFAULT_HOST:-}
+      SMTP_DEFAULT_PORT: ${SMTP_DEFAULT_PORT:-}
+      SMTP_DEFAULT_SECURE: ${SMTP_DEFAULT_SECURE:-}
+      SMTP_DEFAULT_USER: ${SMTP_DEFAULT_USER:-}
+      SMTP_DEFAULT_PASSWORD: ${SMTP_DEFAULT_PASSWORD:-}
+      SMTP_DEFAULT_FROM: ${SMTP_DEFAULT_FROM:-}
       # Starting ceilings for every workspace this deployment creates (JSON,
       # TenantLimitsSchema — e.g. {"maxProductionApps":1}). Empty = unlimited,
       # which is the default and what every workspace gets today.
@@ -216,6 +230,7 @@ services:
       # Deployment-wide rollups under /api/v1/admin/metrics (overview, services,
       # locked-accounts and the like). Off unless "true".
       ADMIN_DEPLOYMENT_METRICS_ENABLED: ${ADMIN_DEPLOYMENT_METRICS_ENABLED:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       # RFC 7591 dynamic client registration on the OPERATOR MCP authorization
       # server: open (default) | disabled. Open is what lets Claude Desktop /
       # Claude Code / Cursor connect without you hand-registering a client, and

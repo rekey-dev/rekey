@@ -121,6 +121,11 @@ const CASES: Record<BillingEventType, { data: object; sentence: string; over?: o
     data: { planSlug: 'pro', atPeriodEnd: true, cause: 'operator' },
     sentence: 'Subscription to pro cancelled at the end of its period',
   },
+  'subscription.resumed': { data: { planSlug: 'pro' }, sentence: 'Cancellation of pro withdrawn; it renews as before' },
+  'subscription.plan_changed': {
+    data: { fromPlanSlug: 'pro', toPlanSlug: 'team', before: USD, after: USD, cause: 'end_user' },
+    sentence: 'Subscription moved from pro to team',
+  },
   'subscription.granted': { data: { planSlug: 'pro', price: null }, sentence: 'Subscription to pro granted' },
   'subscription.imported': { data: { planSlug: 'pro', price: USD, importRunId: 'run_1' }, sentence: 'Subscription to pro imported' },
   'subscription.priced': {

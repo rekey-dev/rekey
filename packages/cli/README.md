@@ -2,13 +2,13 @@
 
 `rekey` — command-line interface for **[Rekey](https://rekey.dev)** deployments. Designed for both human developers and AI agents.
 
-> **Which commands need which credential.** `init`, `apps` and
+> **Which commands need which credential.** `init`, `apps`, `operators` and
 > `plans list|create|set-active` call the deployment-wide admin API
 > (`/api/v1/admin/*`) with `SUPER_ADMIN_KEY`, which only whoever runs the
 > deployment holds. A Rekey Cloud workspace has no such key, so on Cloud use
 > the panel (panel.rekey.dev) for what `rekey init` does, and the hosted
 > operator MCP ([rekey.dev/docs/mcp](https://rekey.dev/docs/mcp)) to give an
-> agent your workspace. `plans prices`, `coupons`, `billing`, `payments`, `refunds`,
+> agent your workspace. `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `licenses`,
 > `analytics` and the money checks of `doctor` take an operator personal
 > access token (`REKEY_OPERATOR_TOKEN`), and `lists` an Application secret key
 > (`REKEY_SECRET`): those work on Cloud too. The Cloud quickstart is
@@ -68,9 +68,10 @@ Ships with the 3.0.0 release line. Everything below in "Implemented" is real and
 | Command | Needs | What it does |
 |---|---|---|
 | `rekey version` | none | Print the CLI version. `rekey --version` / `-V` print the same thing; the subcommand is the one that honours `--json`. |
-| `rekey doctor [--app <id>]` | `REKEY_URL` | Config and connectivity (`/health` probe, env checks), then the money checks below. Exits non-zero when any check is `fail`. Run this first. |
+| `rekey doctor [--app <id>] [--production]` | `REKEY_URL` | Config and connectivity (`/health` probe, env checks), then the money checks below. `--production` adds the checks to run before real customers arrive. Exits non-zero when any check is `fail`. Run this first. |
 | `rekey init` | admin | One-shot bootstrap: create tenant, owner invite, application, first API key. With `--json` the document is `{ tenant, ownerInvite, application, apiKey }` at the top level, with no `success`/`data` envelope on the success path, so the secret is at **`apiKey.rawKey`**, printed exactly once. (The `{ success: false, error }` envelope appears only on failure, on stderr.) `ownerInvite` is `{ email, role, expiresAt, token, url, signupMode, nextStep }`: a single-use link, valid 7 days, that makes `--owner-email` the tenant's OWNER when they sign up or sign in through it. `url` is null when the API has no `PANEL_URL`; open `<panel>/accept-invite?token=<token>` instead. `signupMode` is read from `GET /api/v1/tenant/auth/signup-mode` (null if that fails) and `nextStep` is worded for it: in `closed` mode only an existing account can accept. Without the link the owner has no way into the tenant: signing up normally creates a separate, empty workspace. Against an API too old to bind the invite to the tenant, `init` revokes the key and fails with `CLI_INVITE_UNBOUND` before creating the Application; upgrade the API to 2.2.0 or later. |
 | `rekey apps list \| get <id> \| create` | admin | Application CRUD. `create` takes `--environment PRODUCTION\|STAGING\|DEVELOPMENT`, which fixes the key prefix (`rp_live_` / `rp_test_`) and defaults to DEVELOPMENT. |
+| `rekey operators reset-link --email <email>` | admin | Print a password-reset link for a panel account, for a server that cannot send email. The link works once, for an hour, and is recorded in the security log. `warning` (null otherwise) says what using it removes when the account never confirmed its address: the API keys it created are revoked and its webhook endpoints switched off. Needs an API with `POST /api/v1/admin/operators/reset-link`. |
 | `rekey plans list \| create \| set-active` | admin | Plan management. `list` prints each plan with every price it sells at. `create --amount` is an integer in minor units of `--currency`, and makes **SUBSCRIPTION** plans only, see below. |
 | `rekey plans prices list <plan> --app <id>` | operator | Every price of a plan, the default one first, with its id and its registration at the provider. `<plan>` is the plan's id or slug. |
 | `rekey plans prices add <plan> <currency> <amount> --app <id> [--countries IN,NP]` | operator | Add a price in another currency. `<amount>` is an integer in minor units of `<currency>`. Without `--countries` the price applies wherever its currency is the local one. |
@@ -89,6 +90,8 @@ Ships with the 3.0.0 release line. Everything below in "Implemented" is real and
 | `rekey billing price-fallbacks --app <id> [--from ISO] [--to ISO]` | operator | Count the checkouts that charged a default price because the buyer's currency could not be charged. |
 | `rekey payments show <paymentId> --app <id>` | operator | One payment: amount, refunded total, provider, and whether it can be refunded through Rekey, with the reason when it cannot. |
 | `rekey refunds list <paymentId> --app <id>` | operator | The refunds of a payment, oldest first. Issue a refund in the panel. |
+| `rekey licenses issue --app <id> --customer <id> [--kind PERPETUAL\|TIMED\|SEATS] [--seats n] [--expires ISO] [--plan id] [--count n --label text] [--csv]` | operator | Issue one licence key, or a batch of up to 500 with `--count`. Each key is printed once; `--csv` prints `licence id,key` lines for a file. Needs a token with `applications:write`. |
+| `rekey licenses list --app <id> [--customer id] [--batch id]` / `rekey licenses revoke <licenseId> --app <id>` / `revoke --batch <batchId> --app <id>` | operator | List licences, and revoke one or a whole batch. |
 | `rekey lists ls` / `rekey lists export <key> [--format csv\|jsonl] [--status subscribed\|unsubscribed\|all] [--out <file>]` | secret | Read an Application's lists and their members. `export` needs a key minted with `contacts:read`. |
 | `rekey releases upload <files...> --app <id> --release-version 1.4.0 [--platform windows] [--arch x64] [--channel latest] [--format exe] [--notes text \| --notes-file path] [--minimum-version 1.2.0] [--publish [--rollout-percentage 10]] [--wait-seconds 600]` | operator | Hash each installer, send it straight to the bucket, add it to the version as a draft, and wait for Rekey to check the stored file. Platform and architecture are read from each file name unless given. A `.sig` named after a file becomes its signature. Tauri's updater bundles (`.app.tar.gz`, `.AppImage.tar.gz`, `.nsis.zip`, `.msi.zip`) are placed by their name too, and need their `.sig` to be offered by the Tauri updater endpoint. `--publish` publishes the version once every file has passed, and needs a token with `releases:publish`. Exits non-zero when the bucket refuses a file (`CLI_RELEASES_UPLOAD_REFUSED`), a check fails (`CLI_RELEASES_FILE_CHECK_FAILED`) or does not finish in time (`CLI_RELEASES_FILE_CHECK_PENDING`). The flag is `--release-version` because `--version` prints the CLI version. |
 | `rekey releases publish <version> --app <id> [--channel latest] [--rollout-percentage 10]` | operator | Publish every draft file of a version at once. Needs a token with `releases:publish`. |
@@ -112,11 +115,41 @@ Each check is `ok`, `warn`, `fail` or `skipped`, with a `message` and a `fix`. `
 | `reconciliation` | the billing log and the records disagree over the last 7 days | `fail` |
 | `billing-outbox` | billing events keep failing to reach the log. Needs `SUPER_ADMIN_KEY`; `skipped` without it | `fail` |
 
-#### `plans create` is subscription-only
+#### Before you go live: `rekey doctor --production`
 
-The super-admin route behind it implements SUBSCRIPTION plans and nothing else. This command used to carry `--kind`, `--license-kind`, `--meter-slug`, `--credits-amount` and friends; the route discarded them and answered 201, so `--kind LICENSE` reported success and created a subscription. Those flags are refused now, and the route rejects an unknown key instead of dropping it.
+```bash
+rekey doctor --production              # the server, and every product the token can see
+rekey doctor --production --app <id>   # the server, and one product
+```
 
-Create LICENSE, USAGE and CREDIT plans in the panel, or with `POST /api/v1/tenant/applications/:id/plans` and an operator token, which implements every kind (and `trialDays`).
+This runs everything above and then the checks below. Leave the flag off on a local or staging server, where some of these are meant to fail.
+
+| Check | What it means | How to fix it |
+|---|---|---|
+| `public-url` | `fail` when `REKEY_URL` is not https, or is localhost, a private address or a name only your own network knows. Customers' apps and payment providers could not reach it safely. | Put the API behind a public domain with a certificate and use that `https://` address. |
+| `readiness` | `fail` when `/health/ready` does not report both the database and Redis as up. It prints the server version either way. | Start whichever one is named, and check `DATABASE_URL` and `REDIS_URL`. |
+| `licence-signing-keys` | `fail` when `/.well-known/license-file-keys.json` serves no keys. Your apps use them to verify offline licence files. | Let your proxy pass `/.well-known/` to the API, and check that `ENCRYPTION_KEY` has not changed. |
+| `email-delivery` | `fail` when a product has no way to send email. Password resets, email verification and licence key emails would not arrive. | Add a Resend key or SMTP server under Settings, Email sending, or set `RESEND_DEFAULT_API_KEY` and `RESEND_DEFAULT_FROM` on the server. |
+| `sign-up-verification` | `warn` when anyone can sign up to a product and use the account without confirming their email address. | Turn on "Require email verification" under Sign-in methods. |
+| `provider-live-mode` | `fail` when a production product has an enabled payment provider in test mode, which takes no real money. Test mode is fine on a staging or development product. | Save the provider's live credentials, or disable it. |
+| `provider-webhooks` | `fail` when an enabled payment provider has no webhook configured. Payments would not be recorded. | Set up the webhook in the provider's settings under Billing setup, Providers. |
+| `webhook-https` | An enabled outgoing webhook uses plain `http://`. `fail` when the server refuses plain http, because it then sends that endpoint nothing. `warn` when the server permits it, because events travel unencrypted. | Change the endpoint to its `https://` address. |
+| `webhook-https-required` | `warn` when the server permits plain http webhooks. The server is then either not in production mode or allows private webhook targets. The API cannot tell which. | Set `NODE_ENV=production`, and remove `WEBHOOK_ALLOW_PRIVATE_TARGETS` unless you send webhooks inside your own network. |
+| `backups` | Always `skipped`: the CLI cannot see your backups. | Follow the [backup section of the deploy guide](https://github.com/rekey-dev/rekey/blob/main/docs/deploy-single-server.md#backups). |
+
+The five product checks need `REKEY_OPERATOR_TOKEN`. A server that lets only a signed-in panel user read the email or webhook settings leaves `email-delivery`, `webhook-https` and `webhook-https-required` as `skipped`; the `fix` names the panel page to look at. A `skipped` check does not change the exit code, so read those lines before you call a server ready. If the products cannot be read at all, a `products` check fails.
+
+#### `plans create` makes subscription and licence plans
+
+```bash
+rekey plans create --app <id> --slug pro --name Pro --amount 7900 --kind LICENSE
+rekey plans create --app <id> --slug studio --name Studio --amount 14900 --kind LICENSE --license-kind SEATS --license-seats-allowed 5
+rekey plans create --app <id> --slug yearly --name Yearly --amount 4900 --kind LICENSE --license-kind TIMED --license-duration-days 365
+```
+
+A licence plan is paid for once and gives the buyer a key. `--kind LICENSE` goes through the operator route, so it needs `REKEY_OPERATOR_TOKEN` with the `applications:write` scope; a subscription plan uses `SUPER_ADMIN_KEY` as before.
+
+USAGE and CREDIT plans are refused with `CLI_PLANS_KIND_UNSUPPORTED` rather than created as the wrong plan. Make those in the panel, or with `POST /api/v1/tenant/applications/:id/plans` and an operator token.
 
 ### Planned (not yet implemented)
 

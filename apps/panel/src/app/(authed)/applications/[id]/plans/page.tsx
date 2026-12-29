@@ -148,6 +148,9 @@ export default async function PlansPage({
   const noProvider = unbuyable.some((p) =>
     (p.checkout?.blockers ?? []).some((b) => b.code === 'NO_BILLING_PROVIDER'),
   );
+  const onlyMissingProvider = unbuyable.every((p) =>
+    (p.checkout?.blockers ?? []).every((b) => b.code === 'NO_BILLING_PROVIDER'),
+  );
 
   return (
     <CurrencyCatalog providers={ownBilling ? null : toChargingProviders(providers)} first={reportingCurrency}>
@@ -193,7 +196,22 @@ export default async function PlansPage({
           checkoutProviderLabels={providers.filter((d) => !isInboundOnly(d)).map((d) => d.label)}
         />
       )}
-      {unbuyable.length > 0 && !external && (
+      {unbuyable.length > 0 && !external && onlyMissingProvider && (
+        // One cause, said once: listing it under every plan buried the remedy.
+        <Banner tone="warning">
+          <p>
+            No payment provider is connected yet, so{' '}
+            {unbuyable.length === 1 ? 'your paid plan cannot' : `none of your ${unbuyable.length} paid plans can`} be bought.
+            A buyer who clicks Buy is refused.
+          </p>
+          <p className="mt-2">
+            <Link href={`/applications/${id}/billing/providers`} className="font-medium underline underline-offset-2">
+              Connect a payment provider
+            </Link>
+          </p>
+        </Banner>
+      )}
+      {unbuyable.length > 0 && !external && !onlyMissingProvider && (
         // The one state nothing else on this page reveals. Every other signal
         // says these plans are fine, so the notice has to say what the symptom
         // will be rather than only naming the state.

@@ -21,16 +21,18 @@ export type SecurityActorType = 'operator' | 'end_user' | 'system';
  *
  * The rule stays what it was, an emit site names a type from the shared union,
  * so the panel can label it, and this is the documented exception, not a way
- * around it. Both entries are the operator counterparts of `user.sign_in_failed`
+ * around it. The first two are the operator counterparts of `user.sign_in_failed`
  * / `user.locked_out`, added when operator sign-in failures were found to be
  * recorded nowhere at all. `humanizeSecurityEventType` degrades an unlabelled
  * key gracefully ("Sign in failed", "Locked out") rather than printing it raw,
  * so the panel is readable in the meantime.
  *
- * **Delete these two entries the moment shared-types carries them.** Nothing
+ * **Delete these entries the moment shared-types carries them.** Nothing
  * breaks if you forget, the union just stops narrowing usefully.
  */
-export type PendingSecurityEventType = 'operator.sign_in_failed' | 'operator.locked_out';
+export type PendingSecurityEventType =
+  | 'operator.sign_in_failed'
+  | 'operator.locked_out';
 
 /** Every type an emit site in this API may name. */
 export type EmittableSecurityEventType = SecurityEventType | PendingSecurityEventType;

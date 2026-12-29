@@ -30,6 +30,12 @@ describe('publishing a version', () => {
     expect(publishGaps([file({ upload: upload('PENDING'), signatureCheck: check('unsigned') })]).blocking).toHaveLength(1);
   });
 
+  it('lets a hosted file signed with the signing key through, since Rekey never reads it', () => {
+    const unverifiable = { status: 'unverifiable' as const, reason: '' };
+    expect(publishGaps([file({ upload: null, signatureCheck: unverifiable })]).blocking).toEqual([]);
+    expect(publishGaps([file({ upload: upload('VERIFIED'), signatureCheck: unverifiable })]).blocking).toHaveLength(1);
+  });
+
   it('warns of a Mac .dmg without the .zip electron-updater installs from', () => {
     expect(publishGaps([file({ platform: 'mac', format: 'dmg' })]).warnings[0]).toContain('no .zip');
     expect(publishGaps([file({ platform: 'mac', format: 'dmg' }), file({ platform: 'mac', format: 'zip' })]).warnings).toEqual([]);

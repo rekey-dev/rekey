@@ -13,6 +13,7 @@
  * NEVER skip the constant-time comparison on the consumer side.
  */
 
+import { isDevLoopback } from './dev-loopback.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 
@@ -69,6 +70,7 @@ export function isWebhookUrlSafe(
   const rawHost = parsed.hostname.toLowerCase();
   const host =
     rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (isDevLoopback(host)) return { ok: true };
   if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') {
     return { ok: false, reason: 'Loopback hostnames are not allowed.' };
   }

@@ -30,6 +30,7 @@ import type {
   EndUserLicenseDto,
   EndUserLicenseActivationDto,
   LicenseDeactivateResultDto,
+  EndUserLicenseKeyDto,
   FeatureCheckDto,
   PublicPlanPage,
   RekeyErrorShape,
@@ -39,9 +40,12 @@ import type {
   AuthResultDto,
   SignInOutcomeDto,
   LicenseVerifyResultDto,
+  PlanChangePreviewDto,
   SelfSubscriptionDto,
   CreateCheckoutRequest,
   CheckoutResultDto,
+  CreateGuestCheckoutRequest,
+  GuestCheckoutResultDto,
   ValidateCouponRequest,
   ValidateCouponResultDto,
   OrganizationWithRoleDto,
@@ -67,6 +71,19 @@ import type {
   EmailCodeRequest,
   SetPasswordRequest,
   EmailChangeRequest,
+  EmailChangeConfirmRequest,
+  EndUserDto,
+  ForgotPasswordRequest,
+  ForgotPasswordResultDto,
+  ResetPasswordRequest,
+  ChangePasswordRequest,
+  SendVerificationRequest,
+  SendVerificationResultDto,
+  VerifyEmailRequest,
+  OrganizationDto,
+  OrganizationMemberDto,
+  OrganizationRole,
+  OrganizationRoleDefDto,
 } from '@rekey.dev/shared-types';
 // NOTE the subpath. `RekeyError` is the ONLY value this package imports from
 // shared-types, everything above is a type and erases. Importing it from the
@@ -115,6 +132,46 @@ export interface PortalPaymentDto {
   receiptUrl: string | null;
 }
 
+/** A row from `listSessions()`: one place the user is signed in. */
+export interface EndUserSessionDto {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  userAgent: string | null;
+  ip: string | null;
+  deviceId: string | null;
+  /** True for the session the access token you sent belongs to. */
+  current: boolean;
+}
+
+/** A row from `listPasskeys()`. Pass `id` to `deletePasskey`, not `credentialId`. */
+export interface PasskeyDto {
+  id: string;
+  credentialId: string;
+  deviceName: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+/** What `mfaStatus()` resolves to. */
+export interface MfaStatusDto {
+  enabled: boolean;
+  remainingBackupCodes: number | null;
+  /** The Application's policy, `off` when two-factor cannot be set up at all. */
+  policy: 'off' | 'optional' | 'required';
+}
+
+/** What `mfaSetup()` resolves to. The backup codes are shown this once. */
+export interface MfaSetupDto {
+  /** An `otpauth://` URI, render it as a QR code. */
+  otpauthUrl: string;
+  backupCodes: string[];
+  warning: string;
+}
+
+/** The signed-in user's place in an organization. `baseRole` is the tier to gate on. */
+export type OrganizationMembershipDto = Omit<OrganizationMemberDto, 'email'>;
+
 export interface RekeyBrowserConfig {
   apiUrl: string;
   /**
@@ -124,6 +181,12 @@ export interface RekeyBrowserConfig {
    */
   publishableKey?: string;
   fetch?: typeof fetch;
+  /**
+   * Called when the API refuses an access token as expired or ended. Resolve a
+   * fresh token to have the request sent once more with it, or `null` to let
+   * the error through. `<RekeyProvider refreshUrl>` sets this for you.
+   */
+  onAccessTokenRejected?: (rejectedToken: string) => Promise<string | null>;
 }
 
 // RekeyError is the shared class (imported above), re-exported so the public
@@ -137,6 +200,23 @@ export { RekeyError };
  */
 function isSignedOutCode(code: string): boolean {
   return code === 'USER_TOKEN_INVALID' || code === 'END_USER_BANNED' || code === 'END_USER_ERASED';
+}
+
+/**
+ * The token was refused, as opposed to a wrong password or a missing step-up,
+ * which are 401 too and must never be sent twice. `UNKNOWN_ERROR` is a 401
+ * from a proxy in front of the API that answers without Rekey's envelope.
+ */
+function isAccessTokenRejected(err: unknown): boolean {
+  return (
+    err instanceof RekeyError &&
+    err.statusCode === 401 &&
+    (err.code === 'USER_TOKEN_INVALID' || err.code === 'UNKNOWN_ERROR')
+  );
+}
+
+function organizationPath(organizationId: string): string {
+  return `/api/v1/users/me/organizations/${encodeURIComponent(organizationId)}`;
 }
 
 /**
@@ -159,10 +239,17 @@ interface RawResp<T> {
   status: number;
 }
 
+interface CallCredentials {
+  accessToken?: string | null;
+  publishable?: boolean;
+  headers?: Record<string, string>;
+}
+
 export class RekeyBrowserClient {
   private readonly apiUrl: string;
   private readonly publishableKey: string | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly onAccessTokenRejected: RekeyBrowserConfig['onAccessTokenRejected'];
 
   constructor(config: RekeyBrowserConfig) {
     if (!config.apiUrl) {
@@ -182,6 +269,7 @@ export class RekeyBrowserClient {
     this.apiUrl = config.apiUrl.replace(/\/$/, '');
     this.publishableKey = config.publishableKey;
     this.fetchImpl = config.fetch ?? fetch.bind(globalThis);
+    this.onAccessTokenRejected = config.onAccessTokenRejected;
   }
 
   /**
@@ -276,6 +364,36 @@ export class RekeyBrowserClient {
     return this.bootstrap<SignInOutcomeDto>('POST', '/api/v1/auth/magic-link/verify', input);
   }
 
+  /**
+   * Email a six-digit sign-in code, for someone who reads their mail on another
+   * device. On whenever the `magic_link` method is. The answer is the same
+   * whether or not the address has an account, so show one neutral message.
+   *
+   * @example
+   * ```ts
+   * await client.startEmailCode({ email });
+   * show('If that address can sign in, we emailed it a code.');
+   * ```
+   */
+  startEmailCode(input: { email: string }): Promise<{ emailSent: boolean; expiresInSeconds: number }> {
+    return this.bootstrap('POST', '/api/v1/auth/email-code/start', input);
+  }
+
+  /**
+   * Exchange an emailed code for a session. Returns a `SignInOutcome` (branch
+   * on `mfaRequired`). A wrong, used, replaced or expired code rejects with
+   * `SIGN_IN_CODE_INVALID`; five wrong tries end a code.
+   *
+   * @example
+   * ```ts
+   * const outcome = await client.verifyEmailCode({ email, code: '048213' });
+   * if (outcome.mfaRequired) show('Enter the code from your authenticator app.');
+   * ```
+   */
+  verifyEmailCode(input: { email: string; code: string }): Promise<SignInOutcomeDto> {
+    return this.bootstrap<SignInOutcomeDto>('POST', '/api/v1/auth/email-code/verify', input);
+  }
+
   /** Exchange a refresh token for a fresh access/refresh pair. */
   refresh(refreshToken: string): Promise<AuthResultDto> {
     return this.bootstrap<AuthResultDto>('POST', '/api/v1/auth/refresh', { refreshToken });
@@ -284,6 +402,62 @@ export class RekeyBrowserClient {
   /** Revoke a refresh token (sign out). Idempotent. */
   signOut(refreshToken: string): Promise<{ signedOut: true }> {
     return this.bootstrap<{ signedOut: true }>('POST', '/api/v1/auth/sign-out', { refreshToken });
+  }
+
+  /**
+   * Email a password-reset link. The answer is the same whether or not the
+   * address has an account, and `resetToken` is always null in a browser, so
+   * show one neutral message. `resetUrl` (with `{token}`) is the page the link
+   * opens; that page calls `resetPassword`.
+   *
+   * @example
+   * ```ts
+   * await client.requestPasswordReset({ email, resetUrl: 'https://app.example.com/reset?token={token}' });
+   * show('If that address has an account, we sent a link.');
+   * ```
+   */
+  requestPasswordReset(input: ForgotPasswordRequest): Promise<ForgotPasswordResultDto> {
+    return this.bootstrap<ForgotPasswordResultDto>('POST', '/api/v1/auth/forgot-password', input);
+  }
+
+  /**
+   * Set a new password with the token from the reset link. The token works
+   * once, and every session of the user ends, so send them to sign in.
+   *
+   * @example
+   * ```ts
+   * await client.resetPassword({ token: tokenFromLink, newPassword });
+   * ```
+   */
+  resetPassword(input: ResetPasswordRequest): Promise<{ ok: true }> {
+    return this.bootstrap<{ ok: true }>('POST', '/api/v1/auth/reset-password', input);
+  }
+
+  /**
+   * Confirm an email address with the token from the verification link. The
+   * token works once, for 24 hours. No session is needed.
+   *
+   * @example
+   * ```ts
+   * const { endUser } = await client.verifyEmail({ token: tokenFromLink });
+   * ```
+   */
+  verifyEmail(input: VerifyEmailRequest): Promise<{ ok: true; endUser: EndUserDto }> {
+    return this.bootstrap<{ ok: true; endUser: EndUserDto }>('POST', '/api/v1/auth/verify-email', input);
+  }
+
+  /**
+   * Send the verification link again to an address with no session, for a user
+   * who cannot sign in until they confirm it. The answer is the same whatever
+   * happened to the address. With a session, use `sendVerificationEmail`.
+   *
+   * @example
+   * ```ts
+   * await client.resendVerificationEmail({ email, verifyUrl: 'https://app.example.com/verify?token={token}' });
+   * ```
+   */
+  resendVerificationEmail(input: { email: string; verifyUrl?: string }): Promise<SendVerificationResultDto> {
+    return this.bootstrap<SendVerificationResultDto>('POST', '/api/v1/auth/resend-verification', input);
   }
 
   /** Begin a passkey authentication ceremony, forward `options` to `navigator.credentials.get`. */
@@ -603,6 +777,244 @@ export class RekeyBrowserClient {
     );
   }
 
+  /**
+   * Create an organization; the signed-in user becomes its OWNER. `slug` is
+   * 1 to 40 of `a-z`, `0-9` and `-`, unique in the Application. Rejects with
+   * `ORGANIZATIONS_NOT_ENABLED` or `ORGANIZATION_SLUG_TAKEN`.
+   *
+   * @example
+   * ```ts
+   * const { organization } = await client.createOrganization(accessToken, { name: 'Acme', slug: 'acme' });
+   * ```
+   */
+  createOrganization(
+    accessToken: string,
+    input: { name: string; slug: string; metadata?: Record<string, unknown> },
+  ): Promise<{ organization: OrganizationDto; membership: OrganizationMembershipDto }> {
+    return this.selfService<{ organization: OrganizationDto; membership: OrganizationMembershipDto }>(
+      'POST',
+      '/api/v1/users/me/organizations/',
+      input,
+      accessToken,
+    );
+  }
+
+  /**
+   * One organization the signed-in user belongs to, with their role in it.
+   *
+   * @example
+   * ```ts
+   * const { name, baseRole } = await client.getOrganization(accessToken, 'org_123');
+   * ```
+   */
+  getOrganization(accessToken: string, organizationId: string): Promise<OrganizationWithRoleDto> {
+    return this.selfService<OrganizationWithRoleDto>('GET', organizationPath(organizationId), undefined, accessToken);
+  }
+
+  /**
+   * Change an organization's name or metadata. OWNER and ADMIN only.
+   *
+   * @example
+   * ```ts
+   * await client.updateOrganization(accessToken, 'org_123', { name: 'Acme Ltd' });
+   * ```
+   */
+  updateOrganization(
+    accessToken: string,
+    organizationId: string,
+    input: { name?: string; metadata?: Record<string, unknown> },
+  ): Promise<OrganizationDto> {
+    return this.selfService<OrganizationDto>('PATCH', organizationPath(organizationId), input, accessToken);
+  }
+
+  /**
+   * The roles a member can hold in this Application, for a role picker. Gate
+   * your own UI on `baseRole`, the tier, never on `name`.
+   *
+   * @example
+   * ```ts
+   * const roles = await client.listOrganizationRoles(accessToken);
+   * ```
+   */
+  listOrganizationRoles(accessToken: string): Promise<OrganizationRoleDefDto[]> {
+    return this.selfService<OrganizationRoleDefDto[]>(
+      'GET',
+      '/api/v1/users/me/organizations/roles',
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * The members of an organization the signed-in user belongs to.
+   *
+   * @example
+   * ```ts
+   * const { items, page } = await client.listOrganizationMembers(accessToken, 'org_123');
+   * ```
+   */
+  listOrganizationMembers(
+    accessToken: string,
+    organizationId: string,
+    page?: ListPage,
+  ): Promise<Paged<OrganizationMemberDto>> {
+    return this.selfService<Paged<OrganizationMemberDto>>(
+      'GET',
+      `${organizationPath(organizationId)}/members${listQuery(page)}`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * Invite someone by email. OWNER and ADMIN only. Rekey emails the link;
+   * when `emailSent` is false, share `token` yourself, it is returned this
+   * once. Omit `role` for the Application's default. `inviteUrl` (with
+   * `{token}`) must be on an origin the Application registered.
+   *
+   * @example
+   * ```ts
+   * const { emailSent } = await client.inviteOrganizationMember(accessToken, 'org_123', {
+   *   email: 'sam@example.com',
+   *   inviteUrl: 'https://app.example.com/join?token={token}',
+   * });
+   * ```
+   */
+  inviteOrganizationMember(
+    accessToken: string,
+    organizationId: string,
+    input: { email: string; role?: OrganizationRole; inviteUrl?: string },
+  ): Promise<{ invitation: OrganizationInvitationDto; token: string; emailSent: boolean }> {
+    return this.selfService<{ invitation: OrganizationInvitationDto; token: string; emailSent: boolean }>(
+      'POST',
+      `${organizationPath(organizationId)}/invitations`,
+      input,
+      accessToken,
+    );
+  }
+
+  /**
+   * Withdraw a pending invitation, so its link stops working. OWNER and ADMIN only.
+   *
+   * @example
+   * ```ts
+   * await client.revokeOrganizationInvitation(accessToken, 'org_123', 'inv_123');
+   * ```
+   */
+  revokeOrganizationInvitation(
+    accessToken: string,
+    organizationId: string,
+    invitationId: string,
+  ): Promise<{ revoked: boolean }> {
+    return this.selfService<{ revoked: boolean }>(
+      'POST',
+      `${organizationPath(organizationId)}/invitations/${encodeURIComponent(invitationId)}/revoke`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * Join an organization with the token from an invitation link. The user must
+   * be signed in with the address that was invited, or this rejects with
+   * `ORGANIZATION_INVITATION_EMAIL_MISMATCH`. Show what the invitation offers
+   * first with `previewOrganizationInvitation`.
+   *
+   * @example
+   * ```ts
+   * const { membership } = await client.acceptOrganizationInvitation(accessToken, { token: tokenFromLink });
+   * ```
+   */
+  acceptOrganizationInvitation(
+    accessToken: string,
+    input: { token: string },
+  ): Promise<{ membership: OrganizationMembershipDto }> {
+    return this.selfService<{ membership: OrganizationMembershipDto }>(
+      'POST',
+      '/api/v1/auth/organizations/accept-invitation',
+      input,
+      accessToken,
+    );
+  }
+
+  /**
+   * Change a member's role, by a name from `listOrganizationRoles`. An OWNER
+   * manages anyone; an ADMIN manages ADMIN and MEMBER. The only OWNER cannot
+   * be demoted (`ORGANIZATION_LAST_OWNER`).
+   *
+   * @example
+   * ```ts
+   * await client.setOrganizationMemberRole(accessToken, 'org_123', member.endUserId, { role: 'ADMIN' });
+   * ```
+   */
+  setOrganizationMemberRole(
+    accessToken: string,
+    organizationId: string,
+    endUserId: string,
+    input: { role: OrganizationRole },
+  ): Promise<Omit<OrganizationMembershipDto, 'createdAt'>> {
+    return this.selfService<Omit<OrganizationMembershipDto, 'createdAt'>>(
+      'PATCH',
+      `${organizationPath(organizationId)}/members/${encodeURIComponent(endUserId)}`,
+      input,
+      accessToken,
+    );
+  }
+
+  /**
+   * Remove a member. `removed` is false when they were not a member. The only
+   * OWNER cannot be removed (`ORGANIZATION_LAST_OWNER`).
+   *
+   * @example
+   * ```ts
+   * await client.removeOrganizationMember(accessToken, 'org_123', member.endUserId);
+   * ```
+   */
+  removeOrganizationMember(
+    accessToken: string,
+    organizationId: string,
+    endUserId: string,
+  ): Promise<{ removed: boolean }> {
+    return this.selfService<{ removed: boolean }>(
+      'DELETE',
+      `${organizationPath(organizationId)}/members/${encodeURIComponent(endUserId)}`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * Delete an organization the caller owns. Refused with
+   * `ORGANIZATION_HAS_PAID_ITEMS` while it still holds a live plan, a working
+   * licence or unspent credits.
+   *
+   * @example
+   * ```ts
+   * await client.deleteOrganization(accessToken, 'org_123');
+   * ```
+   */
+  deleteOrganization(accessToken: string, organizationId: string): Promise<{ deleted: boolean }> {
+    return this.selfService<{ deleted: boolean }>('DELETE', organizationPath(organizationId), undefined, accessToken);
+  }
+
+  /**
+   * Leave an organization. An OWNER cannot (`ORGANIZATION_OWNER_CANNOT_LEAVE`):
+   * they hand ownership over first.
+   *
+   * @example
+   * ```ts
+   * await client.leaveOrganization(accessToken, 'org_123');
+   * ```
+   */
+  leaveOrganization(accessToken: string, organizationId: string): Promise<{ removed: boolean }> {
+    return this.selfService<{ removed: boolean }>(
+      'POST',
+      `${organizationPath(organizationId)}/leave`,
+      undefined,
+      accessToken,
+    );
+  }
+
   /** The signed-in user's entitlements (features, limits, credit balance). */
   getEntitlements(accessToken: string, opts?: { organizationId?: string }): Promise<EntitlementsDto> {
     const qs = opts?.organizationId ? `?organizationId=${encodeURIComponent(opts.organizationId)}` : '';
@@ -738,6 +1150,25 @@ export class RekeyBrowserClient {
   }
 
   /**
+   * Get a new key for one of the signed-in user's licences. `key` is the full
+   * key and is returned this once, so show it straight away. A licence bought
+   * through checkout has no key anyone has seen until this is called. The
+   * previous key stops working and its machines must activate again. A licence
+   * pooled to an organization needs its OWNER or ADMIN tier.
+   *
+   * @example
+   * const { key } = await client.replaceLicenseKey(accessToken, licenseId);
+   */
+  replaceLicenseKey(accessToken: string, licenseId: string): Promise<EndUserLicenseKeyDto> {
+    return this.selfService<EndUserLicenseKeyDto>(
+      'POST',
+      `/api/v1/users/me/licenses/${encodeURIComponent(licenseId)}/key`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
    * The signed-in user's own payment history, newest first.
    *
    * `page.total` is the user's lifetime payment count, so a portal can render
@@ -788,6 +1219,116 @@ export class RekeyBrowserClient {
   }
 
   /**
+   * The payment provider's page where the payer replaces the card a
+   * subscription charges. Send them to `url`; Stripe sends them back to
+   * `returnUrl` (default: the hosted portal), PayPal does not. Rejects with `PAYMENT_UPDATE_NOT_AVAILABLE`
+   * for a provider that has no such page.
+   *
+   * @example
+   * ```ts
+   * const { url } = await client.paymentUpdateLink(accessToken);
+   * window.location.assign(url);
+   * ```
+   */
+  paymentUpdateLink(
+    accessToken: string,
+    opts?: { subscriptionId?: string; organizationId?: string; returnUrl?: string },
+  ): Promise<{ url: string; subscriptionId: string }> {
+    return this.selfService<{ url: string; subscriptionId: string }>(
+      'POST',
+      '/api/v1/billing/subscription/payment-update-link',
+      {
+        ...(opts?.subscriptionId && { subscriptionId: opts.subscriptionId }),
+        ...(opts?.organizationId && { organizationId: opts.organizationId }),
+        ...(opts?.returnUrl && { returnUrl: opts.returnUrl }),
+      },
+      accessToken,
+    );
+  }
+
+  /**
+   * Withdraw a cancellation scheduled for the end of the period, so the
+   * subscription renews as before. Use this when a customer changes their
+   * mind; a new checkout for a plan they still hold is refused. Rejects with
+   * `SUBSCRIPTION_RESUME_NOT_AVAILABLE` where the provider ended the agreement
+   * at cancellation (PayPal, Razorpay).
+   *
+   * @example
+   * ```ts
+   * const sub = await client.resumeSubscription(accessToken);
+   * // sub.cancelAt === null
+   * ```
+   */
+  resumeSubscription(
+    accessToken: string,
+    opts?: { subscriptionId?: string; organizationId?: string },
+  ): Promise<SelfSubscriptionDto> {
+    return this.selfService<SelfSubscriptionDto>(
+      'POST',
+      '/api/v1/billing/subscription/resume',
+      {
+        ...(opts?.subscriptionId && { subscriptionId: opts.subscriptionId }),
+        ...(opts?.organizationId && { organizationId: opts.organizationId }),
+      },
+      accessToken,
+    );
+  }
+
+  /**
+   * What moving a subscription to another plan would charge now and at each
+   * renewal, as the payment provider works it out. Changes nothing.
+   *
+   * @example
+   * ```ts
+   * const preview = await client.previewSubscriptionPlanChange(accessToken, { planSlug: 'team' });
+   * // preview.amountDueNow, preview.renewalAmount, preview.renewsAt
+   * ```
+   */
+  previewSubscriptionPlanChange(
+    accessToken: string,
+    input: { planSlug: string; subscriptionId?: string; organizationId?: string },
+  ): Promise<PlanChangePreviewDto> {
+    return this.selfService<PlanChangePreviewDto>(
+      'POST',
+      '/api/v1/billing/subscription/change/preview',
+      {
+        planSlug: input.planSlug,
+        ...(input.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input.organizationId && { organizationId: input.organizationId }),
+      },
+      accessToken,
+    );
+  }
+
+  /**
+   * Move a subscription to another plan now: up, down, or between monthly and
+   * yearly. The difference is charged to the saved card, or taken off the
+   * payments that follow. Rejects with `SUBSCRIPTION_CHANGE_PAYMENT_FAILED`,
+   * having changed nothing, when the card is declined, and with
+   * `SUBSCRIPTION_CHANGE_NOT_AVAILABLE` for a provider other than Stripe.
+   *
+   * @example
+   * ```ts
+   * const sub = await client.changeSubscriptionPlan(accessToken, { planSlug: 'team' });
+   * ```
+   */
+  changeSubscriptionPlan(
+    accessToken: string,
+    input: { planSlug: string; subscriptionId?: string; organizationId?: string },
+  ): Promise<SelfSubscriptionDto> {
+    return this.selfService<SelfSubscriptionDto>(
+      'POST',
+      '/api/v1/billing/subscription/change',
+      {
+        planSlug: input.planSlug,
+        ...(input.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input.organizationId && { organizationId: input.organizationId }),
+      },
+      accessToken,
+    );
+  }
+
+  /**
    * Start a hosted-checkout session for the signed-in user. Returns the
    * redirect URL.
    *
@@ -804,6 +1345,27 @@ export class RekeyBrowserClient {
     input: CreateCheckoutRequest & { couponCode?: string },
   ): Promise<CheckoutResultDto> {
     return this.selfService<CheckoutResultDto>('POST', '/api/v1/billing/checkout', input, accessToken);
+  }
+
+  /**
+   * Start a checkout for a visitor who is not signed in: the call behind a
+   * "Buy" button on a public page. Sells one-time licence plans, through
+   * Stripe, when the Application has guest checkout on. Stripe asks the buyer
+   * for their email address, and the licence key is emailed there once the
+   * payment is confirmed.
+   *
+   * @example
+   * ```ts
+   * const { url } = await client.createGuestCheckout({
+   *   planSlug: 'pro',
+   *   successUrl: 'https://example.com/thanks',
+   *   cancelUrl: 'https://example.com/pricing',
+   * });
+   * window.location.assign(url);
+   * ```
+   */
+  createGuestCheckout(input: CreateGuestCheckoutRequest): Promise<GuestCheckoutResultDto> {
+    return this.bootstrap<GuestCheckoutResultDto>('POST', '/api/v1/billing/checkout/guest', input);
   }
 
   /**
@@ -1002,8 +1564,9 @@ export class RekeyBrowserClient {
   /**
    * Email the signed-in user a six-digit code to their verified address. It
    * proves they can read the mailbox before `setPassword` (`'set_password'`)
-   * or `deleteAccount` with `emailCode` (`'delete_account'`, for an account
-   * with no password and no two-factor).
+   * or, for an account with no password and no two-factor, `deleteAccount`
+   * (`'delete_account'`) and `requestEmailChange` (`'change_email'`) with
+   * `emailCode`.
    *
    * @example
    *   await client.requestEmailCode(accessToken, { purpose: 'set_password' });
@@ -1027,13 +1590,282 @@ export class RekeyBrowserClient {
    * Ask to change the signed-in user's email address. Mails a link to
    * `newEmail` and a notice to the current address; the answer is the same
    * whether or not `newEmail` already has an account. The address changes
-   * when the link is confirmed (`POST /api/v1/auth/email-change/confirm`).
+   * when the link is confirmed with `confirmEmailChange`.
+   *
+   * The user proves the account with their `password`, or `code` when MFA is
+   * on. An account with neither sends `emailCode`, from
+   * `requestEmailCode(accessToken, { purpose: 'change_email' })`. Throws
+   * STEP_UP_REQUIRED (401) without a valid one, EMAIL_CODE_REQUIRED or
+   * EMAIL_CODE_INVALID (401) for the emailed code.
    *
    * @example
-   *   await client.requestEmailChange(accessToken, { newEmail: 'new@example.com' });
+   *   await client.requestEmailChange(accessToken, { newEmail: 'new@example.com', password });
    */
   requestEmailChange(accessToken: string, input: EmailChangeRequest): Promise<{ sent: true }> {
     return this.selfService<{ sent: true }>('POST', '/api/v1/users/me/email', input, accessToken);
+  }
+
+  /**
+   * Finish an email change with the token from the link. Send the account's
+   * `accessToken`, or `null` and the account's current `password` where nobody
+   * is signed in. Every session ends afterwards, this one included.
+   *
+   * @example
+   * ```ts
+   * const { email } = await client.confirmEmailChange({ token: tokenFromLink, password }, null);
+   * ```
+   */
+  confirmEmailChange(
+    input: EmailChangeConfirmRequest,
+    accessToken: string | null,
+  ): Promise<{ ok: true; email: string }> {
+    const path = '/api/v1/auth/email-change/confirm';
+    return accessToken
+      ? this.selfService<{ ok: true; email: string }>('POST', path, input, accessToken)
+      : this.bootstrap<{ ok: true; email: string }>('POST', path, input);
+  }
+
+  /**
+   * Change the signed-in user's password. Every session ends, this one
+   * included, so ask them to sign in again. A wrong `currentPassword` rejects
+   * with `INVALID_CREDENTIALS`.
+   *
+   * @example
+   * ```ts
+   * await client.changePassword(accessToken, { currentPassword, newPassword });
+   * ```
+   */
+  changePassword(accessToken: string, input: ChangePasswordRequest): Promise<{ ok: true }> {
+    return this.selfService<{ ok: true }>('POST', '/api/v1/auth/change-password', input, accessToken);
+  }
+
+  /**
+   * Email the signed-in user a link to confirm their address. Rejects with
+   * `EMAIL_ALREADY_VERIFIED` when it is confirmed. `verificationToken` is
+   * always null in a browser.
+   *
+   * @example
+   * ```ts
+   * await client.sendVerificationEmail(accessToken, { verifyUrl: 'https://app.example.com/verify?token={token}' });
+   * ```
+   */
+  sendVerificationEmail(accessToken: string, input: SendVerificationRequest = {}): Promise<SendVerificationResultDto> {
+    return this.selfService<SendVerificationResultDto>('POST', '/api/v1/auth/send-verification', input, accessToken);
+  }
+
+  // ---------- Sessions ----------
+
+  /**
+   * Where the signed-in user is signed in, newest first.
+   *
+   * @example
+   * ```ts
+   * const { items } = await client.listSessions(accessToken);
+   * const others = items.filter((s) => !s.current);
+   * ```
+   */
+  listSessions(accessToken: string, page?: ListPage): Promise<Paged<EndUserSessionDto>> {
+    return this.selfService<Paged<EndUserSessionDto>>(
+      'GET',
+      `/api/v1/auth/sessions${listQuery(page)}`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * End one session by its `id`. `revoked` is false when it is not this user's
+   * or has already ended.
+   *
+   * @example
+   * ```ts
+   * await client.revokeSession(accessToken, session.id);
+   * ```
+   */
+  revokeSession(accessToken: string, sessionId: string): Promise<{ revoked: boolean }> {
+    return this.selfService<{ revoked: boolean }>(
+      'DELETE',
+      `/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * End every session of the signed-in user, this one included.
+   *
+   * @example
+   * ```ts
+   * const { revokedCount } = await client.signOutEverywhere(accessToken);
+   * ```
+   */
+  signOutEverywhere(accessToken: string): Promise<{ revokedCount: number }> {
+    return this.selfService<{ revokedCount: number }>(
+      'POST',
+      '/api/v1/auth/sign-out-everywhere',
+      undefined,
+      accessToken,
+    );
+  }
+
+  // ---------- Two-factor ----------
+
+  /**
+   * Whether the signed-in user has two-factor on, and the Application's policy.
+   *
+   * @example
+   * ```ts
+   * const { enabled, policy } = await client.mfaStatus(accessToken);
+   * ```
+   */
+  mfaStatus(accessToken: string): Promise<MfaStatusDto> {
+    return this.selfService<MfaStatusDto>('GET', '/api/v1/auth/mfa/status', undefined, accessToken);
+  }
+
+  /**
+   * Start setting up an authenticator app. Render `otpauthUrl` as a QR code and
+   * show the backup codes once; two-factor is on after `confirmMfaSetup`.
+   *
+   * A user who already has it on sends a current `code` to set it up again
+   * (`MFA_CODE_INVALID` without one). Rejects with `EMAIL_NOT_VERIFIED` until
+   * the user has confirmed their address.
+   *
+   * @example
+   * ```ts
+   * const { otpauthUrl, backupCodes } = await client.mfaSetup(accessToken);
+   * ```
+   */
+  mfaSetup(accessToken: string, proof: { code?: string } = {}): Promise<MfaSetupDto> {
+    return this.selfService<MfaSetupDto>('POST', '/api/v1/auth/mfa/setup', proof, accessToken);
+  }
+
+  /**
+   * Turn two-factor on with the first 6-digit code the authenticator shows.
+   *
+   * @example
+   * ```ts
+   * await client.confirmMfaSetup(accessToken, '123456');
+   * ```
+   */
+  confirmMfaSetup(accessToken: string, code: string): Promise<{ ok: true }> {
+    return this.selfService<{ ok: true }>('POST', '/api/v1/auth/mfa/setup-confirm', { code }, accessToken);
+  }
+
+  /**
+   * Check an authenticator or backup code before a sensitive step in your UI.
+   * Each code works once. It issues no session and proves nothing to your
+   * server: repeat the check there for anything that must hold.
+   *
+   * @example
+   * ```ts
+   * const { ok } = await client.mfaChallenge(accessToken, '123456');
+   * ```
+   */
+  mfaChallenge(accessToken: string, code: string): Promise<{ ok: boolean }> {
+    return this.selfService<{ ok: boolean }>('POST', '/api/v1/auth/mfa/challenge', { code }, accessToken);
+  }
+
+  /**
+   * Turn two-factor off. From a browser it needs a current authenticator code
+   * or an unused backup code.
+   *
+   * @example
+   * ```ts
+   * await client.disableMfa(accessToken, '123456');
+   * ```
+   */
+  disableMfa(accessToken: string, code: string): Promise<{ disabled: true }> {
+    return this.selfService<{ disabled: true }>('POST', '/api/v1/auth/mfa/disable', { code }, accessToken);
+  }
+
+  // ---------- Passkeys ----------
+
+  /**
+   * Begin adding a passkey for the signed-in user. Give `options` to
+   * `navigator.credentials.create`, then send the result to
+   * `verifyPasskeyRegistration` with the same `expectedChallenge`.
+   *
+   * The user proves the account first with their `password`, or `code` when
+   * two-factor is on. Rejects with `STEP_UP_REQUIRED` without a valid one,
+   * `STEP_UP_UNAVAILABLE` for an account with neither, and
+   * `EMAIL_NOT_VERIFIED` until the address is confirmed.
+   *
+   * @example
+   * ```ts
+   * const { options, expectedChallenge } = await client.startPasskeyRegistration(accessToken, { password });
+   * const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options as never);
+   * const credential = (await navigator.credentials.create({ publicKey })) as PublicKeyCredential;
+   * await client.verifyPasskeyRegistration(accessToken, {
+   *   response: credential.toJSON(),
+   *   expectedChallenge,
+   *   deviceName: 'Work laptop',
+   * });
+   * ```
+   */
+  startPasskeyRegistration(
+    accessToken: string,
+    proof: { password?: string; code?: string },
+  ): Promise<{ options: unknown; expectedChallenge: string }> {
+    return this.selfService<{ options: unknown; expectedChallenge: string }>(
+      'POST',
+      '/api/v1/auth/passkey/register/start',
+      proof,
+      accessToken,
+    );
+  }
+
+  /**
+   * Finish adding a passkey with what `navigator.credentials.create` returned.
+   *
+   * @example
+   * ```ts
+   * await client.verifyPasskeyRegistration(accessToken, { response: credential.toJSON(), expectedChallenge });
+   * ```
+   */
+  verifyPasskeyRegistration(
+    accessToken: string,
+    input: { response: unknown; expectedChallenge: string; deviceName?: string },
+  ): Promise<{ credentialId: string; deviceName: string | null }> {
+    return this.selfService<{ credentialId: string; deviceName: string | null }>(
+      'POST',
+      '/api/v1/auth/passkey/register/complete',
+      input,
+      accessToken,
+    );
+  }
+
+  /**
+   * The signed-in user's passkeys.
+   *
+   * @example
+   * ```ts
+   * const { items } = await client.listPasskeys(accessToken);
+   * ```
+   */
+  listPasskeys(accessToken: string, page?: ListPage): Promise<Paged<PasskeyDto>> {
+    return this.selfService<Paged<PasskeyDto>>(
+      'GET',
+      `/api/v1/auth/passkeys${listQuery(page)}`,
+      undefined,
+      accessToken,
+    );
+  }
+
+  /**
+   * Remove a passkey by its row `id`. `deleted` is false when it is not this user's.
+   *
+   * @example
+   * ```ts
+   * await client.deletePasskey(accessToken, passkey.id);
+   * ```
+   */
+  deletePasskey(accessToken: string, passkeyId: string): Promise<{ deleted: boolean }> {
+    return this.selfService<{ deleted: boolean }>(
+      'DELETE',
+      `/api/v1/auth/passkeys/${encodeURIComponent(passkeyId)}`,
+      undefined,
+      accessToken,
+    );
   }
 
   // ---------- internals ----------
@@ -1086,11 +1918,29 @@ export class RekeyBrowserClient {
     );
   }
 
+  /** One request, sent once more when its access token was refused and a fresh one is on hand. */
   private async raw<T>(
     method: string,
     path: string,
     body: unknown,
-    opts: { accessToken?: string | null; publishable?: boolean; headers?: Record<string, string> } = {},
+    opts: CallCredentials = {},
+  ): Promise<RawResp<T>> {
+    try {
+      return await this.send<T>(method, path, body, opts);
+    } catch (err) {
+      const rejected = opts.accessToken;
+      if (!rejected || !this.onAccessTokenRejected || !isAccessTokenRejected(err)) throw err;
+      const fresh = await this.onAccessTokenRejected(rejected);
+      if (!fresh || fresh === rejected) throw err;
+      return this.send<T>(method, path, body, { ...opts, accessToken: fresh });
+    }
+  }
+
+  private async send<T>(
+    method: string,
+    path: string,
+    body: unknown,
+    opts: CallCredentials,
   ): Promise<RawResp<T>> {
     const res = await this.fetchImpl(`${this.apiUrl}${path}`, {
       method,
@@ -1127,6 +1977,7 @@ export type {
   EndUserLicenseDto,
   FeatureCheckDto,
   PublicPlanDto,
+  PlanChangePreviewDto,
   SelfSubscriptionDto,
   PublicPlanCheckoutDto,
   // A plan's prices, the one resolved for the buyer, and what `createCheckout()`
@@ -1137,6 +1988,8 @@ export type {
   PriceReason,
   CheckoutResultDto,
   CreateCheckoutRequest,
+  CreateGuestCheckoutRequest,
+  GuestCheckoutResultDto,
   ValidateCouponRequest,
   ValidateCouponResultDto,
   PublicCouponDto,
@@ -1181,4 +2034,10 @@ export type {
   // What `completeOnboarding()` and `skipOnboarding()` resolve to.
   ProfileStateDto,
   OnboardingStatus,
+  // What the organization methods resolve to.
+  OrganizationDto,
+  OrganizationMemberDto,
+  OrganizationRoleDefDto,
+  OrganizationWithRoleDto,
+  OrganizationInvitationDto,
 } from '@rekey.dev/shared-types';

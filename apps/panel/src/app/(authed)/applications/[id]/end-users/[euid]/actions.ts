@@ -185,6 +185,32 @@ export async function unlockAccount(applicationId: string, euid: string): Promis
   );
 }
 
+export async function removeTwoFactor(applicationId: string, euid: string, formData: FormData): Promise<void> {
+  const reason = String(formData.get('reason') ?? '').trim();
+  if (!reason) redirect(`${tabBase(applicationId, euid)}/security?supportError=TWO_FACTOR_REASON_REQUIRED`);
+  await supportAction(applicationId, euid, '/mfa/remove', { reason }, '/security', (d) =>
+    d.removed === true ? 'two-factor-removed' : 'two-factor-not-on',
+  );
+}
+
+export async function changeEmail(applicationId: string, euid: string, formData: FormData): Promise<void> {
+  const email = String(formData.get('email') ?? '').trim();
+  const reason = String(formData.get('reason') ?? '').trim();
+  const refusal = !email ? 'NEW_EMAIL_REQUIRED' : !reason ? 'EMAIL_REASON_REQUIRED' : null;
+  if (refusal !== null) {
+    await supportFlash(applicationId, euid, '', { error: refusal });
+    redirect(`${tabBase(applicationId, euid)}?supportError=${refusal}`);
+  }
+  await supportAction(
+    applicationId,
+    euid,
+    '/email',
+    { email, reason, confirmedWithCustomer: formData.get('confirmedWithCustomer') === 'on' },
+    '',
+    (d) => `email-changed:${d.emailVerified === true ? 1 : 0}:${d.oldAddressNotified === true ? 1 : 0}`,
+  );
+}
+
 export async function sendVerification(
   applicationId: string,
   euid: string,
@@ -205,15 +231,46 @@ export async function sendPasswordReset(
   applicationId: string,
   euid: string,
   formData: FormData,
-): Promise<void> {
+): Promise<RevealResult> {
   const reason = String(formData.get('reason') ?? '').trim();
+  const base = tabBase(applicationId, euid);
   if (!reason) {
     await supportFlash(applicationId, euid, '', { error: 'REASON_REQUIRED' });
-    redirect(`${tabBase(applicationId, euid)}?supportError=REASON_REQUIRED`);
+    redirect(`${base}?supportError=REASON_REQUIRED`);
   }
-  await supportAction(applicationId, euid, '/send-password-reset', { reason }, '', (d) =>
-    d.emailSent === true ? 'reset-sent' : 'reset-not-sent',
-  );
+  let data: { emailSent: boolean; resetLink: string | null };
+  try {
+    data = await api<{ emailSent: boolean; resetLink: string | null }>({
+      method: 'POST',
+      path: `${apiBase(applicationId, euid)}/send-password-reset`,
+      body: { reason },
+    });
+  } catch (err) {
+    if (err instanceof PanelApiError) {
+      await supportFlash(applicationId, euid, '', { error: err.code });
+      redirect(`${base}?supportError=${encodeURIComponent(err.code)}`);
+    }
+    throw err;
+  }
+  if (!data.resetLink) {
+    const done = data.emailSent ? 'reset-sent' : 'reset-not-sent';
+    await supportFlash(applicationId, euid, '', { done });
+    redirect(`${base}?support=${done}`);
+  }
+  // No email could be sent, so the link comes back to hand over another way.
+  // It goes to the dialog in this response: never a URL, never a cookie.
+  revalidatePath(base);
+  return {
+    secret: {
+      title: 'Password-reset link',
+      value: data.resetLink,
+      notes: [
+        'This product has no working way to send email, so the link was not sent. Pass it to the customer yourself.',
+        'It works once and expires like an emailed one. Your reason was recorded.',
+      ],
+      reissuable: true,
+    },
+  };
 }
 
 export async function revokeAllSessions(applicationId: string, euid: string): Promise<void> {

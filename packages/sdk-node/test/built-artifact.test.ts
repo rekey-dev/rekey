@@ -184,6 +184,15 @@ describe('the published CommonJS contract', () => {
     expect(out).toBe('function,function,function');
   });
 
+  it('exposes the desktop entry by name, with the RekeyError of the main one', () => {
+    const out = runCjs(`
+      const desktop = require('@rekey.dev/node/desktop');
+      const main = require('@rekey.dev/node');
+      console.log([typeof desktop.createDesktopLicence, typeof desktop.machineFingerprint, desktop.RekeyError === main.RekeyError].join(','));
+    `);
+    expect(out).toBe('function,function,true');
+  });
+
   it('gives require() and import() the same RekeyError class', () => {
     // Two copies of the class would make `instanceof` silently false across
     // the boundary, the exact failure mode this package's error contract

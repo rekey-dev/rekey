@@ -4,6 +4,7 @@ import { RekeyError } from '../../lib/error.js';
 import { decryptJson } from '../../lib/secrets.js';
 import { hashLicenseKey } from '../../lib/license-keys.js';
 import { inactiveReason } from '../licenses/license-seat-release.js';
+import { subscriptionLapsed } from '../licenses/licence-ends-with-subscription.js';
 import { isDeviceBlocked } from '../licenses/license-file.service.js';
 import type { AccountDownloadGrant, DownloadGrant } from './release-download-token.js';
 import { managedReleaseStorage } from './managed-release-storage.js';
@@ -69,6 +70,7 @@ export function parseFeedFile(file: string): FeedTarget | null {
 export async function refuseUnlessLive(license: License): Promise<void> {
   const inactive = inactiveReason(license);
   if (inactive) throw licenceRefused(inactive);
+  if (await subscriptionLapsed(license)) throw licenceRefused('expired');
   // An org-pooled licence belongs to the organization, so one member's ban does not suspend it, as in verify.
   if (license.organizationId === null) {
     const holder = await prisma.endUser.findUnique({ where: { id: license.endUserId }, select: { bannedAt: true } });
@@ -118,12 +120,11 @@ export async function licenseForAccountDownload(applicationId: string, grant: Ac
 }
 
 /**
- * Releases a licence may install by its update window. Every release is
- * allowed until licences carry `updatesUntil`; then this becomes
- * `{ releaseDate: { lte: license.updatesUntil } }` for a licence that has one.
+ * Releases a licence may install by its update window: those dated on or
+ * before `updatesUntil`, or every release for a licence that has none.
  */
-export function releasesWithinUpdateWindow(_license: License): Prisma.ReleaseWhereInput {
-  return {};
+export function releasesWithinUpdateWindow(license: Pick<License, 'updatesUntil'>): Prisma.ReleaseWhereInput {
+  return license.updatesUntil ? { releaseDate: { lte: license.updatesUntil } } : {};
 }
 
 /** What a licence may be offered or download. Only published releases, so a draft or a withdrawn one is offered to nobody. */

@@ -20,6 +20,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { discountUnsupported } from '../../src/modules/billing/providers/discount.js';
 import { RekeyError } from '../../src/lib/error.js';
+import { providerRegistration } from '../../src/modules/billing/priced-plan.js';
 import { ExternalBillingProvider } from '../../src/modules/billing/providers/external.js';
 import { RealTebexProvider } from '../../src/modules/billing/providers/tebex.js';
 import { RealDodoProvider } from '../../src/modules/billing/providers/dodo.js';
@@ -31,12 +32,16 @@ import type {
   CheckoutSessionResult,
   EmbeddedCheckoutInput,
   EmbeddedCheckoutResult,
+  GuestCheckoutInput,
   HostedFallbackInput,
   ProviderCheckoutSessionSnapshot,
   ProviderOrderSnapshot,
   ProviderPaymentSnapshot,
   ProviderPlanRef,
   ProviderSubscriptionSnapshot,
+  SubscriptionPlanChangeInput,
+  SubscriptionPlanChangePreview,
+  SubscriptionPlanSnapshot,
 } from '../../src/modules/billing/providers/types.js';
 
 function deterministicId(prefix: string, ...parts: string[]): string {
@@ -90,6 +95,17 @@ export class FakeStripeProvider implements BillingProvider {
       Date.now().toString(),
     );
     return { sessionId, url: `https://checkout.stripe.example/onetime/${sessionId}` };
+  }
+
+  lastGuest: GuestCheckoutInput | null = null;
+  /** Thrown by the next guest checkout. */
+  guestError: Error | null = null;
+
+  async createGuestCheckout(input: GuestCheckoutInput): Promise<CheckoutSessionResult> {
+    this.lastGuest = input;
+    if (this.guestError) throw this.guestError;
+    const sessionId = `cs_guest_${randomUUID().replace(/-/g, '')}`;
+    return { sessionId, url: `https://checkout.stripe.example/guest/${sessionId}` };
   }
 
   lastEmbedded: EmbeddedCheckoutInput | null = null;
@@ -153,11 +169,64 @@ export class FakeStripeProvider implements BillingProvider {
   async cancelSubscription(_input: CancelSubscriptionInput): Promise<void> {
     return;
   }
+
+  /** The last card-update link asked for, so a test can read where the payer is sent back to. */
+  lastPaymentUpdate: { providerSubId: string; returnUrl: string } | null = null;
+
+  async resumeSubscription(_input: { providerSubId: string }): Promise<void> {
+    return;
+  }
+
+  /** Stripe's side of each subscription, as far as its price goes. A test sets it; a change moves it. */
+  readonly subscriptionPlans = new Map<string, SubscriptionPlanSnapshot>();
+  readonly planChanges: Array<SubscriptionPlanChangeInput & { idempotencyKey: string }> = [];
+  /** Runs after Stripe has changed the price and before Rekey hears back. */
+  onPlanChange: (() => Promise<void> | void) | null = null;
+  planChangeError: Error | null = null;
+  planPreview: Partial<SubscriptionPlanChangePreview> = {};
+
+  async changeSubscriptionPlan(input: SubscriptionPlanChangeInput & { idempotencyKey: string }): Promise<SubscriptionPlanSnapshot> {
+    this.planChanges.push(input);
+    if (this.planChangeError) throw this.planChangeError;
+    const before = this.subscriptionPlans.get(input.providerSubId);
+    const now = {
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      ...before,
+      providerPriceId: providerRegistration(input.target, 'stripe').priceId!,
+    };
+    this.subscriptionPlans.set(input.providerSubId, now);
+    await this.onPlanChange?.();
+    return now;
+  }
+
+  async previewSubscriptionPlanChange(input: SubscriptionPlanChangeInput): Promise<SubscriptionPlanChangePreview> {
+    return {
+      currency: input.target.currency,
+      amountDueNow: 1000,
+      credit: 0,
+      renewalAmount: input.target.amount,
+      renewsAt: new Date('2027-01-31T00:00:00.000Z'),
+      ...this.planPreview,
+    };
+  }
+
+  async readSubscriptionPlan(input: { providerSubId: string }): Promise<SubscriptionPlanSnapshot | null> {
+    return this.subscriptionPlans.get(input.providerSubId) ?? null;
+  }
+
+  async createPaymentUpdateLink(input: { providerSubId: string; returnUrl: string }): Promise<{ url: string }> {
+    this.lastPaymentUpdate = input;
+    return { url: `https://billing.stripe.com/p/session/${deterministicId('bps', input.providerSubId)}` };
+  }
 }
 
 export class FakePaypalProvider implements BillingProvider {
   readonly name = 'paypal';
   lastCheckout: CheckoutSessionInput | null = null;
+  async createPaymentUpdateLink(): Promise<{ url: string }> {
+    return { url: 'https://www.sandbox.paypal.com/myaccount/autopay/' };
+  }
   async ensurePlanRegistered(plan: PricedPlan): Promise<ProviderPlanRef> {
     return { providerPlanId: `P-stub-${plan.slug}` };
   }

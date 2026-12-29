@@ -67,6 +67,8 @@ export const KNOWN_WEBHOOK_EVENTS = [
   'subscription.activated',
   'subscription.canceled',
   'subscription.past_due',
+  'subscription.resumed',
+  'subscription.plan_changed',
   // Not a status transition: what the subscription GRANTS changed, while the
   // subscription itself carried on. Emitted when an operator writes
   // `entitlementOverrides`, and only when the RESOLVED entitlements actually
@@ -85,6 +87,7 @@ export const KNOWN_WEBHOOK_EVENTS = [
   'payment.succeeded',
   'payment.failed',
   'payment.refunded',
+  'payment.disputed',
   // Dunning lifecycle, emitted by `modules/billing/dunning.service.ts` when a
   // failed-payment recovery case opens, recovers, or exhausts (day 14 →
   // subscription canceled). Same transition-only + eventId-dedupe contract as
@@ -108,6 +111,14 @@ export const KNOWN_WEBHOOK_EVENTS = [
   // operator release). `license.activated` is deliberately absent: verify is
   // called at every launch, and announcing each one would be noise.
   'license.deactivated',
+  // A licence came into being or stopped working. The raw key is never in a
+  // payload: deliveries are stored. A batch announces itself once, not once
+  // per key.
+  'license.issued',
+  'license.revoked',
+  'license.updated',
+  'license.batch_issued',
+  'license.batch_revoked',
   // One per credit ledger entry, enqueued inside the transaction that wrote
   // the entry (credits.service.ts `applyDelta`). Named by what happened, not
   // only by sign: CONSUME is `credit.consumed`; ADJUST of either sign, or any

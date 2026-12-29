@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { env } from '../src/config/env.js';
 import { rolloutBucket } from '../src/modules/releases/release-rollout.js';
 import { tauriSignature } from '../src/modules/releases/release-tauri-update.js';
 import { operatorsConfirmTheirEmail, endUsersConfirmTheirEmail } from './confirmed-accounts.js';
@@ -97,6 +98,31 @@ describe('the Tauri updater endpoint', () => {
     const download = await app.inject({ method: 'GET', url: nsisUrl.pathname, headers: { authorization: `Bearer ${w.secretKey}` } });
     expect(download.statusCode).toBe(302);
     expect(download.headers.location).toBe('https://dl.example.com/App_1.1.0_x64-setup.exe');
+  });
+
+  it('gives https links on the public address when the proxy passes the request on as plain http', async () => {
+    const { w, rawKey, machine } = await licensed('tauri-behind-proxy');
+    await register(w, bundle('1.1.0', 'App_1.1.0_x64-setup.exe'));
+    const settings = env as { PUBLIC_WEBHOOK_BASE_URL?: string | undefined };
+    const configured = settings.PUBLIC_WEBHOOK_BASE_URL;
+    settings.PUBLIC_WEBHOOK_BASE_URL = 'https://api.rekey.example';
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/v1/releases/tauri/latest/windows/x86_64/1.0.0',
+        headers: {
+          host: 'elsewhere.example',
+          authorization: `Bearer ${w.secretKey}`,
+          'x-rekey-license-key': rawKey,
+          'x-rekey-machine-fingerprint': machine,
+        },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const links = Object.values((res.json() as TauriUpdate).platforms).map((p) => new URL(p.url).origin);
+      expect(new Set(links)).toEqual(new Set(['https://api.rekey.example']));
+    } finally {
+      settings.PUBLIC_WEBHOOK_BASE_URL = configured;
+    }
   });
 
   it('answers 204 when the offered version is not above the running one', async () => {

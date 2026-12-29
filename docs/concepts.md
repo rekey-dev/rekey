@@ -243,6 +243,6 @@ never the enforcement, which happens on the acting endpoint regardless.
 ## What Rekey deliberately doesn't model (in v1)
 
 - **Cross-Application users.** Your end-user is in one Application. If your product family wants single-sign-on across Applications, that's a panel/account feature for Phase 2+, not a data-model feature.
-- **Tax computation.** Defer to provider (Stripe Tax) or external (TaxJar).
+- **Tax computation.** Rekey adds no tax to a checkout. Dodo Payments and Tebex handle it as seller of record; with the other providers, prices include tax and you report it.
 - **PCI card vault.** Providers do this. We never see card numbers.
 - **Fraud scoring.** Provider-handled in v1.

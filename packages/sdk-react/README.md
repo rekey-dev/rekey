@@ -22,7 +22,7 @@ The browser **never holds your Application secret key** (`rp_live_…` / `rp_tes
 Because of that, the components here are **render + delegate**:
 
 - They **read** auth state from `<RekeyProvider>` (which calls the user-token-only `GET /api/v1/auth/me`).
-- For **writes** — sign-in, sign-up, sign-out, create-org, invite, checkout — they call **your** server (a Next.js Server Action or a route handler) that runs [`@rekey.dev/node`](https://www.npmjs.com/package/@rekey.dev/node) with the secret key. The secret key never reaches the browser — the components talk to your server, and your server is the only thing that talks to Rekey with it.
+- For most **writes** — sign-in, sign-up, sign-out, create-org, invite, checkout — they call **your** server (a Next.js Server Action or a route handler) that runs [`@rekey.dev/node`](https://www.npmjs.com/package/@rekey.dev/node) with the secret key. The secret key never reaches the browser — the components talk to your server, and your server is the only thing that talks to Rekey with it.
 
 ```
 Browser (UI components, public)
@@ -34,7 +34,7 @@ Your server  ──@rekey.dev/node + secret──►  Rekey API
 SSR seeds <RekeyProvider> on the next render
 ```
 
-So every component below that mutates something takes an `action` (or `actionUrl`) prop — that's your server code.
+So a component below that mutates something takes an `action` (or `actionUrl`) prop — that's your server code. Two also call Rekey from the browser with the publishable key: `<SignIn>` for a passkey or an emailed code, and `<UserProfile>` for the signed-in user's own settings.
 
 ---
 
@@ -66,6 +66,51 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 ```
 
 `apiUrl` is your Rekey deployment's base URL — **not a secret**. The `accessToken` is the end-user's JWT (safe to expose to client JS for the session; rotate it via cookie on the server).
+
+### Keep the token fresh
+
+The access token lives 15 minutes by default. Add an endpoint that spends the refresh token in your httpOnly cookie and returns only the new access token, and pass it as `refreshUrl="/api/auth/token"`:
+
+```ts
+// app/api/auth/token/route.ts
+import { refreshSession } from '@rekey.dev/nextjs/server';
+
+export async function POST() {
+  const session = await refreshSession(); // rotates the httpOnly cookies
+  return Response.json(
+    { accessToken: session?.accessToken ?? null },
+    { status: session ? 200 : 401, headers: { 'Cache-Control': 'no-store' } },
+  );
+}
+```
+
+The provider asks it for a token a minute before expiry, and once when the API refuses an expired token, then sends that call one more time. When the endpoint answers 401 the user is signed out and `onSignedOut` runs; when it cannot be reached the user stays signed in and the provider tries again. `getToken` is the same as a function. Without either prop nothing is refreshed.
+
+Call the API with the provider's own client, so the retry applies:
+
+```tsx
+'use client';
+import { useState } from 'react';
+import { useRekey } from '@rekey.dev/react';
+
+export function SignOutOtherDevices() {
+  const { client, getAccessToken } = useRekey();
+  const [ended, setEnded] = useState<number | null>(null);
+
+  async function endOthers() {
+    const token = await getAccessToken();
+    if (!token) return;
+    const { items } = await client.listSessions(token);
+    const others = items.filter((s) => !s.current);
+    for (const s of others) await client.revokeSession(token, s.id);
+    setEnded(others.length);
+  }
+
+  return <button onClick={endOthers}>{ended === null ? 'Sign out other devices' : `Ended ${ended}`}</button>;
+}
+```
+
+More in [docs/react-components.md](../../docs/react-components.md#keeping-the-token-fresh).
 
 > **Publishable key vs secret key.** Your Application's publishable key (`rp_pub_…`) is a **real browser credential** — safe to ship in client code. The secret key (`rp_live_…` / `rp_test_…`) is server-only. There are two ways to drive auth from this SDK:
 >
@@ -110,7 +155,13 @@ may see about themselves: `getMe` (`include` any of `entitlements`, `device`,
 charged: render `price.formatted`. Pass `{ accessToken }` as the second argument
 for a signed-in buyer.
 
-Restrict where the key works via the Application's **CORS origin allowlist** (Panel → your product → Settings → Allowed origins & IPs); off-allowlist origins get `403 ORIGIN_NOT_ALLOWED`. Money + account-management routes still require the secret key on a server. See [api-keys.md → Publishable key](https://github.com/rekey-dev/rekey/blob/main/docs/api-keys.md#publishable-key).
+`<UserProfile>` is a ready-made settings page. The client also covers one of your own: password reset and change, email
+verification and change, `listSessions` / `revokeSession`, two-factor setup,
+passkey registration, and organization members and invitations. The
+[full list](../../docs/react-components.md#backendless-mode) says which need the
+user's password or a two-factor code as well.
+
+Restrict where the key works via the Application's **CORS origin allowlist** (Panel → your product → Settings → Allowed origins & IPs); off-allowlist origins get `403 ORIGIN_NOT_ALLOWED`. Reads across users and operator routes require the secret key on a server. See [api-keys.md → Publishable key](https://github.com/rekey-dev/rekey/blob/main/docs/api-keys.md#publishable-key).
 
 ### Hooks
 
@@ -220,6 +271,21 @@ export async function signInAction(formData: FormData) {
 
 Not on the App Router? Use `actionUrl="/api/sign-in"` (the form does a plain `POST`) and call `useRekey().refresh()` after.
 
+**Two-factor, passkeys and emailed codes.** Pass `mfaAction` and return the challenge from `action`; the card then asks for the authenticator or recovery code. `passkey` and `emailCode` add those ways to sign in from the browser, and hand the session to `onSuccess`:
+
+<!-- snippet: no-check a JSX fragment: no imports, and values from the surrounding page -->
+```tsx
+<SignIn
+  action={signInAction}      // return { kind: 'mfa_required', mfaChallengeToken } or { error: { code, message } }
+  mfaAction={mfaAction}      // reads mfaChallengeToken + code, sets your cookie
+  passkey                    // once passkeys are on for the Application
+  emailCode                  // works when the magic_link method is on
+  onSuccess={saveSession}    // the session from a passkey or emailed code, null after your own action
+/>
+```
+
+`passkey` and `emailCode` need `publishableKey` on `<RekeyProvider>`. The actions in full: [docs/react-components.md](https://github.com/rekey-dev/rekey/blob/main/docs/react-components.md#two-factor).
+
 **OAuth buttons without listing them.** Leave `oauthProviders` out and pass a start target, and the card shows every provider enabled on the Application in the panel (fetched with the publishable key, so set `publishableKey` on `<RekeyProvider>`):
 
 <!-- snippet: no-check a JSX fragment: no imports, and values from the surrounding page -->
@@ -243,6 +309,21 @@ Avatar + dropdown menu (manage account, sessions, sign out). Renders nothing whe
   extraItems={[{ label: 'Billing', href: '/billing' }]}
 />
 ```
+
+### `<UserProfile>`
+
+The signed-in user's account settings: email and password, two-factor, passkeys, and where they are signed in. It calls Rekey from the browser, so `<RekeyProvider>` needs `publishableKey` and an access token.
+
+<!-- snippet: no-check a JSX fragment: no imports, and values from the surrounding page -->
+```tsx
+<UserProfile
+  sections={['profile', 'two-factor', 'passkeys', 'sessions']} // default: all but passkeys
+  signInUrl="/login"
+  onSessionEnded={() => void signOutAction()}
+/>
+```
+
+A password change ends every session, this one included; the component says so and links `signInUrl`. Details: [docs/react-components.md](https://github.com/rekey-dev/rekey/blob/main/docs/react-components.md#userprofile).
 
 ### `<SignInButton>` / `<SignUpButton>` / `<SignOutButton>`
 

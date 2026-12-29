@@ -40,6 +40,7 @@ const OWNER_LABEL: Partial<Record<SecurityEventType, string>> = {
   'app.plan_entitlements_updated': 'What a plan includes replaced (via MCP)',
   'app.subscription_entitlements_overridden': 'What a subscription includes overridden',
   'user.session_handoff_granted': "Customer session handed off by your app's server",
+  'user.device_code_approved': 'Customer approved a sign-in on another device',
   'end_user.device_released': "Device released by an operator, your app's server, or Rekey over a lowered limit",
   'member.app_grant_set': 'Product access granted to member',
   'member.app_grant_removed': 'Product access removed from member',

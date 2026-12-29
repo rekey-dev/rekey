@@ -195,19 +195,25 @@ describe('release signature verification', () => {
     expect(published.statusCode, published.body).toBe(200);
   });
 
-  it('refuses to publish a file registered by address, which Rekey never reads', async () => {
+  it('publishes a file linked by address when its signature is by the signing key, and refuses another key', async () => {
     const { w, pair } = await signedWorkspace('sig-by-address');
-    const res = await register(w, {
-      platform: 'windows',
-      arch: 'x64',
-      version: '1.0.0',
-      artifactUrl: 'https://downloads.example.com/App-1.0.0.exe',
-      sha512: sha512('x'),
-      size: 1,
-      signature: minisign(pair, 'x', 'ED'),
-    });
-    expect(res.statusCode, res.body).toBe(409);
-    expect(res.json().error.code).toBe('RELEASE_SIGNATURE_UNVERIFIABLE');
+    const hosted = (version: string, signer: KeyPair) =>
+      register(w, {
+        platform: 'windows',
+        arch: 'x64',
+        version,
+        artifactUrl: `https://downloads.example.com/App-${version}.exe`,
+        sha512: sha512('x'),
+        size: 1,
+        signature: minisign(signer, 'x', 'ED'),
+      });
+    const ours = await hosted('1.0.0', pair);
+    expect(ours.statusCode, ours.body).toBe(201);
+    expect(ours.json().data.status).toBe('PUBLISHED');
+
+    const theirs = await hosted('1.0.1', keyPair());
+    expect(theirs.statusCode, theirs.body).toBe(409);
+    expect(theirs.json().error.code).toBe('RELEASE_SIGNATURE_INVALID');
   });
 
   it('takes the key from a signed-in session only', async () => {

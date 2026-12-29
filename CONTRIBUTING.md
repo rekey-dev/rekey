@@ -146,6 +146,13 @@ It resolves the target in this order:
 database, and honouring it meant `pnpm test` could migrate and repeatedly empty
 it with no warning.
 
+Test files run side by side, one worker per core up to four, and each worker
+has its own database: the first uses the one above, the others use copies
+named `<database>_w2_test`, `_w3_test` and so on, made fresh at the start of
+every run. The role needs `CREATEDB` for that. `TEST_WORKERS=1` runs one file
+at a time on one database; `TEST_WORKERS=8` uses more workers on a larger
+machine.
+
 Two guards, because both of these have actually happened:
 
 - The database name must end in `_test`, or setup refuses before touching it.

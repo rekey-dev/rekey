@@ -114,14 +114,108 @@ export function invoicePriceId(invoice: Stripe.Invoice): string | null {
 }
 
 /**
+ * The one price a subscription bills, or nothing when it holds several.
+ *
+ * @example
+ * subscriptionPriceId(subscription); // { providerPriceId: 'price_1' }
+ */
+export function subscriptionPriceId(sub: Stripe.Subscription): { providerPriceId?: string } {
+  const items = sub.items?.data;
+  if (!Array.isArray(items) || items.length !== 1) return {};
+  const id = refId(items[0]?.price as Ref);
+  return id === null ? {} : { providerPriceId: id };
+}
+
+/**
+ * What discounts took off an invoice, and the Rekey coupon behind them when
+ * the subscription was bought with one that comes off renewals. Stripe
+ * snapshots the subscription's metadata onto each invoice, which names it.
+ *
+ * @example
+ * invoiceDiscount(invoice); // { discountAmount: 500, discountCouponId: 'cpn_1' }
+ */
+export function invoiceDiscount(invoice: Stripe.Invoice): { discountAmount?: number; discountCouponId?: string } {
+  const listed: unknown = invoice.total_discount_amounts;
+  if (!Array.isArray(listed)) return {};
+  const wire = listed.reduce((sum: number, entry: { amount?: unknown } | null) => sum + (typeof entry?.amount === 'number' ? entry.amount : 0), 0);
+  const discountAmount = stripeWebhookAmount(invoice.currency, wire);
+  if (!Number.isSafeInteger(discountAmount) || discountAmount <= 0) return {};
+  const metadata =
+    (invoice as BasilInvoice).parent?.subscription_details?.metadata ?? (invoice as AcaciaInvoice).subscription_details?.metadata;
+  const couponId = (metadata as { rekeyCouponId?: unknown } | null | undefined)?.rekeyCouponId;
+  return { discountAmount, ...(typeof couponId === 'string' && couponId !== '' && { discountCouponId: couponId }) };
+}
+
+interface TaxedInvoice {
+  automatic_tax?: { enabled?: unknown } | null;
+  total_taxes?: Array<{ amount?: unknown } | null> | null;
+  /** Acacia. */
+  tax?: unknown;
+}
+
+function taxPart(currency: string | null, wire: unknown, workedOut: boolean): { taxAmount?: number } {
+  const taxAmount = stripeWebhookAmount(currency, typeof wire === 'number' ? wire : 0);
+  if (!Number.isSafeInteger(taxAmount) || taxAmount < 0 || (taxAmount === 0 && !workedOut)) return {};
+  return { taxAmount };
+}
+
+/**
+ * The tax inside an invoice, zero included when Stripe Tax worked it out.
+ *
+ * @example
+ * invoiceTax(invoice); // { taxAmount: 317 }
+ */
+export function invoiceTax(invoice: Stripe.Invoice): { taxAmount?: number } {
+  const { automatic_tax: automatic, total_taxes: taxes, tax } = invoice as unknown as TaxedInvoice;
+  const wire = Array.isArray(taxes) ? taxes.reduce((sum, entry) => sum + (typeof entry?.amount === 'number' ? entry.amount : 0), 0) : tax;
+  return taxPart(invoice.currency, wire, automatic?.enabled === true);
+}
+
+/**
+ * The tax inside a one-time checkout.
+ *
+ * @example
+ * sessionTax(session); // { taxAmount: 317 }
+ */
+export function sessionTax(session: Stripe.Checkout.Session): { taxAmount?: number } {
+  const { automatic_tax: automatic } = session as { automatic_tax?: { enabled?: unknown } | null };
+  return taxPart(session.currency, session.total_details?.amount_tax, automatic?.enabled === true);
+}
+
+interface ProrationLine {
+  parent?: {
+    subscription_item_details?: { proration?: unknown } | null;
+    invoice_item_details?: { proration?: unknown } | null;
+  } | null;
+  /** Acacia. */
+  proration?: unknown;
+}
+
+/** Whether every line of an invoice is a proration. False for an invoice that lists no lines. */
+export function billsOnlyProrations(invoice: Stripe.Invoice): boolean {
+  const lines = (invoice.lines as { data?: unknown } | null | undefined)?.data;
+  if (!Array.isArray(lines) || lines.length === 0) return false;
+  return (lines as ProrationLine[]).every(
+    (line) =>
+      line?.parent?.subscription_item_details?.proration === true ||
+      line?.parent?.invoice_item_details?.proration === true ||
+      line?.proration === true,
+  );
+}
+
+/**
  * The latest period end an invoice's lines bill for, or null when they name
  * none. Taken as the max because a one-off item can sit on a renewal invoice
- * with a period of its own that ends earlier.
+ * with a period of its own that ends earlier. A line that gives money back is
+ * for time the subscription no longer has: a move from yearly to monthly
+ * credits the rest of the year, which must not become the paid-up date.
  */
 export function invoicePeriodEnd(invoice: Stripe.Invoice): Date | null {
   const lines = (invoice.lines as { data?: unknown } | null | undefined)?.data;
   if (!Array.isArray(lines)) return null;
-  const ends = (lines as Array<{ period?: { end?: unknown } | null } | null>)
+  const all = lines as Array<{ amount?: unknown; period?: { end?: unknown } | null } | null>;
+  const charged = all.filter((line) => !(typeof line?.amount === 'number' && line.amount < 0));
+  const ends = (charged.length > 0 ? charged : all)
     .map((line) => line?.period?.end)
     .filter((end): end is number => typeof end === 'number');
   return ends.length > 0 ? new Date(Math.max(...ends) * 1000) : null;

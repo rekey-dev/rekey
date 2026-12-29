@@ -41,7 +41,7 @@ vi.mock('next/navigation', () => ({
 const session = await import('@/lib/session');
 const { SOCIAL_SIGN_IN, socialSignInProviders } = await import('@/lib/social-sign-in');
 const { startSocialSignInAction } = await import('@/lib/social-sign-in-actions');
-const { GET } = await import('@/app/(portal)/[slug]/oauth/callback/route');
+const { GET, POST } = await import('@/app/(portal)/[slug]/oauth/callback/route');
 
 const RETURN_URL = 'https://portal.example/acme/oauth/callback';
 const calls: Array<{ path: string; body: Record<string, unknown>; headers: Headers }> = [];
@@ -193,5 +193,47 @@ describe('the landing page', () => {
     const state = await started();
     serve({ 'POST /api/v1/auth/oauth/google/callback': json(401, { error: { code } }) });
     expect(await land(`code=c&state=${state}`)).toBe(path);
+  });
+});
+
+describe('the landing page when the provider posts its answer, as Apple does', () => {
+  const postForm = (fields: Record<string, string>) =>
+    POST(
+      new NextRequest('https://portal.example/acme/oauth/callback', { method: 'POST', body: new URLSearchParams(fields) }),
+      { params: Promise.resolve({ slug: 'acme' }) },
+    );
+
+  it('repeats the answer as a GET, which carries the state cookie, and spends nothing itself', async () => {
+    serve({});
+    const res = await postForm({ code: 'apple-code', state: 'st', user: '{"name":{"firstName":"A"}}', next: 'https://evil.example' });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe(`${RETURN_URL}?code=apple-code&state=st`);
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a posted state this browser did not start', async () => {
+    serve({});
+    const res = await postForm({ code: 'c', state: 'forged' });
+    expect(await land(new URL(res.headers.get('location')!).search.slice(1))).toContain('OAUTH_STATE_MISMATCH');
+    expect(calls).toEqual([]);
+  });
+
+  it('signs in through the redirect when the state is the one this browser holds', async () => {
+    serve({
+      'GET /api/v1/auth/oauth/providers': json(200, {
+        success: true,
+        data: { providers: [{ id: 'apple', name: 'Apple', hostedPortal: true }] },
+      }),
+      'POST /api/v1/auth/oauth/apple/start': json(200, { success: true, data: { authorizationUrl: 'https://a.example' } }),
+      'POST /api/v1/auth/oauth/apple/callback': json(200, {
+        success: true,
+        data: { mfaRequired: false, accessToken: 'at', refreshToken: 'rt' },
+      }),
+    });
+    await start('apple');
+    const res = await postForm({ code: 'apple-code', state: heldState() });
+    await land(new URL(res.headers.get('location')!).search.slice(1));
+    expect(calls.at(-1)!.body).toEqual({ code: 'apple-code', redirectUri: RETURN_URL });
+    expect(jar.get(session.ACCESS)?.value).toBe('at');
   });
 });

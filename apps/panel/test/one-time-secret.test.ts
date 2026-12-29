@@ -44,6 +44,7 @@ const MINTS: { action: string; file: string; form: string }[] = [
   { action: 'issueLicense', file: app('applications', '[id]', 'licenses', 'page.tsx'), form: app('applications', '[id]', 'licenses', 'page.tsx') },
   { action: 'revealOrgLicenseKey', file: app('applications', '[id]', 'organizations', '[orgId]', 'page.tsx'), form: app('applications', '[id]', 'organizations', '[orgId]', 'page.tsx') },
   { action: 'mintToken', file: app('account', '(home)', 'api-tokens', 'page.tsx'), form: app('account', '(home)', 'api-tokens', 'page.tsx') },
+  { action: 'sendPasswordReset', file: app('applications', '[id]', 'end-users', '[euid]', 'actions.ts'), form: app('applications', '[id]', 'end-users', '[euid]', 'page.tsx') },
   { action: 'impersonate', file: app('applications', '[id]', 'end-users', '[euid]', 'actions.ts'), form: app('applications', '[id]', 'end-users', '[euid]', 'security', 'page.tsx') },
 ];
 
@@ -132,6 +133,19 @@ describe('RevealActionForm shows what the action returned', () => {
     expect(dialog!.textContent).toContain('Your new API key');
     expect(dialog!.textContent).toContain('Shown once.');
     expect(dialog!.textContent).toContain('Only a hash is stored.');
+  });
+
+  it('offers many secrets as a file as well as a list', async () => {
+    await submit({
+      secret: {
+        title: '2 new licence keys',
+        value: 'rl_lic_one\nrl_lic_two',
+        download: { filename: 'keys.csv', content: 'key\nrl_lic_one\nrl_lic_two\n', label: 'Download as CSV' },
+      },
+    });
+    const dialog = container.querySelector('dialog[data-one-time-secret]')!;
+    expect(dialog.querySelector('code')!.textContent).toBe('rl_lic_one\nrl_lic_two');
+    expect([...dialog.querySelectorAll('button')].map((b) => b.textContent)).toContain('Download as CSV');
   });
 
   it('drops the secret when the operator is done with it', async () => {

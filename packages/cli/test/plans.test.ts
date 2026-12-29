@@ -74,6 +74,35 @@ describe('rekey plans', () => {
     expect(r.stdout).toBe('✓ yen [SUBSCRIPTION]  ¥5,000/MONTH\n');
   });
 
+  it('plans create --kind LICENSE makes a licence plan with the operator token', async () => {
+    stub.reset();
+    const created = plan({ slug: 'pro', name: 'Pro', kind: 'LICENSE', prices: [price({ id: 'pp_1', currency: 'USD', amount: 7900 })] });
+    stub.ok('POST /api/v1/tenant/applications/app_1/plans', created, 201);
+    const args = ['plans', 'create', '--app', 'app_1', '--slug', 'pro', '--name', 'Pro', '--amount', '7900', '--kind', 'LICENSE', '--license-kind', 'SEATS', '--license-seats-allowed', '2'];
+    const r = await runCli(args, operator);
+    expect(r.code, r.stderr).toBe(0);
+    expect(stub.requests[0]!.body).toEqual({
+      slug: 'pro',
+      name: 'Pro',
+      kind: 'LICENSE',
+      licenseKind: 'SEATS',
+      price: { currency: 'USD', amount: 7900 },
+      licenseSeatsAllowed: 2,
+    });
+    expect(r.stdout).toBe('✓ pro [LICENSE SEATS]  $79.00 once\n');
+  });
+
+  it('plans create --kind LICENSE says which option a timed or per-computer licence still needs', async () => {
+    stub.reset();
+    const args = ['plans', 'create', '--app', 'app_1', '--slug', 'pro', '--name', 'Pro', '--amount', '7900', '--kind', 'LICENSE', '--license-kind', 'TIMED', '--json'];
+    const r = await runCli(args, operator);
+    expect(r.code).toBe(1);
+    const { error } = JSON.parse(r.stderr) as { error: { code: string; message: string } };
+    expect(error.code).toBe('CLI_PLANS_LICENSE_OPTION_MISSING');
+    expect(error.message).toContain('--license-duration-days');
+    expect(stub.requests).toEqual([]);
+  });
+
   it.each([
     [['--amount', '19.99'], 'whole number'],
     [['--amount', '1900', '--currency', 'KWD'], 'KWD is not a currency a price can be in'],

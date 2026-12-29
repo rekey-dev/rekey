@@ -26,6 +26,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { kickDeliveries } from '../../webhooks/webhook.service.js';
+import { emailRefund } from '../customer-billing-emails.js';
 import type { PaymentRefundedEvent, ProviderRefund } from '../providers/module-types.js';
 import { REFUNDABLE_STATUSES, refundedTotalOf } from '../refund-eligibility.js';
 import { lockPaymentForRefund, writeRefund, type LockedPayment, type RefundFact } from '../refunds.service.js';
@@ -38,7 +39,7 @@ const REMEMBERED_REFUND_EVENTS = 50;
 const STATUS_IN = { pending: 'PENDING', succeeded: 'SUCCEEDED', failed: 'FAILED' } as const;
 
 type RefundOutcome =
-  | { kind: 'recorded'; total: number; amount: number; written: number; deliveryIds: string[] }
+  | { kind: 'recorded'; total: number; amount: number; written: number; refunded: number; paymentId: string; currency: string; deliveryIds: string[] }
   | { kind: 'replay' | 'unchanged' | 'unknown' }
   | { kind: 'not-refundable'; status: string; paymentId: string }
   | { kind: 'currency'; currency: string; paymentId: string }
@@ -53,6 +54,7 @@ function factFor(ev: PaymentRefundedEvent, refund: ProviderRefund | null, amount
     initiatedBy: 'PROVIDER',
     providerEventId: ev.providerEventId,
     ...(ev.chargeback === true && { chargeback: true }),
+    ...(ev.chargeback === true && ev.disputeLost === true && { disputeLost: true }),
   };
 }
 
@@ -120,7 +122,7 @@ async function applyUnderLock(
   }
 
   if (written === 0 && total === before) return { kind: 'unchanged' };
-  return { kind: 'recorded', total, amount: payment.amount, written, deliveryIds };
+  return { kind: 'recorded', total, amount: payment.amount, written, refunded: total - before, paymentId: payment.id, currency: payment.currency, deliveryIds };
 }
 
 /**
@@ -193,6 +195,9 @@ export async function applyPaymentRefunded(ev: PaymentRefundedEvent, ctx: ApplyC
   switch (outcome.kind) {
     case 'recorded':
       kickDeliveries(outcome.deliveryIds);
+      if (ev.chargeback !== true && outcome.refunded > 0) {
+        void emailRefund(outcome.paymentId, { amount: outcome.refunded, currency: outcome.currency, total: outcome.total }, ctx.log);
+      }
       ctx.log.info(logContext, 'payment.refunded: refund recorded');
       return;
     case 'replay':

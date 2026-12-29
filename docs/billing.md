@@ -85,7 +85,49 @@ A plan awaiting registration is inserted `active: false` and only promoted once 
 
 Repairing one does not need a new slug. `PATCH` accepts `name`/`metadata` always, and `amount`/`currency`/`interval` while the plan is unregistered (there is no immutable provider price to contradict yet — a registered plan answers `PLAN_PRICE_IMMUTABLE`). `POST .../plans/:slug/register` then retries registration and puts the plan back on sale. Activating a plan with no provider price is refused outright with `PLAN_NOT_REGISTERED_WITH_PROVIDER`.
 
-Coupons have no equivalent hazard: nothing is registered with a provider at coupon-create time. The provider-side discount is minted per checkout and discarded if the session fails (`stripe-real.ts` `createDiscount`/`discardDiscount`).
+Coupons have no equivalent hazard: nothing is registered with a provider at coupon-create time. The provider-side discount is minted per checkout and discarded if the session fails (`stripe-discount.ts` `withStripeDiscount`).
+
+### Coupons that last longer than one payment
+
+A coupon comes off the first payment unless it says otherwise. `duration` on
+create and `PATCH` (and on the `create_coupon` and `update_coupon` MCP tools)
+takes:
+
+| `duration` | What it comes off |
+|---|---|
+| `once` | The first payment. The default. |
+| `repeating` | Every payment in the first `durationMonths` months, 1 to 36. |
+| `forever` | Every payment. |
+
+```
+POST /api/v1/tenant/applications/:id/coupons
+{ "code": "HALF6", "discountType": "PERCENT", "basisPoints": 5000, "duration": "repeating", "durationMonths": 6 }
+```
+
+- **Percentage coupons only.** A fixed amount answers `COUPON_DURATION_INVALID`:
+  it is set for the price of one plan, and would come off whatever the customer
+  switches to later.
+- **Stripe only.** Creating one where no enabled provider can honour it answers
+  `COUPON_DURATION_UNSUPPORTED` (409). With several providers enabled it is
+  created, and a subscription checkout that goes to another provider refuses
+  the code. It never becomes a discount on the first payment alone. The same
+  refusal covers HUF, TWD and MGA, which are not charged in their smallest unit.
+- **Months count from the day the subscription starts**, a free trial included.
+  On a yearly plan, a coupon for 6 months comes off the first year's payment and
+  no other.
+- **On a one-time purchase** it comes off that one payment, on any provider that
+  takes coupons for one.
+- **One subscription is one redemption**, however many payments it comes off.
+  "Discount given" grows with each discounted renewal, from what Stripe's
+  invoice says came off. Each of those payments records its own
+  `discountAmount`.
+- **Changing a coupon changes new checkouts.** A subscription already bought
+  keeps the terms it was bought with; edit those in Stripe.
+- **Switching plan keeps the discount**, unless the coupon is limited to plans
+  that include the old one and not the new one. Then it ends with the switch,
+  and the preview the customer confirms already says so.
+- Stripe works out the percentage on each invoice. Its rounding can differ from
+  the quote by one smallest unit.
 
 There is **no delete endpoint by design**. Plans referenced by historical Subscriptions need to live forever for accounting. Use `setActive(false)` to retire — that's the only way out.
 
@@ -95,9 +137,13 @@ Publishable **or** secret key (`Authorization: Bearer rp_pub_…` / `rp_live_…
 
 ```
 GET   /api/v1/billing/plans?country=                         (Application key; add the user JWT for a signed-in buyer)
+POST  /api/v1/billing/checkout/guest { planSlug, successUrl, cancelUrl, couponCode?, country? }   (Application key, no user; see licenses.md)
 GET   /api/v1/billing/subscription                           — Application key + user JWT
 GET   /api/v1/billing/subscriptions                          (Application key + user JWT)
 POST  /api/v1/billing/subscription/cancel { atPeriodEnd?, organizationId?, subscriptionId?, reason?, feedback? }
+POST  /api/v1/billing/subscription/resume { organizationId?, subscriptionId? }
+POST  /api/v1/billing/subscription/change/preview { planSlug, organizationId?, subscriptionId? }
+POST  /api/v1/billing/subscription/change { planSlug, organizationId?, subscriptionId? }
 GET   /api/v1/billing/entitlements/features/:key             (Application key + user JWT)
 GET   /api/v1/users/me/licenses                              (Application key + user JWT)
 POST  /api/v1/billing/checkout    { planSlug, successUrl, cancelUrl, country?, currency?, onUnavailableCurrency?, provider?, couponCode? }
@@ -123,6 +169,45 @@ the most recently created within each, ties broken by id. `GET /billing/subscrip
 returns all live ones in that order (at most 100, the newest), so `items[0]` is the same row. Read the list
 before offering a checkout, so nobody is offered a plan they already pay for, and
 pass `subscriptionId` to cancel to end one of several. A `subscriptionId` naming an unfinished checkout answers `409 SUBSCRIPTION_CHECKOUT_UNFINISHED`, and cancelling a one-time purchase answers `409 SUBSCRIPTION_NOT_CANCELABLE`, since it never renews.
+
+### A customer who changes their mind
+
+A cancellation at the end of the period leaves the subscription running with `cancelAt` set. To keep the plan, call `POST /billing/subscription/resume` (`rekey.billing.resumeSubscription(token)`): it clears `cancelAt`, tells Stripe to renew as before, and sends `subscription.resumed`. The hosted portal shows this as **Keep my plan**.
+
+Do not open a new checkout for it. A checkout for a recurring plan the buyer still holds is refused with 409 `BILLING_ALREADY_SUBSCRIBED`, because it would start a second subscription at the provider beside the first: the buyer would pay twice, and the cancellation on the first would still end their access. `details` carries `subscriptionId`, `status` and `cancelAt`, so your page can offer the right button.
+
+PayPal and Razorpay end the agreement when it is cancelled, so there is nothing to resume: the call answers 409 `SUBSCRIPTION_RESUME_NOT_AVAILABLE`, the plan works until `cancelAt`, and the buyer can subscribe again after that date. One-time purchases are not affected; a credit pack can be bought again at any time.
+
+### Switching plan
+
+A customer moves a running subscription to another plan, up, down, or between monthly and yearly, with two calls. Stripe only: other providers answer 409 `SUBSCRIPTION_CHANGE_NOT_AVAILABLE`, and the customer cancels and buys the other plan.
+
+<!-- snippet: no-check a fragment: no imports, and values from the surrounding code -->
+```ts
+const preview = await rekey.billing.previewSubscriptionPlanChange(userAccessToken, { planSlug: 'team' });
+// { currency: 'USD', amountDueNow: 1000, credit: 0, renewalAmount: 3000, renewsAt: '2027-01-31T…', … }
+await rekey.billing.changeSubscriptionPlan(userAccessToken, { planSlug: 'team' });
+```
+
+Show the preview first. Its figures are Stripe's own, not worked out by Rekey. Stripe prorates to the second, so the amount charged a minute later can be a few cents lower. The hosted portal does this for you: **Switch to this plan** on the account page opens a page that says what is paid today and at each renewal.
+
+| Change | What is charged |
+|---|---|
+| A dearer plan, same interval | The difference for the time left, now. The renewal date stays. |
+| Monthly ↔ yearly | The new period in full, less the unused time, now. The new period starts today. |
+| A cheaper plan, same interval | Nothing now. The unused time is taken off the next payments. Money is never paid out. |
+
+**A payment that does not go through changes nothing**: the call answers 402 `SUBSCRIPTION_CHANGE_PAYMENT_FAILED` and the customer stays on the plan they had. That includes a payment the bank wants the customer to approve.
+
+**Access.** Features and quotas are the new plan's as soon as the call answers. `subscription.plan_changed` (with `previousPlanSlug`) and `subscription.entitlements_updated` are sent.
+
+**Licences.** The customer keeps the key the subscription gave them, and it takes on the new plan's kind, seat limit and term. Computers already activated stay activated when the new limit is lower; the next one is refused until enough are removed. On a plan with no licence the key stops, and works again if they switch back (a timed key runs to its end date). A revoked key stays revoked. A key an operator issued by hand is not touched.
+
+**Credits.** A new interval brings the new plan's credits for the whole new period. A dearer plan at the same interval brings the difference for the time left, once per period however often the plan is switched. A cheaper plan's credits come with the next renewal. Credits are handed out up front, so the unused time of a plan that gives credits earns nothing back on a cheaper plan or a new interval, and a yearly plan that gives credits cannot move to monthly before it ends.
+
+A change is refused, each with its own code in [errors.md](errors.md), for a trial, a failed payment, a scheduled cancellation, a plan that is not a flat-price subscription or not on sale, a plan with no price in the subscription's currency, a `requiresPlan` only the current plan meets, and a subscription with entitlement overrides.
+
+**Changed in the Stripe dashboard.** Moving a subscription there to a price Rekey registered for another of the product's plans moves it here too, with the same events. A price Rekey did not register changes nothing here, and its payments are recorded as not applied.
 
 ### Cancellation reasons
 
@@ -1144,7 +1229,9 @@ for (const each of items) console.log(each.id, each.initiatedBy, formatMoney(eac
   `refund.failed` to your Razorpay webhook** (Razorpay Dashboard → Settings →
   Webhooks). Without them a refund issued here stays pending and ends nothing,
   and one made in the Razorpay dashboard is not recorded at all.
-- **What ends nothing.** A partial refund, a dispute or chargeback, and a
+- **A lost dispute ends the purchase too.** When the bank decides a dispute against you (Stripe `charge.dispute.closed` with status `lost`, Razorpay `payment.dispute.lost`, Dodo `dispute.lost` and `dispute.accepted`, Tebex `payment.dispute.lost`) for the whole payment of a one-time purchase, Rekey treats it as a full refund: the licence is revoked and the credits are taken back. If the decision is overturned later, grant the plan again by hand. A hand-made Stripe or Razorpay webhook needs those events added; Stripe's Auto-configure and Reconfigure add it for you.
+- <a id="disputes"></a>**You are told when a dispute opens.** On Stripe, `charge.dispute.created` emails the workspace owners (admins when there is no owner) the amount, the customer, the bank's reason and the date to answer by, and sends `payment.disputed` to your webhook endpoints. The customer keeps their access while it is open: most disputes on software are answered and won, and cutting someone off first loses the ones that were a mistake. Losing one sends a second email. Add `charge.dispute.created` to a Stripe webhook endpoint you configured by hand; "Configure for me" in the panel subscribes it. A dispute against a charge Rekey has no payment for is noted on the webhook receipt and nobody is emailed. Other providers report only the lost dispute.
+- **What ends nothing.** A partial refund, a partial or still-open dispute, a PayPal reversal (it can still be overturned), and a
   refund of a renewing subscription's payment record the money going back and
   end nothing. Nor does a full refund Rekey cannot trace: a payment linked to
   no subscription, one whose subscription has moved to another plan since, or
@@ -1173,6 +1260,86 @@ are in [errors.md](errors.md#billing-money-model). From a terminal:
 [Things that will surprise you](#things-that-will-surprise-you) apply to every
 refund: fees are not returned, the first answer is not the outcome, and refund
 windows close.
+
+
+### Changing the card
+
+`POST /api/v1/billing/subscription/payment-update-link` answers a page where the
+payer changes how a subscription is paid. The hosted portal has a button for it.
+
+| Provider | What the customer gets |
+|---|---|
+| Stripe | Stripe's page for that one subscription, and back to `returnUrl` |
+| PayPal | PayPal's list of the payer's automatic payments. They choose yours there. PayPal does not send them back |
+| Razorpay, Dodo Payments, Tebex | 409 `PAYMENT_UPDATE_NOT_AVAILABLE`. The portal tells the customer to use the link in the provider's own emails |
+
+## Tax
+
+Off by default: the buyer pays the plan's price, and nothing says how much of it
+is tax. Dodo Payments and Tebex are the seller of record and handle tax
+themselves.
+
+**With Stripe, `billingConfig.stripeTax: 'inclusive'` turns on Stripe Tax**
+(Panel → Billing → Settings → *Stripe Tax*). Stripe works out the tax inside your
+price. The buyer still pays the listed price, so nothing about a charge changes
+except that you know the tax in it: `taxAmount` on each payment in the panel, in
+`GET .../payments` and in the CSV. It is null for a payment nobody worked tax out
+for, and 0 where Stripe found none due.
+
+Set Stripe Tax up in the Stripe Dashboard first: your origin address, the places
+you are registered and a default product tax code. Until then checkouts fail with
+`BILLING_STRIPE_TAX_REFUSED`, whose `fix` quotes what Stripe says is missing.
+Stripe charges for Stripe Tax.
+
+What turning it on does:
+
+- **Checkouts opened from then on use it.** Subscriptions bought before keep
+  renewing without it. Turn it on for those in Stripe.
+- **Each Stripe price is marked as including tax at its first checkout** or plan
+  change. Stripe does not let that be undone. It changes no amount, and a price
+  marked this way charges the same after you turn the setting off. A price
+  already set to add tax on top is refused with
+  `BILLING_STRIPE_PRICE_TAX_EXCLUSIVE`; give the plan a new price.
+- **Stripe Checkout asks for a billing address**, which decides the tax.
+- **Those checkouts open on Stripe's page**, not the Rekey checkout page, which
+  does not ask for an address.
+- **Turning it off** changes new checkouts only. A subscription bought with it
+  keeps it.
+
+What it does not do: add tax on top of a price, collect tax numbers or put them
+on invoices, zero-rate a business buyer, file or pay anything, or cover PayPal and
+Razorpay. With those, set prices that include tax and report it yourself. A
+refund does not change the `taxAmount` recorded on the payment.
+
+### Every payment as a CSV
+
+```
+GET /api/v1/tenant/applications/:id/payments/export.csv?status=SUCCEEDED&from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z
+```
+
+One row per payment, oldest first: `id`, `createdAt`, `customerEmail`, `plan`, `currency`, `amount` and `refundedAmount` (smallest unit), `status`, `verification`, `provider`, `providerPaymentId`, `description`, `taxAmount` (empty when none was worked out). `status`, `from` and `to` are optional. Owners and admins only, with a panel session; the Payments page has an **Export CSV** button that uses the filters chosen there. The download is recorded as `app.payments_exported`.
+
+### Subscriptions by what happens next
+
+```
+GET /api/v1/tenant/applications/:id/subscriptions?view=renewing&planId=<planId>&limit=50
+GET /api/v1/tenant/applications/:id/subscriptions/export.csv?view=cancelling
+```
+
+`view` answers one question at a time:
+
+| `view` | Subscriptions |
+|---|---|
+| `live` | active, in a trial or past due, and not past their end date |
+| `renewing` | active, billed by a provider, renewing in the next 30 days |
+| `trial_ending` | in a trial that ends in the next 7 days |
+| `cancelling` | cancelled with time left (`cancelAt` is in the future) |
+| `past_due` | the last renewal payment failed |
+| `ended` | cancelled, expired, or past their end date |
+
+`renewing`, `trial_ending` and `cancelling` come soonest first, the rest newest first. `status` and `planId` narrow any view, and leaving `view` out lists everything, unpaid checkouts included. Each row says what happens next in `nextEvent` (`renews`, `ends`, `trial_ends`, `access_ends` or `ended`) and `nextEventAt`. Both are null for a one-time purchase or a grant with no end. `price` is null for a subscription with no price of its own.
+
+The list needs `billing:read` and accepts a personal access token. The CSV takes the same filters, for owners and admins with a panel session only, and is recorded as `app.subscriptions_exported`. In the panel: **Payments → Subscriptions**.
 
 ## Stats per currency
 
@@ -1349,6 +1516,29 @@ PENDING ────────────────────────
 
 All of these transitions are live. Checkout creates the `PENDING` row; the signed provider webhook path (see below) is what flips it to `ACTIVE` and drives every later transition (`PAST_DUE`, `CANCELED`, `EXPIRED`).
 
+## Emails your customers get about their billing
+
+Four emails go to the customer, from your product's email settings, each editable and each with its own switch under your product → Emails:
+
+| Email | Sent when |
+| --- | --- |
+| `billing_trial_ending` | Three days before a trial ends, with the date and what will be charged. Sent with the `subscription.trial_will_end` webhook, once per trial end date. |
+| `billing_subscription_canceled` | A plan is cancelled, by the customer or by you. Says when access ends, or that it has. |
+| `billing_refund_issued` | A refund is recorded, whether you issued it in Rekey or in the provider's dashboard. Once per refund. Not sent for a chargeback. |
+| `billing_renewal_reminder` | Seven days before a yearly plan renews, with the date and the price. Once per renewal date. Monthly plans are not reminded. |
+
+They need email delivery set up for the product. A customer who is over the hourly cap for unattended email is skipped rather than queued. The failed-payment reminders are separate: see [Dunning](#dunning--failed-payment-recovery).
+
+If your payment provider or your own code already sends one of these, switch that one off in one place so customers do not get two.
+
+## Access after a failed payment
+
+A subscription whose renewal fails goes `PAST_DUE` and keeps granting what the customer bought for **14 days**, set per product as `billingConfig.pastDueGraceDays` (Panel → Billing → Settings → *Access after a failed payment*). After that, entitlement checks and licence checks stop passing. The subscription itself stays `PAST_DUE`, so a payment that arrives on day 20 restores access at once, with nothing to buy again.
+
+`null` is no limit: access lasts until the provider cancels the subscription. Some provider settings never do, which is how a customer who stopped paying could keep a product indefinitely. Before 4.0 there was no limit.
+
+The date is fixed when the subscription goes past due, so changing the setting reaches payments that fail from then on. Subscriptions already past due when you upgrade have no date and are not cut off; setting the value to `null` also removes the date from those that have one. This is separate from dunning below, which sends reminders and cancels.
+
 ## Dunning — failed-payment recovery
 
 When a subscription transitions to `PAST_DUE`, Rekey opens a **dunning case** (`DunningCase` row) that tracks the recovery and notifies the end-user. One case per PAST_DUE trip; at most one OPEN case per subscription.
@@ -1402,6 +1592,10 @@ figure. The [billing log](billing-log.md) has the reason, as
 "Unapplied" is the term the wider billing and accounting world uses for
 received money that cannot be matched to what it was meant to pay for (Zuora,
 Maxio, Oracle, QuickBooks). If you have a finance person, they already know it.
+
+A [sale without sign-up](licenses.md#sell-without-sign-up) lands here when there
+is nobody to give the licence to: Stripe reported no email address, the address
+belongs to a banned customer, or the workspace has no room for another account.
 
 ### Rekey never refunds one automatically
 
@@ -1580,6 +1774,8 @@ The signature is the auth — no `Authorization` header on this route. The raw b
 | `invoice.paid` / `invoice.payment_succeeded` | Inserts SUCCEEDED Payment + ensures Subscription ACTIVE |
 | `invoice.payment_failed` | Inserts FAILED Payment + sets Subscription PAST_DUE |
 | `charge.refunded` | Records each refund against the matching Payment as a refund record, sets the Payment's `refundedAmount` to the sum of its refunds that have not failed and its status to PARTIALLY_REFUNDED or REFUNDED, and sends `payment.refunded`. Matched by the charge's invoice (a subscription charge) or payment intent (a one-time checkout); in the basil-or-later shape a charge with no Rekey metadata has its invoice looked up through Stripe's Invoice Payments API. A refund that settles a one-time purchase in full ends it ([Refunds](#refunds)); any other refund revokes nothing. Disputes are not consumed |
+| `charge.dispute.created` | Emails the workspace owners and sends `payment.disputed`. Changes nothing for the customer. |
+| `charge.dispute.closed` | When lost: records the chargeback as a refund, ends a one-time purchase it fully paid for, and emails the workspace owners. Won or withdrawn: nothing. |
 | anything else | Logged + recorded as processed (no-op) |
 
 **Invoice routing.** A subscription invoice does not carry Rekey's
@@ -1707,11 +1903,8 @@ export function onCheckoutSuccess(userId: string, orgId?: string) {
 - **Tiered pricing.** A plan has one price per currency. Tiered prices and tiered metered overage are not built.
 - **Currency conversion.** Nothing is converted. Totals are reported per currency (see [currencies.md](currencies.md#the-reporting-currency)).
 - **Per-seat pricing.** A licence checkout has quantity 1 at every provider.
-- **Proration and mid-cycle plan changes.** Refunds are built (see [Refunds](#refunds)); these are not.
-- **Disputes.** A dispute is not recorded as its own record. A PayPal reversal,
-  a Tebex chargeback and a lost or accepted Dodo dispute are recorded as a refund of the payment, end nothing,
-  and the billing log's `payment.refund_outcome` names them `dispute`. Stripe
-  disputes are not read at all.
-- **Taking entitlements back on a partial refund, a dispute or a renewing subscription's refund.** Only a full refund of a one-time purchase ends it ([Refunds](#refunds)).
-- **Tax computation.** Provider-handled (Stripe Tax) or external (TaxJar). Not our scope.
+- **Switching plan outside Stripe.** A customer moves a running subscription to another plan on Stripe only ([Switching plan](#switching-plan)).
+- **Disputes as their own record.** A lost dispute is recorded as a refund of the payment, marked `chargeback: true` on the `payment.refunded` webhook ([Refunds](#refunds)). On Stripe, a dispute being opened emails the workspace owners and sends `payment.disputed` ([Disputes](#disputes)). A dispute you win is not recorded.
+- **Taking entitlements back on a partial refund, a partial dispute or a renewing subscription's refund.** Only a full refund or a fully lost dispute of a one-time purchase ends it ([Refunds](#refunds)).
+- **Tax added on top of a price.** Stripe can work out the tax inside your price ([Tax](#tax)). Nothing adds it on top.
 - **PCI card vault.** Provider-handled. Rekey never sees card numbers.

@@ -19,6 +19,7 @@ import { boundStamp, sessionBasis } from '../src/lib/session-basis.js';
 import { accessTokenEndedByStamp, unanchoredTokenEnded } from '../src/lib/session-stamp.js';
 import { mcpOAuthService } from '../src/modules/mcp/oauth.service.js';
 import { operatorMcpOAuthService } from '../src/modules/tenant-mcp/oauth.service.js';
+import { previousStepCode } from './totp-previous-step.js';
 
 // Ahead of the real clock, so a code generated after freezing is never older
 // than one a test spent before it; 400 ms into its second.
@@ -139,7 +140,7 @@ describe('Tokens minted in the same second as a claim', () => {
     expect(signUp.statusCode, signUp.body).toBe(201);
     const attacker = signUp.json().data as { accessToken: string; endUser: { id: string } };
     const row = await prisma.endUser.findUniqueOrThrow({ where: { id: attacker.endUser.id } });
-    const before = await mcpOAuthService.issueTokens(application, row, 'openid email', 'client-1', null);
+    const before = await mcpOAuthService.issueTokens(application, row, { scope: 'openid email', resource: null }, 'client-1', null);
     const beforeToken = String(before.access_token);
     expect((await mcpOAuthService.userInfo(application, beforeToken)).ok).toBe(true);
 
@@ -155,7 +156,7 @@ describe('Tokens minted in the same second as a claim', () => {
     expect((await me(prover.accessToken)).statusCode, 'the session of whoever proved the mailbox').toBe(200);
 
     vi.setSystemTime(new Date(FROZEN.getTime() + 1));
-    const after = await mcpOAuthService.issueTokens(application, claimed, 'openid email', 'client-1', null);
+    const after = await mcpOAuthService.issueTokens(application, claimed, { scope: 'openid email', resource: null }, 'client-1', null);
     expect(
       (await mcpOAuthService.userInfo(application, String(after.access_token))).ok,
       'an MCP token minted a millisecond after the claim',
@@ -173,7 +174,7 @@ describe('Tokens minted in the same second as a claim', () => {
       const totp = OTPAuth.URI.parse((setup.json().data as { otpauthUrl: string }).otpauthUrl) as OTPAuth.TOTP;
       const confirmed = await tenant(
         '/auth/mfa/setup-confirm',
-        { code: totp.generate({ timestamp: Date.now() - 30_000 }) },
+        { code: await previousStepCode(totp) },
         session.accessToken,
       );
       expect(confirmed.statusCode, confirmed.body).toBe(200);
@@ -235,7 +236,7 @@ describe('Tokens minted in the same second as a claim', () => {
       const totp = OTPAuth.URI.parse((setup.json().data as { otpauthUrl: string }).otpauthUrl) as OTPAuth.TOTP;
       const confirmed = await auth(
         '/mfa/setup-confirm',
-        { code: totp.generate({ timestamp: Date.now() - 30_000 }), currentPassword: PASSWORD },
+        { code: await previousStepCode(totp), currentPassword: PASSWORD },
         session.accessToken,
       );
       expect(confirmed.statusCode, confirmed.body).toBe(200);

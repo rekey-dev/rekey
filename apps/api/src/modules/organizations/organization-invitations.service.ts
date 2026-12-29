@@ -8,7 +8,8 @@
 import type { Application } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
-import { hashInviteToken, organizationsService, type InvitationDto } from './organizations.service.js';
+import { hashInviteToken } from './invitation-token.js';
+import { organizationsService, type InvitationDto } from './organizations.service.js';
 import { maskEmail } from '../../lib/mask-email.js';
 
 export interface PendingInvitationDto {

@@ -46,6 +46,8 @@ export type {
   PriceReason,
   CheckoutResultDto,
   CreateCheckoutRequest,
+  CreateGuestCheckoutRequest,
+  GuestCheckoutResultDto,
   ValidateCouponRequest,
   ValidateCouponResultDto,
   PublicCouponDto,
@@ -78,7 +80,20 @@ export type {
   ReferralReference,
   ProfileStateDto,
   OnboardingStatus,
+  EndUserSessionDto,
+  PasskeyDto,
+  MfaStatusDto,
+  MfaSetupDto,
+  OrganizationDto,
+  OrganizationMemberDto,
+  OrganizationMembershipDto,
+  OrganizationRoleDefDto,
+  OrganizationWithRoleDto,
+  OrganizationInvitationDto,
 } from './client.js';
+// What `<SignIn onSuccess>` receives, and what the browser client's sign-in methods resolve to.
+export type { AuthResultDto, SignInOutcomeDto } from '@rekey.dev/shared-types';
+export type { GetToken } from './access-token-session.js';
 export { captureReferral, REFERRAL_COOKIE } from './referral-capture.js';
 export { mcpConnectionInfo } from './mcp.js';
 export type { McpConnectionInfo } from './mcp.js';
@@ -114,6 +129,9 @@ export type {
   OAuthProvider,
   FormAction,
 } from './auth-components.js';
+export type { SignInAction, SignInActionResult } from './sign-in-flow.js';
+export { UserProfile } from './user-profile.js';
+export type { UserProfileProps, UserProfileSection } from './user-profile.js';
 
 // Organization widgets.
 export {

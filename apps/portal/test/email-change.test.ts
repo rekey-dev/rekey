@@ -43,7 +43,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 const session = await import('@/lib/session');
-const { requestEmailChangeAction, confirmEmailChangeAction } = await import('@/lib/email-change-actions');
+const { requestEmailChangeAction, sendEmailChangeCodeAction, confirmEmailChangeAction } = await import('@/lib/email-change-actions');
 const { GET } = await import('@/app/(portal)/[slug]/email-change-link/route');
 const { default: ConfirmPage } = await import('@/app/(portal)/[slug]/profile/email/page');
 const { middleware } = await import('@/middleware');
@@ -104,6 +104,26 @@ describe('asking to change the address', () => {
       newEmail: 'new@example.com',
       confirmUrl: 'https://portal.example/acme/email-change-link?token={token}',
     });
+  });
+
+  it('sends the proof the customer typed, and keeps it out of the redirect', async () => {
+    signedIn();
+    const spy = apiAnswers(202, { success: true, data: { sent: true } });
+    const to = await redirectOf(() =>
+      requestEmailChangeAction('acme', form({ newEmail: 'new@example.com', password: 'pw-one-two', code: '123 456', emailCode: '' })),
+    );
+    expect(to).toBe('/acme/profile?done=email_change_sent');
+    expect(JSON.parse(String(spy.mock.calls[0]![1]!.body))).toMatchObject({ password: 'pw-one-two', code: '123456' });
+    expect(JSON.parse(String(spy.mock.calls[0]![1]!.body))).not.toHaveProperty('emailCode');
+  });
+
+  it('asks the API to email a change_email code to an account with no password', async () => {
+    signedIn();
+    const spy = apiAnswers(200, { success: true, data: { sent: true, expiresAt: '2030-01-01T00:00:00.000Z' } });
+    const to = await redirectOf(() => sendEmailChangeCodeAction('acme'));
+    expect(to).toBe('/acme/profile?done=email_change_code_sent');
+    expect(spy.mock.calls[0]![0]).toBe('https://api.example/api/v1/auth/email-code');
+    expect(JSON.parse(String(spy.mock.calls[0]![1]!.body))).toEqual({ purpose: 'change_email' });
   });
 
   it('names a refusal by its code only', async () => {

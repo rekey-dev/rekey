@@ -191,11 +191,11 @@ describe('A session is refused when the account moved on after its credential wa
     const user = await prisma.endUser.findUniqueOrThrow({ where: { id } });
     await authService.signOutEverywhere(id);
     await expect(
-      mcpOAuthService.issueTokens(application, user, 'mcp:account', 'client-1', null),
+      mcpOAuthService.issueTokens(application, user, { scope: 'mcp:account', resource: null }, 'client-1', null),
     ).rejects.toBeInstanceOf(OAuthError);
     expect(await prisma.refreshToken.count({ where: { endUserId: id, kind: 'mcp' } })).toBe(0);
     const current = await prisma.endUser.findUniqueOrThrow({ where: { id } });
-    await expect(mcpOAuthService.issueTokens(application, current, 'mcp:account', 'client-1', null)).resolves.toBeTruthy();
+    await expect(mcpOAuthService.issueTokens(application, current, { scope: 'mcp:account', resource: null }, 'client-1', null)).resolves.toBeTruthy();
   });
 
   it('an operator cannot switch workspace, and an operator MCP code cannot be exchanged, after every session was ended', async () => {

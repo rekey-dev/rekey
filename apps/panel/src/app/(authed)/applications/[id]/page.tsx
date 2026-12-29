@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { PRIMARY_METHODS } from './auth/methods';
 import Link from '@/components/Link';
 import {
   api,
@@ -20,6 +21,7 @@ import { OnboardingChecklist } from '@/components/OnboardingChecklist';
 import { setupChecklist, setupFacts, type SetupProgress } from '@/lib/setup-checklist';
 import { productTemplate } from '@/lib/product-templates';
 import { cookies } from 'next/headers';
+import { FailingWebhooksAlert, type WebhookEndpointHealth } from './failing-webhooks-alert';
 
 const NOT_VISIBLE = 'not visible to your role';
 
@@ -67,7 +69,7 @@ export default async function ApplicationOverviewPage({
     read<ApplicationStatsRow>('/stats', can('overview:read')),
     read<SetupProgress>('/setup-progress', can('overview:read')),
     read<ApiKeyRow[]>('/api-keys', can('developer:read')),
-    read<Page<{ id: string; enabled: boolean }>>('/webhooks', can('developer:read')),
+    read<Page<WebhookEndpointHealth>>('/webhooks', can('developer:read')),
     read<{ transport: Transport }>('/email-config', can('developer:read')),
     read<BillingCredentialRow[]>('/billing-credentials', billingOn && can('billing:read')),
     read<Page<PlanRow>>('/plans', billingOn && can('billing:read')),
@@ -88,6 +90,8 @@ export default async function ApplicationOverviewPage({
       providers,
       plans: planPage?.items ?? null,
       progress,
+      emailReady: email === null ? null : email.transport !== 'none',
+      webhookAdded: webhooks === null ? null : webhooks.items.some((w) => w.enabled),
     }),
   );
   const stepsLeftOut = productTemplate(app.productTemplate).steps.length - steps.length;
@@ -106,6 +110,8 @@ export default async function ApplicationOverviewPage({
           </>
         }
       />
+
+      {webhooks && <FailingWebhooksAlert applicationId={id} endpoints={webhooks.items} />}
 
       {steps.some((s) => !s.done) && (
         <OnboardingChecklist
@@ -198,7 +204,7 @@ export default async function ApplicationOverviewPage({
             label="Sign-in methods"
             href={tab('auth', 'auth-config:read')}
             {...(can('auth-config:read')
-              ? { value: (app.authConfig.methods ?? ['password']).join(', '), status: 'ok' as const }
+              ? { value: (app.authConfig.methods ?? ['password']).map(signInMethodLabel).join(', '), status: 'ok' as const }
               : hidden())}
           />
           <ConfigRow
@@ -283,6 +289,10 @@ function hidden(): RowState {
 
 function unreadable(): RowState {
   return { value: 'could not be read', status: 'idle' };
+}
+
+function signInMethodLabel(key: string): string {
+  return PRIMARY_METHODS.find((m) => m.key === key)?.label ?? key.replace(/_/g, ' ');
 }
 
 function oauthRow(configured: string[]): RowState {

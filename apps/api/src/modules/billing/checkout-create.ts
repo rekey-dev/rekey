@@ -12,7 +12,7 @@ import { costsNothing } from './free-plan.js';
 import { providerError } from '../../lib/provider-errors.js';
 import { plansService } from '../plans/plans.service.js';
 import { couponsService } from '../coupons/coupons.service.js';
-import { resolveCheckoutDiscount } from './checkout-discount.js';
+import { couponToApply, resolveCheckoutDiscount, type CouponToApply } from './checkout-discount.js';
 import { resolveCheckoutTrial } from './checkout-trial.js';
 import { isOneTimePlan } from './plan-kind.js';
 import { releaseTrial, bindTrialToSession } from './trial-eligibility.service.js';
@@ -171,7 +171,7 @@ export async function createCheckoutSession(input: {
 
   // Validated against the price selected, after any fall back to the default
   // price, so a fixed-amount coupon is judged in the currency charged.
-  let couponContext: { couponId: string; code: string; discountAmount: number } | null = null;
+  let couponContext: CouponToApply | null = null;
   if (input.couponCode) {
     const validated = await couponsService.validate({
       applicationId: input.application.id,
@@ -182,11 +182,7 @@ export async function createCheckoutSession(input: {
       currency: priced.currency,
       fallbackFrom: selectedPrice?.fallback?.requested.currency,
     });
-    couponContext = {
-      couponId: validated.coupon.id,
-      code: validated.coupon.code,
-      discountAmount: validated.discountAmount,
-    };
+    couponContext = couponToApply(validated);
   }
 
   // No try/catch around the bound case any more: the guard above is the one
@@ -204,6 +200,8 @@ export async function createCheckoutSession(input: {
 
   // Decided while refusing is still free: a REFUSE here has reserved no
   // coupon or trial slot, written no PENDING row and called no processor.
+  // The address that decides the tax is asked for on Stripe's own page.
+  const tax = providerName === 'stripe' && billingConfig.stripeTax === 'inclusive' ? ('inclusive' as const) : undefined;
   const presentation = await resolveCheckoutPresentation({
     application: input.application,
     provider: providerName,
@@ -211,7 +209,7 @@ export async function createCheckoutSession(input: {
     successUrl: input.successUrl,
     cancelUrl: input.cancelUrl,
     endUserId: input.endUser.id,
-    ...(input.mode !== undefined && { requested: input.mode }),
+    ...(tax !== undefined ? { requested: 'redirect' as const } : input.mode !== undefined && { requested: input.mode }),
   });
 
   // Before anything is reserved: a buyer whose last checkout for this plan
@@ -267,6 +265,31 @@ export async function createCheckoutSession(input: {
       details: { subscriptionId: existing.id },
       message: `This buyer's subscription to "${plan.slug}" is paused at ${existing.provider ?? 'the payment provider'}, so a new checkout would start a second one.`,
       fix: `Resume the paused subscription at ${existing.provider ?? 'the payment provider'}, or cancel it from Rekey with POST /api/v1/billing/subscription/cancel and \`subscriptionId\` set to \`details.subscriptionId\` (which cancels it there too), then check out again.`,
+    });
+  }
+
+  // A second checkout for a recurring plan the buyer still holds starts a
+  // second subscription at the provider. Its completion cannot replace the
+  // first, so the buyer pays twice, and a cancellation already scheduled on
+  // the first still ends their access.
+  if (existing && !isOneTime && isEntitlingStatus(existing.status) && existing.providerSubId !== null) {
+    const canceling = existing.cancelAt !== null && existing.cancelAt > new Date();
+    throw new RekeyError({
+      statusCode: 409,
+      code: 'BILLING_ALREADY_SUBSCRIBED',
+      details: {
+        subscriptionId: existing.id,
+        status: existing.status,
+        cancelAt: existing.cancelAt?.toISOString() ?? null,
+      },
+      message: canceling
+        ? `This buyer's subscription to "${plan.slug}" is cancelled but runs until ${existing.cancelAt!.toISOString().slice(0, 10)}, so a new checkout would bill them a second time.`
+        : `This buyer already has a subscription to "${plan.slug}", so a new checkout would bill them a second time.`,
+      fix: canceling
+        ? 'To keep the plan, withdraw the cancellation with POST /api/v1/billing/subscription/resume. Where the provider cannot resume (409 SUBSCRIPTION_RESUME_NOT_AVAILABLE), open the checkout after that date.'
+        : existing.status === 'PAST_DUE'
+          ? 'The last payment failed. Send them to POST /api/v1/billing/subscription/payment-update-link to replace the card.'
+          : 'Nothing to buy. To move to another plan, use POST /api/v1/billing/subscription/change with that `planSlug`.',
     });
   }
 
@@ -334,6 +357,7 @@ export async function createCheckoutSession(input: {
     // that rather than starting a clock we already refused.
     ...(effectiveTrial !== null && { trial: effectiveTrial }),
     ...(input.buyerIp !== undefined && { buyerIp: input.buyerIp }),
+    ...(tax !== undefined && { tax }),
   };
 
   let session: IssuedCheckout;
@@ -537,7 +561,7 @@ export async function createCheckoutSession(input: {
  * flipping `active` (that answers PLAN_NOT_REGISTERED_WITH_PROVIDER), so its
  * fix names registration instead.
  */
-function planInactive(applicationId: string, plan: Plan): RekeyError {
+export function planInactive(applicationId: string, plan: Plan): RekeyError {
   const route = `/api/v1/tenant/applications/${applicationId}/plans/${plan.slug}`;
   const unregistered = plan.registrationStatus === 'PENDING' || plan.registrationStatus === 'FAILED';
   return new RekeyError({

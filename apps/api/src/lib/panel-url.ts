@@ -3,7 +3,8 @@
  * (OAuth redirect URI, magic-link + password-reset URLs in emails).
  *
  * `PANEL_OAUTH_REDIRECT_BASE` wins; otherwise the panel origin is inferred from
- * `CORS_ALLOWED_ORIGINS` (preferring a `panel.` host), so operator links work
+ * `CORS_ALLOWED_ORIGINS` (a `panel.` host), then `PANEL_URL`, then the first
+ * CORS origin, so operator links work
  * without a second env in the common deployment. Returns null when nothing
  * usable resolves, callers then fall back to returning the raw token.
  */
@@ -19,6 +20,6 @@ export function panelBaseUrl(): string | null {
       return false;
     }
   });
-  const chosen = panelHost ?? corsAllowedOrigins[0];
+  const chosen = panelHost ?? env.PANEL_URL ?? corsAllowedOrigins[0];
   return chosen ? chosen.replace(/\/$/, '') : null;
 }

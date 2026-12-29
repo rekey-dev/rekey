@@ -12,6 +12,7 @@ export class SlackProvider extends StaticOAuth2Provider {
       tokenUrl: 'https://slack.com/api/openid.connect.token',
       userInfoUrl: null,
       defaultScopes: ['openid', 'email', 'profile'],
+      bindsCodeWithNonce: true,
       toIdentity: (claims) => ({
         providerAccountId: String(claims['sub'] ?? ''),
         ...emailFromClaims(claims),

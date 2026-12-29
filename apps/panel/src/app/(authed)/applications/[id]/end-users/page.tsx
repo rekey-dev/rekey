@@ -233,7 +233,7 @@ export default async function EndUsersPage({
 
   const verified =
     sp.verified === 'true' ? 'true' : sp.verified === 'false' ? 'false' : '';
-  const SUB_STATUSES = ['PENDING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'] as const;
+  const SUB_STATUSES = ['PENDING', 'ACTIVE', 'TRIALING', 'PAST_DUE', 'CANCELED', 'EXPIRED'] as const;
   const subscription =
     typeof sp.subscription === 'string' &&
     (SUB_STATUSES as readonly string[]).includes(sp.subscription)
@@ -391,7 +391,17 @@ export default async function EndUsersPage({
             </>
           }
           action={
-            <NewUserModal applicationId={id} roles={roles} organizations={organizations} error={newUserError} errorDetail={errorDetail} errorFix={errorFix} />
+            <div className="flex items-center gap-2">
+              {app.access.level === 'workspace-admin' && (
+                <a
+                  href={`/applications/${id}/end-users/export`}
+                  className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--color-surface-muted)]"
+                >
+                  Export CSV
+                </a>
+              )}
+              <NewUserModal applicationId={id} roles={roles} organizations={organizations} error={newUserError} errorDetail={errorDetail} errorFix={errorFix} />
+            </div>
           }
         />
 

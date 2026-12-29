@@ -103,6 +103,17 @@ export function RevealActionForm({ action, clearParams = [], children, ...rest }
   );
 }
 
+function saveTextFile(filename: string, content: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 /**
  * The one-time reveal itself. Opened as a modal the moment it mounts, and
  * closed only on purpose: the backdrop does nothing, and Esc asks first until
@@ -149,7 +160,7 @@ export function SecretDialog({ secret, onDone }: { secret: OneTimeSecret; onDone
       <div className="space-y-4 p-6">
         {secret.reissuable ? (
           <p id={descId} className="text-sm text-[var(--color-muted-fg)]">
-            If this gets lost, you can send a fresh one from the Team page at any time.
+            If this gets lost, you can make a fresh one at any time.
           </p>
         ) : (
           <p
@@ -161,11 +172,23 @@ export function SecretDialog({ secret, onDone }: { secret: OneTimeSecret; onDone
           </p>
         )}
         <div className="flex items-start gap-2">
-          <code className="block min-w-0 flex-1 break-all rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs">
+          <code className="block max-h-64 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 font-mono text-xs">
             {secret.value}
           </code>
-          <CopyButton value={secret.value} label="Copy" onCopied={() => setCopied(true)} />
+          <CopyButton value={secret.value} label={secret.download ? 'Copy all' : 'Copy'} onCopied={() => setCopied(true)} />
         </div>
+        {secret.download && (
+          <button
+            type="button"
+            onClick={() => {
+              saveTextFile(secret.download!.filename, secret.download!.content);
+              setCopied(true);
+            }}
+            className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm font-medium hover:bg-[var(--color-muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary)]"
+          >
+            {secret.download.label}
+          </button>
+        )}
         {secret.notes?.map((note) => (
           <p key={note} className="text-xs text-[var(--color-muted-fg)]">
             {note}

@@ -21,6 +21,12 @@ export interface OneTimeSecret {
    * again), so the dialog drops the "shown once" warning and closes freely.
    */
   reissuable?: boolean;
+  /**
+   * The same secrets as a file to keep, for a mint that returns many at once
+   * (a batch of licence keys). Built in the browser from this text; it never
+   * goes back to the server.
+   */
+  download?: { filename: string; content: string; label: string };
 }
 
 /** What a minting action resolves to. Nothing, when it redirected instead. */

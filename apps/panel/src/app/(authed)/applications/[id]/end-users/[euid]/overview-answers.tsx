@@ -77,7 +77,7 @@ export function OnboardingAnswers({
         {metadata !== null && metadata !== undefined && Object.keys(metadata as object).length > 0 && (
           <details className="text-xs">
             <summary className="cursor-pointer text-[var(--color-muted-fg)]">All stored profile data (JSON)</summary>
-            <pre className="mt-2 overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 font-mono text-[11px]">
+            <pre tabIndex={0} className="mt-2 overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 font-mono text-[11px]">
               {JSON.stringify(metadata, null, 2)}
             </pre>
           </details>

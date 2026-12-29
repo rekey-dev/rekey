@@ -150,11 +150,19 @@ Add `--json` to any command for a single JSON document on stdout — every
 command in this CLI runs non-interactively when given enough flags, which is
 what makes it safe for an agent to drive. `rekey doctor` checks your
 `REKEY_URL` / `SUPER_ADMIN_KEY` and the API's reachability before you start.
+Before real customers arrive, run `rekey doctor --production` with an operator
+token in `REKEY_OPERATOR_TOKEN`. It also checks that the API is on a public
+https address, the database and Redis are up, the licence signing keys are
+served, email delivery is set up, payment providers are live with their
+webhooks configured, and outgoing webhooks use https. It cannot see your
+backups, so it always lists them as `skipped`. The
+[CLI README](../packages/cli/README.md#before-you-go-live-rekey-doctor---production)
+explains each check and its fix.
 
 **Two things to know about what you just created.** The key prefix is
-`rp_test_` because `init` creates a `DEVELOPMENT` Application, and environment
-is fixed at creation with no promotion path — a `PRODUCTION` Application is
-created from the panel or `POST /api/v1/tenant/applications`. And **billing is
+`rp_test_` because `init` creates a `DEVELOPMENT` Application. When you are
+ready, the workspace owner moves it to production once, under **Settings** in
+the panel; its id and keys stay the same. And **billing is
 off**: `billingConfig.enabled` defaults to `false` on a new Application, so
 every billing endpoint answers `403 BILLING_DISABLED` until you turn it on in
 **Panel → your product → Settings → Billing setup**.
@@ -336,6 +344,10 @@ resolves to `{ items, page }`, not a bare array; `page.hasMore` tells you
 whether there is another window. Read [docs/billing.md](billing.md) first —
 checkout is asynchronous (the subscription flips to ACTIVE on the provider's
 webhook, not on the redirect), and that shapes how you write the success page.
+
+[docs/first-sale.md](first-sale.md) walks the whole path once, from an empty
+product to a paid customer, including how to try it before any payment provider
+is connected.
 
 ## What's next
 

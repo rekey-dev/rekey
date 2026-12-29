@@ -71,6 +71,7 @@ const OpenIdConfiguration: JsonSchema = {
     userinfo_endpoint: { type: 'string', format: 'uri' },
     jwks_uri: { type: 'string', format: 'uri' },
     registration_endpoint: { type: 'string', format: 'uri' },
+    device_authorization_endpoint: { type: 'string', format: 'uri' },
     introspection_endpoint: { type: 'string', format: 'uri' },
     scopes_supported: { type: 'array', items: { type: 'string' } },
     response_types_supported: { type: 'array', items: { type: 'string' } },
@@ -85,6 +86,7 @@ const OpenIdConfiguration: JsonSchema = {
     request_parameter_supported: { type: 'boolean' },
     request_uri_parameter_supported: { type: 'boolean' },
     require_request_uri_registration: { type: 'boolean' },
+    resource_indicators_supported: { type: 'boolean' },
   },
   required: ['issuer', 'authorization_endpoint', 'token_endpoint', 'userinfo_endpoint', 'jwks_uri'],
 };

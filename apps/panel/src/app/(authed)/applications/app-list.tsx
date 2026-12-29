@@ -29,7 +29,7 @@ function Keys({ app }: { app: ApplicationRow }): React.JSX.Element {
   return canMint && !app.disabledAt ? (
     <Link
       href={`/applications/${app.id}/api-keys`}
-      className="relative z-10 inline-flex items-center gap-1 rounded text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+      className="relative z-10 inline-flex items-center gap-1 rounded text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
     >
       Create a key
       <span aria-hidden="true">→</span>

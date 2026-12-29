@@ -20,6 +20,8 @@ export async function requiredPlanStatus(args: {
   plan: Pick<Plan, 'requiresPlanId'>;
   endUserId: string | undefined;
   beneficiaryOrgId: string | undefined;
+  /** A subscription that does not count, because the buyer is moving off it. */
+  leavingSubscriptionId?: string | undefined;
 }): Promise<PlanRequirementStatus | null> {
   if (args.plan.requiresPlanId === null) return null;
   const subject =
@@ -33,7 +35,7 @@ export async function requiredPlanStatus(args: {
     subject === null
       ? null
       : prisma.subscription.findFirst({
-          where: { applicationId: args.applicationId, planId: args.plan.requiresPlanId, ...subject, ...stillEntitling(new Date()) },
+          where: { applicationId: args.applicationId, planId: args.plan.requiresPlanId, ...subject, ...stillEntitling(new Date()), ...(args.leavingSubscriptionId !== undefined && { id: { not: args.leavingSubscriptionId } }) },
           select: { id: true },
         }),
   ]);
@@ -51,6 +53,7 @@ export async function assertHoldsRequiredPlan(args: {
   plan: Plan;
   endUserId: string;
   beneficiaryOrgId: string | undefined;
+  leavingSubscriptionId?: string | undefined;
 }): Promise<void> {
   const status = await requiredPlanStatus(args);
   if (status === null || status.met === true) return;

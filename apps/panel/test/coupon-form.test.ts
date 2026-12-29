@@ -11,6 +11,8 @@ import {
   currenciesInScope,
   discountText,
   percentToBasisPoints,
+  durationText,
+  readCouponDuration,
   readCouponLimits,
   readCouponPlans,
   readCouponTerms,
@@ -68,6 +70,35 @@ const PLANS: PlanCurrencies[] = [
   { slug: 'old', active: false, currencies: ['GBP'] },
   { slug: 'free', active: true, currencies: [] },
 ];
+
+describe('how many payments a coupon comes off', () => {
+  it.each([
+    [{}, {}],
+    [{ duration: 'once', durationMonths: '6' }, { duration: 'once' }],
+    [{ duration: 'forever' }, { duration: 'forever' }],
+    [{ duration: 'repeating', durationMonths: ' 6 ' }, { duration: 'repeating', durationMonths: 6 }],
+  ])('reads %j', (fields, duration) => {
+    expect(readCouponDuration(form(fields as Record<string, string>))).toEqual({ ok: true, duration });
+  });
+
+  it.each(['', '0', '37', '1.5', 'six'])('refuses %j months', (durationMonths) => {
+    expect(readCouponDuration(form({ duration: 'repeating', durationMonths }))).toEqual({ ok: false, code: 'durationMonths' });
+  });
+
+  it('sends it with a new coupon and with a change', async () => {
+    calls.length = 0;
+    const fields = { code: 'HALF', discountType: 'PERCENT', percent: '50', duration: 'repeating', durationMonths: '6' };
+    await redirectOf(() => createCoupon('app_1', form(fields)));
+    await redirectOf(() => updateCouponTerms('app_1', { code: 'half', discountType: 'PERCENT' }, form({ ...fields, duration: 'forever' })));
+    expect(calls.map((c) => [c.body?.duration, c.body?.durationMonths])).toEqual([['repeating', 6], ['forever', undefined]]);
+  });
+
+  it('says it in the table only when it is more than the first', () => {
+    expect(durationText({ duration: 'once', durationMonths: null })).toBeNull();
+    expect(durationText({ duration: 'repeating', durationMonths: 1 })).toBe('for 1 month');
+    expect(durationText({ duration: 'forever', durationMonths: null })).toBe('every payment');
+  });
+});
 
 describe('percentToBasisPoints', () => {
   it.each([

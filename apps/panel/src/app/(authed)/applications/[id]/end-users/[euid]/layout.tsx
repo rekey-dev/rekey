@@ -98,7 +98,7 @@ export default async function EndUserLayout({
         // are not offered rather than offered and refused.
         segments={[
           { href: base, label: 'Overview', exact: true },
-          ...(canBilling ? [{ href: `${base}/subscriptions`, label: 'Subscriptions' }] : []),
+          ...(canBilling ? [{ href: `${base}/subscriptions`, label: 'Subscriptions and licences' }] : []),
           { href: `${base}/devices`, label: 'Devices' },
           ...(canBilling ? [{ href: `${base}/credits`, label: 'Credits' }] : []),
           { href: `${base}/security`, label: 'Security' },

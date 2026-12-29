@@ -8,7 +8,7 @@ use rekey_client::{Config, Credential, PublicKeySet, Rekey, State};
 
 let rekey = Rekey::new(Config {
     api_url: "https://api.example.com".into(),
-    publishable_key: "pk_live_...".into(),
+    publishable_key: "rp_pub_...".into(),
     application_id: "app_...".into(),
     public_keys: vec![PublicKeySet {
         kid: "...".into(),
@@ -43,6 +43,90 @@ Every error has a stable `code()` and a `fix()` that says what to do. The
 licence file codes are the server's own (`LICENSE_FILE_BAD_ED25519_SIGNATURE`
 and so on), and a bad file fails on the same check, in the same order, on
 both: version, key set, Ed25519, ML-DSA-65 under `dual`, fingerprint, lease.
+
+## Naming the computer
+
+```rust
+rekey.activate_with_label(Credential::Key(key), "Front desk PC")?;
+```
+
+`activate_with_label()` is `activate()` with a name for this computer, which
+the seller sees beside the seat in the panel. After a plain `activate()` a new
+seat shows as unlabelled. The server accepts 120 characters, counted as
+JavaScript does (most emoji are two); a longer label is cut to fit, never in
+the middle of a character, and an empty one is not sent. The label leaves the
+customer's machine, so tell them if it is a host name or a person's name.
+
+## The app version
+
+```rust
+let rekey = Rekey::new(config).with_app_version(env!("CARGO_PKG_VERSION"));
+```
+
+`activate()` and `refresh()` then send the version, and always the operating
+system (`std::env::consts::OS`), so the seller can see in the panel which
+versions are in use. Without `with_app_version()`, the client sends the
+`installed_version` you gave `check_for_update()`, once it has been called.
+
+## Free trial without an account
+
+```rust
+match rekey.start_trial("pro") {
+    Ok(State::Trial { days_left, .. }) => {}
+    Ok(_) => {} // A key is already activated here: this is what check() says.
+    Err(Error::Server { code, .. }) if code == "LICENSE_TRIAL_ENDED" => {} // Offer to buy.
+    Err(err) => return Err(err),
+}
+```
+
+`start_trial()` starts the trial of the plan with that slug, if the plan offers
+one, and stores its file. `check()` then answers `State::Trial` with no network
+until it ends, and fails with `LICENSE_FILE_LEASE_EXPIRED` after that. A machine
+gets one trial per product, and asking again returns the same end date.
+`refresh()` needs a key, so do not call it during a trial. `activate()` with a
+bought key replaces the trial.
+
+## Refreshing once a day
+
+```rust
+use std::time::SystemTime;
+use rekey_client::{Error, State};
+
+if let State::Licensed(licence) = rekey.check()? {
+    if licence.refresh_due(SystemTime::now()) {
+        match rekey.refresh() {
+            Ok(_) => {}
+            Err(Error::Network { .. }) => {} // Offline: the stored file still works.
+            Err(err) => return Err(err),
+        }
+    }
+}
+```
+
+`refresh_due()` is true once a day has passed since the file was issued, and
+never before its issue time. It reads the file and the time you pass it, not
+the network: when the app is offline `refresh()` fails with
+`NETWORK_UNREACHABLE`, the stored file stays, and `refresh_due()` is still true
+next time. In `State::Grace` the lease has already ended, so call `refresh()`
+without asking.
+
+## Builds after the update window
+
+```rust
+use std::time::{Duration, UNIX_EPOCH};
+
+// BUILD_UNIX_SECS is set by your build script.
+let built_at = UNIX_EPOCH + Duration::from_secs(env!("BUILD_UNIX_SECS").parse().expect("a build time"));
+if !licence.covers_build(built_at) {
+    // The licence is good, for a version built before licence.updates_until.
+}
+```
+
+`covers_build()` is true when the licence has no `updates_until`, or the build
+was made on or before it. `check()` does not test this, so an app that sells a
+period of updates calls it and tells the customer which version they can run.
+
+## Live test
 
 `tests/live_api.rs` runs the client against a running API; see its header.
 

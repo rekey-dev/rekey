@@ -40,6 +40,21 @@ export function publicApiOrigin(): string | null {
 }
 
 /**
+ * The origin for a link a program will open, such as an update download. A
+ * configured `https` address wins: behind a TLS proxy the request looks like
+ * plain `http`, and an updater drops its `Authorization` header on the redirect
+ * to `https`. A configured `http` address may be one only the cluster can
+ * reach, so the address the caller used is given instead.
+ *
+ * @example
+ * linkOrigin(req); // 'https://api.example.com'
+ */
+export function linkOrigin(req: { protocol: string; host: string }): string {
+  const configured = publicApiOrigin();
+  return configured?.startsWith('https://') ? configured : `${req.protocol}://${req.host}`;
+}
+
+/**
  * The first candidate that is a public URL, without its trailing slash.
  *
  * @example

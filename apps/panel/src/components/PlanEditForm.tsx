@@ -42,6 +42,7 @@ const ERR: Record<string, string> = {
   amount:
     'That amount cannot be saved. A price cannot be negative. Type it the way it is written in the currency shown, such as 19.99. A currency with no decimals (JPY) takes a whole number, and so do HUF, TWD and MGA. After changing the currency, type the amount again.',
   priority: 'Priority is a whole number from 0 to 1,000,000, or empty for an add-on.',
+  trialDays: 'The free trial is a whole number of days from 1 to 365, or empty for none.',
   confirmFree:
     'Nothing was saved. A price of 0 makes this plan free, so it needs your yes first. Type 0 again and press Make it free, or keep the price.',
   PLAN_PRIORITY_NOT_APPLICABLE:
@@ -75,6 +76,8 @@ export interface EditablePlan {
   priceEditable: boolean;
   /** Slug of the plan a customer must hold before buying this one, or null. */
   requiresPlan: string | null;
+  /** Licence plans only: days of the free trial without an account, or null for none. */
+  licenseTrialDays?: number | null;
 }
 
 export function PlanEditForm({
@@ -247,6 +250,29 @@ export function PlanEditForm({
             create a replacement.
           </p>
           <p className="mt-1 text-xs text-[var(--color-muted-fg)]">{priceNote}</p>
+        </div>
+      )}
+
+      {plan.licenseTrialDays !== undefined && (
+        <div>
+          <label className={label} htmlFor="plan-edit-trial-days">
+            Free trial without an account (days)
+          </label>
+          <input
+            id="plan-edit-trial-days"
+            name="licenseTrialDays"
+            type="number"
+            min={1}
+            max={365}
+            step={1}
+            defaultValue={plan.licenseTrialDays ?? ''}
+            placeholder="None"
+            className={`${input} sm:w-40`}
+          />
+          <p className="mt-1 text-xs text-[var(--color-muted-fg)]">
+            Your software can start it once on each computer, with no card and no sign-up. Leave it
+            empty for no such trial. Trials already started run to their end.
+          </p>
         </div>
       )}
 

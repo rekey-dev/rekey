@@ -11,6 +11,10 @@
  *      Resend pool using `RESEND_DEFAULT_FROM`. Hosted Rekey turns this
  *      on; self-hosters leave it off.
  *
+ *      `sendEmailSystem` (mail to operators) uses `SMTP_DEFAULT_*` instead
+ *      when that pool is not set. An Application's own mail never does: a
+ *      customer is not mailed from the server owner's address.
+ *
  *   3. Neither → return `{ kind: 'no_transport' }`. The auth flows that
  *      consume this (forgot-password, verify-email) fall back to the
  *      legacy "return the raw token to the API caller" behaviour.
@@ -68,7 +72,7 @@ export type EmailCredentials =
       pass: string;
     };
 
-export type SentVia = 'byo_resend' | 'byo_smtp' | 'default_resend';
+export type SentVia = 'byo_resend' | 'byo_smtp' | 'default_resend' | 'default_smtp';
 
 /**
  * Outbound budget per send attempt, matching the billing providers'
@@ -548,6 +552,57 @@ async function sendDefaultResend(
   }
 }
 
+/** Whether this server can send mail to its operators at all. */
+export function systemMailConfigured(): boolean {
+  return (
+    Boolean(env.RESEND_DEFAULT_API_KEY && env.RESEND_DEFAULT_FROM) ||
+    Boolean(env.SMTP_DEFAULT_HOST && env.SMTP_DEFAULT_FROM)
+  );
+}
+
+/**
+ * Send through the server owner's own SMTP server. The host comes from the
+ * environment, not from a tenant, so it may be a relay on a private address
+ * and the SSRF guard does not apply. With a login, STARTTLS is required so the
+ * password is never sent in clear.
+ */
+async function sendDefaultSmtp(input: SendInput): Promise<SendOutcome> {
+  if (!env.SMTP_DEFAULT_HOST || !env.SMTP_DEFAULT_FROM) return { kind: 'no_transport' };
+  const secure =
+    env.SMTP_DEFAULT_SECURE !== undefined
+      ? env.SMTP_DEFAULT_SECURE === 'true'
+      : env.SMTP_DEFAULT_PORT === 465;
+  const login =
+    env.SMTP_DEFAULT_USER && env.SMTP_DEFAULT_PASSWORD
+      ? { user: env.SMTP_DEFAULT_USER, pass: env.SMTP_DEFAULT_PASSWORD }
+      : undefined;
+  const transport = nodemailer.createTransport({
+    host: env.SMTP_DEFAULT_HOST,
+    port: env.SMTP_DEFAULT_PORT ?? (secure ? 465 : 587),
+    secure,
+    ...(login && { auth: login, requireTLS: !secure }),
+    connectionTimeout: EMAIL_TIMEOUT_MS,
+    greetingTimeout: EMAIL_TIMEOUT_MS,
+    socketTimeout: EMAIL_TIMEOUT_MS,
+  });
+  try {
+    const info = await withEmailDeadline(
+      transport.sendMail({
+        from: fromHeader(env.SMTP_DEFAULT_FROM, env.RESEND_DEFAULT_FROM_NAME ?? 'Rekey'),
+        to: input.to,
+        subject: input.subject,
+        html: input.html,
+        ...(input.text !== undefined && { text: input.text }),
+      }),
+    );
+    return { kind: 'sent', messageId: info.messageId ?? null, via: 'default_smtp' };
+  } catch (e) {
+    return { kind: 'error', message: classifySmtpError(e) };
+  } finally {
+    transport.close();
+  }
+}
+
 /**
  * Persist an EmailLog row for a send that was deliberately NOT attempted.
  *
@@ -651,14 +706,16 @@ export function describeTransport(application: Application): {
 
 /**
  * System-level send, tenant-scoped flows (workspace invitations, operator
- * MFA) with no `Application`. Default Resend pool only. Pass `tenantId` so the
+ * MFA) with no `Application`. The default Resend pool, or `SMTP_DEFAULT_*`
+ * when the pool is not set. Pass `tenantId` so the
  * send shows in that tenant's email-log view.
  */
 export async function sendEmailSystem(
   input: SendInput,
   meta?: { eventKey?: string | null; tenantId?: string | null },
 ): Promise<SendOutcome> {
-  const outcome = await sendDefaultResend(input);
+  const pooled = await sendDefaultResend(input);
+  const outcome = pooled.kind === 'no_transport' ? await sendDefaultSmtp(input) : pooled;
   await recordLog({
     tenantId: meta?.tenantId ?? null,
     applicationId: null,

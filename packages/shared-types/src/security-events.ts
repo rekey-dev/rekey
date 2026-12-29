@@ -45,6 +45,7 @@ export const SECURITY_EVENT_LABEL = {
   // as the operator.
   'operator.mcp_tool_called': 'MCP tool called',
   'operator.api_token.revoked': 'Operator API token revoked',
+  'admin.operator_reset_link.minted': 'Password reset link created by the server owner',
   'operator.invite_redeemed': 'Operator invite redeemed',
   'operator.email_confirmed': 'Operator confirmed their email address',
   // Refresh-token replay, the operator counterparts of the `user.refresh_token_*`
@@ -185,6 +186,15 @@ export const SECURITY_EVENT_LABEL = {
   // Every address on a list left the building as a CSV. Metadata carries
   // `listId`, `key` and `count`.
   'app.contacts_exported': 'List members exported',
+  // Every customer of a product left as a CSV. Metadata carries `count`.
+  'app.customers_exported': 'Customers exported',
+  // A product's payments left as a CSV. Metadata carries `count`.
+  'app.payments_exported': 'Payments exported',
+  // A product's subscriptions left as a CSV. Metadata carries `count`.
+  'app.subscriptions_exported': 'Subscriptions exported',
+  // An operator changed a licence's end date or its number of computers.
+  // Metadata carries `licenseId` and `changed`.
+  'app.license_updated': 'Licence changed',
 
   // ── App data ──
   // The preset on a collection decides what an end-user token can read, so
@@ -231,6 +241,10 @@ export const SECURITY_EVENT_LABEL = {
   // key investigable rather than invisible, without it, the handoff would be
   // indistinguishable from an ordinary interactive sign-in.
   'user.session_handoff_granted': 'End-user session handed off by the application server',
+  // An end-user typed the code a CLI or TV showed and pressed Allow. The
+  // address is the browser's, not the device's; the client is in
+  // `metadata.clientId`.
+  'user.device_code_approved': 'End-user approved a sign-in on another device',
   // Devices. `registered` covers both a brand-new fingerprint and a released
   // device coming back (metadata.reactivated); `limit_reached` is the refusal,
   // recorded so "why can't this user sign in from their new PC?" has an answer.
@@ -260,6 +274,9 @@ export const SECURITY_EVENT_LABEL = {
   // removed by erasure; `via` says whether a panel session or an API token acted.
   'end_user.banned': 'End-user banned',
   'end_user.unbanned': 'End-user ban lifted',
+  // Metadata carries `reason` (removed by erasure), `emailVerified`,
+  // and `sessionsRevoked`, never either address.
+  'end_user.email_changed_by_operator': 'End-user email address changed by an operator',
   'end_user.devices_released_by_operator': 'All devices released by an operator',
   'end_user.created_by_import': 'End-user created by an import',
 
@@ -274,6 +291,13 @@ export const SECURITY_EVENT_LABEL = {
   'end_user.verification_resent': 'Verification email re-sent by an operator',
   'end_user.password_reset_sent': 'Password reset email sent by an operator',
   'end_user.sessions_revoked_by_operator': 'Sessions revoked by an operator',
+  // For a customer locked out behind an authenticator they no longer have.
+  'end_user.mfa_removed_by_operator': 'Two-factor removed by an operator',
+  // An operator signed in as the end-user for support. The impersonation_audits
+  // row holds the session; these put its start and end in the security log
+  // with every other operator action on the account.
+  'end_user.impersonation_started': 'End-user impersonation started by an operator',
+  'end_user.impersonation_ended': 'End-user impersonation ended by an operator',
   // Support mode. The reason stays on the case row and is never in metadata,
   // so neither the data export nor erasure has to strip it from events.
   'end_user.support_opened': 'Support case opened',
@@ -314,6 +338,10 @@ export const SECURITY_EVENT_LABEL = {
   'admin.operator_invite.minted': 'Operator invite minted',
   'admin.operator_invite.revoked': 'Operator invite revoked',
   'license.org_key_rotated': 'Organization licence key rotated',
+  // The holder got a new key from their account; the old one and its machines stopped working.
+  'license.key_replaced_by_holder': 'Licence key replaced by its holder',
+  // The holder read their key back from their account. Nothing changed.
+  'license.key_read_by_holder': 'Licence key shown to its holder',
   'auth.email_delivery_failed': 'Outbound email failed to send',
   // An account whose address nobody had confirmed was signed in to by someone
   // who proved the mailbox. Every credential set before that was removed.

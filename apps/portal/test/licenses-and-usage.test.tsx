@@ -47,7 +47,7 @@ vi.mock('@/lib/client-ip', () => ({
   publishableKeyCallHeaders: async () => ({}),
 }));
 vi.mock('@/lib/two-factor', () => ({ redirectWhileTwoFactorOutstanding: async () => undefined }));
-vi.mock('@/lib/actions', () => ({ cancelSubscriptionAction: async () => undefined }));
+vi.mock('@/lib/actions', () => ({ cancelSubscriptionAction: async () => undefined, resumeSubscriptionAction: async () => '/' }));
 vi.mock('next/navigation', () => ({
   redirect: (to: string) => {
     throw new Error(`REDIRECT ${to}`);
@@ -247,21 +247,22 @@ describe('the licenses page', () => {
     expect(await redirectOf(() => licensesPage())).toBe('/acme/login');
   });
 
-  it('shows the key prefix, plan, status, seats and expiry, and says the full key cannot be shown again', async () => {
+  it('shows the key prefix, plan, status, seats and expiry, and offers the whole key', async () => {
     api({ licenses: [LICENSE] });
     const html = await licensesPage();
     expect(html.match(/<h1/g)).toHaveLength(1);
     expect(html).toContain('RK-7Q2F');
     expect(html).toContain('>Pro<');
     expect(html).toContain('>Active<');
-    expect(html).toContain('Shared seats · 5 seats · Expires Nov 1, 2027 · Issued Nov 1, 2026');
-    expect(html).toContain('a lost key cannot be shown again');
+    expect(html).toContain('For 5 computers · Expires Nov 1, 2027 · Issued Nov 1, 2026');
+    expect(html).toContain('Show licence key gives you the whole key');
+    expect(html).toContain('Show licence key');
   });
 
   it('lists the machines holding seats, with seats used of total and Remove behind a confirmation', async () => {
     api({ licenses: [LICENSE] });
     const html = await licensesPage();
-    expect(html).toContain('2 of 5 seats in use');
+    expect(html).toContain('2 of 5 computers in use');
     expect(html).toContain('Work laptop');
     expect(html).toContain('Computer ffee01…');
     expect(html).not.toContain('Old desktop');

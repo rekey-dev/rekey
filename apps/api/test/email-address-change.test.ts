@@ -2,7 +2,9 @@
  * Changing an end-user's email address: POST /users/me/email mails a link to
  * the new address and a notice to the old one, and the address changes only
  * when POST /auth/email-change/confirm spends that link with a session of the
- * same account or its current password. The requester learns nothing about
+ * same account or its current password. A browser session must prove the
+ * account before it may ask, so a stolen token cannot move the account to an
+ * address its holder reads. The requester learns nothing about
  * whether the new address already has an account, and the change can never
  * land on one that does.
  */
@@ -108,8 +110,8 @@ describe('changing an email address', () => {
     return new URL(String(mail.variables.confirmUrl)).searchParams.get('token')!;
   };
 
-  const request = (f: Fixture, newEmail: string, token = f.user.token) =>
-    app.inject({ method: 'POST', url: '/api/v1/users/me/email', headers: browser(f, token), payload: { newEmail } });
+  const request = (f: Fixture, newEmail: string, token = f.user.token, proof: Record<string, unknown> = { password: PASSWORD }) =>
+    app.inject({ method: 'POST', url: '/api/v1/users/me/email', headers: browser(f, token), payload: { newEmail, ...proof } });
   const confirm = (f: Fixture, payload: Record<string, unknown>, session?: string) =>
     app.inject({
       method: 'POST',
@@ -279,6 +281,70 @@ describe('changing an email address', () => {
     await request(f, 'fresh@example.com');
     expect((await confirm(f, { token: linkToken(sent) }, f.user.token)).statusCode).toBe(200);
     expect(await prisma.passwordResetToken.count({ where: { endUserId: f.user.id, consumedAt: null } })).toBe(0);
+  });
+
+  it('refuses a browser session that does not prove the account, and mails nothing', async () => {
+    const f = await bootstrap();
+    const sent = outbox();
+    const bare = await request(f, 'thief@example.com', f.user.token, {});
+    expect(bare.statusCode).toBe(401);
+    expect(bare.json().error.code).toBe('STEP_UP_REQUIRED');
+    const wrong = await request(f, 'thief@example.com', f.user.token, { password: 'not-the-password' });
+    expect(wrong.json().error.code).toBe('STEP_UP_REQUIRED');
+    expect(sent).toEqual([]);
+    expect(await prisma.emailVerificationToken.count({ where: { endUserId: f.user.id, email: 'thief@example.com' } })).toBe(0);
+  });
+
+  it('lets a secret-key caller ask without a proof', async () => {
+    const f = await bootstrap();
+    const sent = outbox();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users/me/email',
+      headers: { authorization: `Bearer ${f.liveKey}`, 'x-rekey-user-token': f.user.token },
+      payload: { newEmail: 'server@example.com' },
+    });
+    expect(res.statusCode).toBe(202);
+    expect(sent.map((m) => m.eventKey)).toContain('email_change_confirm');
+  });
+
+  it('asks an account with no password and no two-factor for a code emailed to its current address', async () => {
+    const f = await bootstrap();
+    await prisma.endUser.update({ where: { id: f.user.id }, data: { passwordHash: null } });
+    const sent = outbox();
+    const bare = await request(f, 'next@example.com', f.user.token, {});
+    expect(bare.statusCode).toBe(401);
+    expect(bare.json().error.code).toBe('EMAIL_CODE_REQUIRED');
+
+    const asked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email-code',
+      headers: browser(f),
+      payload: { purpose: 'change_email' },
+    });
+    expect(asked.statusCode).toBe(200);
+    const mail = sent.find((m) => m.eventKey === 'account_code')!;
+    expect(mail.to).toBe(f.user.email);
+    const code = String(mail.variables.code);
+
+    const wrong = await request(f, 'next@example.com', f.user.token, { emailCode: code === '000000' ? '000001' : '000000' });
+    expect(wrong.json().error.code).toBe('EMAIL_CODE_INVALID');
+    const right = await request(f, 'next@example.com', f.user.token, { emailCode: code });
+    expect(right.statusCode).toBe(202);
+    expect((await request(f, 'again@example.com', f.user.token, { emailCode: code })).json().error.code).toBe('EMAIL_CODE_INVALID');
+  });
+
+  it('sends no change_email code to an account that has a password', async () => {
+    const f = await bootstrap();
+    outbox();
+    const asked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email-code',
+      headers: browser(f),
+      payload: { purpose: 'change_email' },
+    });
+    expect(asked.statusCode).toBe(409);
+    expect(asked.json().error.code).toBe('EMAIL_CODE_NOT_ACCEPTED');
   });
 
   it('refuses the same address, a blocked domain, and an Application that cannot send', async () => {

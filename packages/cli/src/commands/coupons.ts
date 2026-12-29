@@ -218,6 +218,7 @@ export function registerCouponsCommand(program: Command): void {
     .option('--ends-at <instant>', 'ISO 8601, e.g. 2026-12-01 or 2026-12-01T00:00:00Z')
     .option('--max-redemptions <n>', 'Redemptions allowed in total, across every currency')
     .option('--max-redemptions-per-user <n>', 'Redemptions allowed per end user')
+    .option('--lasts <how-long>', 'On a subscription: once (default, the first payment), forever, or a number of months 1 to 36. Percentage coupons on Stripe')
     .action(async function (
       this: Command,
       opts: {
@@ -230,6 +231,7 @@ export function registerCouponsCommand(program: Command): void {
         plans?: string;
         startsAt?: string;
         endsAt?: string;
+        lasts?: string;
         maxRedemptions?: string;
         maxRedemptionsPerUser?: string;
       },
@@ -276,6 +278,10 @@ export function registerCouponsCommand(program: Command): void {
         ...(endsAt !== undefined && { endsAt }),
         ...(maxRedemptions !== undefined && { maxRedemptions }),
         ...(maxRedemptionsPerUser !== undefined && { maxRedemptionsPerUser }),
+        ...(opts.lasts !== undefined &&
+          (opts.lasts === 'once' || opts.lasts === 'forever'
+            ? { duration: opts.lasts }
+            : { duration: 'repeating' as const, durationMonths: Number(opts.lasts) })),
       };
       const data = await operatorRequest<CouponDto>({
         ctx,

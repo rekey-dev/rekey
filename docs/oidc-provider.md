@@ -119,7 +119,9 @@ explains that the Application signs in from the app itself, and offers one
 button, **Go back to <client>**, which calls `/deny` so the client receives
 `access_denied` instead of waiting. Authorization for such an Application needs
 your own page, set as `hostedAuthorizeUrl`, calling `/grant` from your server
-with your secret key and an ordinary, device-bound session. The built-in page
+with your secret key and an ordinary, device-bound session. A session from
+[a website that signs in without a device](devices.md#a-website-next-to-a-desktop-app)
+is refused the same way. The built-in page
 cannot help either: its sign-in needs a device and is refused with
 `DEVICE_FINGERPRINT_REQUIRED`.
 
@@ -204,6 +206,7 @@ grant endpoints; each resource then gates itself:
 | Surface | Needs | Plus scope |
 |---|---|---|
 | `/oauth/authorize`, `/oauth/token`, `/oauth/register`, `/oauth/introspect` | `mcpEnabled` **or** `oidcEnabled` | — |
+| `/oauth/device_authorization` ([sign in from a CLI or TV](mcp.md#sign-in-from-a-cli-or-tv)) | the same, and `deviceAuthorizationEnabled` | — |
 | `POST /api/v1/mcp/<slug>` (MCP JSON-RPC) | `mcpEnabled` | `mcp:account` |
 | `/.well-known/openid-configuration`, `/oauth/userinfo` | `oidcEnabled` | `openid` |
 
@@ -231,7 +234,8 @@ live access tokens, and discovery documents third parties have already fetched
 all encode it. One authorization server, one issuer.
 
 The JWKS is the **same** key set that signs RS256 end-user access tokens (see
-[jwks.md](jwks.md)). There is no second signing key and no second JWKS.
+[jwks.md](jwks.md)) and access tokens for an MCP server of your own (see
+[mcp.md](mcp.md#what-a-token-for-your-server-carries)). There is no second signing key and no second JWKS.
 
 ## Scopes
 

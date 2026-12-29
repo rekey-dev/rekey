@@ -129,6 +129,16 @@ describe('Stripe — discounts ride as an ad-hoc Coupon', () => {
     });
   });
 
+  it.each([
+    ['six months', { basisPoints: 1250, months: 6 }, { percent_off: 12.5, duration: 'repeating', duration_in_months: 6 }],
+    ['every payment', { basisPoints: 5000, months: null }, { percent_off: 50, duration: 'forever' }],
+  ])('mints a percentage for a discount on %s, and names the coupon on the subscription', async (_name, renewals, minted) => {
+    await provider().createCheckoutSession(checkoutInput({ discount: { ...discount, renewals } }));
+    expect(stripeSpy.coupons[0]).toMatchObject({ ...minted, max_redemptions: 1 });
+    expect(stripeSpy.coupons[0]).not.toHaveProperty('amount_off');
+    expect(stripeSpy.sessions[0]).toMatchObject({ subscription_data: { metadata: { rekeyCouponId: 'cpn_1' } } });
+  });
+
   it('leaves the one-time line item at full price and discounts it separately', async () => {
     await provider().createOneTimeCheckout(checkoutInput({ discount }));
 

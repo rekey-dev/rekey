@@ -36,6 +36,10 @@ vi.mock('@/lib/actions', () => ({
   resendVerificationAction: async () => undefined,
   confirmEmailAction: async () => undefined,
 }));
+vi.mock('@/lib/email-code-actions', () => ({
+  requestSignInCodeAction: async () => undefined,
+  signInWithCodeAction: async () => undefined,
+}));
 vi.mock('@/lib/social-sign-in', () => ({ socialSignInProviders: async () => state.providers }));
 vi.mock('@/lib/social-sign-in-actions', () => ({ startSocialSignInAction: async () => undefined }));
 vi.mock('next/navigation', () => ({
@@ -165,6 +169,43 @@ describe('sign-in link states', () => {
   });
 });
 
+describe('signing in with an emailed code', () => {
+  const CODE_BUTTON = 'Email me a code instead';
+
+  it('is offered next to the sign-in link, and only where the link is', async () => {
+    expect(await render()).not.toContain(CODE_BUTTON);
+    state.auth = { password: true, magicLink: true, signup: false };
+    const html = await render();
+    expect(html.indexOf(CODE_BUTTON)).toBeGreaterThan(html.indexOf(LINK_BUTTON));
+  });
+
+  it('asks for the code without saying whether the address has an account', async () => {
+    state.auth = { password: true, magicLink: true, signup: false };
+    state.signInEmail = 'pat@example.com';
+    const html = await render({ step: 'code' });
+    expect(html).toContain('If pat@example.com can sign in here, we sent it a 6-digit code.');
+    expect(html).toContain('autoComplete="one-time-code"');
+    expect(html).toContain('Send a new code');
+    expect(html).not.toContain(PASSWORD_FIELD);
+  });
+
+  it('keeps the code field after a wrong code, and says what to do', async () => {
+    state.auth = { password: false, magicLink: true, signup: true };
+    state.signInEmail = 'pat@example.com';
+    const html = await render({ step: 'code', error: 'SIGN_IN_CODE_INVALID' });
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('That code is wrong or no longer works');
+    expect(html).toContain('name="code"');
+  });
+
+  it('goes back to the first step when the address is no longer held', async () => {
+    state.auth = { password: false, magicLink: true, signup: false };
+    const html = await render({ step: 'code' });
+    expect(html).toContain('This sign-in timed out');
+    expect(html).toContain(CODE_BUTTON);
+  });
+});
+
 describe('the address typed into a failed sign-in', () => {
   it('fills the form from the cookie after an error, and never from the address bar', async () => {
     state.signInEmail = 'pat@example.com';
@@ -249,6 +290,13 @@ describe('social sign-in on the sign-in page', () => {
     const html = await render();
     const labels = [...html.matchAll(/Continue with (?:<!-- -->)?([^<]+)</g)].map((m) => m[1]);
     expect(labels).toEqual(['GitHub', 'Google']);
+  });
+
+  it('draws the Apple button in black or white, whatever the brand colours', async () => {
+    state.providers = [GOOGLE, { id: 'apple', name: 'Apple' }];
+    const buttons = [...(await render()).matchAll(/<button[^>]*class="([^"]*)"[^>]*>Continue with (?:<!-- -->)?([^<]+)</g)];
+    const mono = buttons.filter(([, cls]) => cls!.includes('bg-black') && cls!.includes('dark:bg-white'));
+    expect(mono.map(([, , name]) => name)).toEqual(['Apple']);
   });
 
   it('with no password or sign-in link, the providers are the way in instead of the go-to-the-app message', async () => {

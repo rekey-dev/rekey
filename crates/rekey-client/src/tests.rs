@@ -10,9 +10,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
 use crate::canonical::canonical_json;
-use crate::server::{HttpLicenceServer, ISSUE_PATH, LicenceServer, RELEASE_PATH};
+use crate::server::{HttpLicenceServer, ISSUE_PATH, LicenceServer, RELEASE_PATH, TRIAL_PATH};
 use crate::{
-    Config, Credential, EntitlementValue, Error, PublicKeySet, Rekey, SignatureProfile, State,
+    Config, Credential, EntitlementValue, Error, Licence, PublicKeySet, Rekey, SignatureProfile,
+    State,
 };
 
 const KID: &str = "2026-12";
@@ -94,14 +95,23 @@ impl FakeServer {
 }
 
 impl LicenceServer for Arc<FakeServer> {
-    fn issue(&self, _: &str, _: &str) -> Result<Option<String>, Error> {
+    fn issue(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+    ) -> Result<Option<String>, Error> {
         if *self.issues_no_file.lock().unwrap() {
             self.calls.fetch_add(1, Ordering::SeqCst);
             return Ok(None);
         }
         self.answer().map(Some)
     }
-    fn refresh(&self, _: &str, _: &str) -> Result<String, Error> {
+    fn refresh(&self, _: &str, _: &str, _: Option<&str>) -> Result<String, Error> {
+        self.answer()
+    }
+    fn start_trial(&self, _: &str, _: &str) -> Result<String, Error> {
         self.answer()
     }
     fn release(&self, _: &str, _: &str) -> Result<(), Error> {
@@ -268,6 +278,44 @@ fn a_file_for_another_machine_is_refused() {
     doc["fingerprint"] = json!("sha256:other");
     let file = signer.sign(doc);
     assert_eq!(cached(&signer, &file).check(), Err(Error::WrongFingerprint));
+}
+
+fn licence_from(document: Value) -> Licence {
+    let signer = Signer::new();
+    match cached(&signer, &signer.sign(document)).check() {
+        Ok(State::Licensed(licence)) => licence,
+        other => panic!("expected a licensed state, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_licence_without_an_update_window_covers_every_build() {
+    let now = SystemTime::now();
+    assert!(licence_from(document(now, "standard")).covers_build(now + 3650 * DAY));
+}
+
+#[test]
+fn a_build_is_covered_up_to_and_including_the_end_of_the_update_window() {
+    let mut doc = document(SystemTime::now(), "standard");
+    doc["updatesUntil"] = json!("2026-06-01T00:00:00.000Z");
+    let licence = licence_from(doc);
+    let until = humantime::parse_rfc3339("2026-06-01T00:00:00Z").unwrap();
+    let second = Duration::from_secs(1);
+    assert!(licence.covers_build(until - second));
+    assert!(licence.covers_build(until));
+    assert!(!licence.covers_build(until + second));
+}
+
+#[test]
+fn a_refresh_is_due_once_a_day_has_passed_since_issue() {
+    let licence = licence_from(document(SystemTime::now(), "standard"));
+    let issued = licence.issued_at;
+    let second = Duration::from_secs(1);
+    assert!(!licence.refresh_due(issued - 2 * DAY));
+    assert!(!licence.refresh_due(issued));
+    assert!(!licence.refresh_due(issued + DAY - second));
+    assert!(licence.refresh_due(issued + DAY));
+    assert!(licence.refresh_due(issued + DAY + second));
 }
 
 #[test]
@@ -444,7 +492,7 @@ fn a_licensed_machine_activated_again_without_a_file_drops_the_old_file() {
 fn http_issue_without_a_file_is_not_an_error_of_the_transport() {
     let (url, handle) = one_shot_server(200, r#"{"success":true,"data":{"ok":true,"license":{}}}"#);
     assert_eq!(
-        HttpLicenceServer::new(&url, "pk_test_1").issue("KEY-1", FINGERPRINT),
+        HttpLicenceServer::new(&url, "pk_test_1").issue("KEY-1", FINGERPRINT, None, None),
         Ok(None)
     );
     handle.join().unwrap();
@@ -555,7 +603,7 @@ fn http_issue_posts_the_key_and_fingerprint_and_returns_the_file() {
         r#"{"success":true,"data":{"ok":true,"license":{},"licenseFile":{"v":1,"kid":"k"}}}"#,
     );
     let file = HttpLicenceServer::new(&url, "pk_test_1")
-        .issue("KEY-1", FINGERPRINT)
+        .issue("KEY-1", FINGERPRINT, None, None)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -577,8 +625,139 @@ fn http_issue_posts_the_key_and_fingerprint_and_returns_the_file() {
     );
     assert_eq!(
         serde_json::from_str::<Value>(&request.body).unwrap(),
-        json!({ "key": "KEY-1", "machineFingerprint": FINGERPRINT })
+        json!({ "key": "KEY-1", "machineFingerprint": FINGERPRINT, "os": std::env::consts::OS })
     );
+}
+
+fn activation_body(activate: impl FnOnce(&Rekey) -> Result<State, Error>) -> Value {
+    let (url, handle) = one_shot_server(200, r#"{"success":true,"data":{"ok":true,"license":{}}}"#);
+    let rekey = Rekey::new(config(&Signer::new(), &url));
+    rekey.fingerprint.set(Ok(FINGERPRINT.into())).unwrap();
+    assert_eq!(activate(&rekey), Err(Error::LicenceFileNotIssued));
+    serde_json::from_str(&handle.join().unwrap().body).unwrap()
+}
+
+fn sent_label(label: &str) -> Value {
+    activation_body(|rekey| rekey.activate_with_label(Credential::Key("KEY-1".into()), label))
+        ["label"]
+        .clone()
+}
+
+#[test]
+fn activate_with_label_sends_the_label_beside_the_key_and_fingerprint() {
+    let body = activation_body(|rekey| {
+        rekey.activate_with_label(Credential::Key("KEY-1".into()), " Front desk PC\n")
+    });
+    assert_eq!(
+        body,
+        json!({
+            "key": "KEY-1",
+            "machineFingerprint": FINGERPRINT,
+            "label": "Front desk PC",
+            "os": std::env::consts::OS,
+        })
+    );
+}
+
+#[test]
+fn activate_and_an_empty_label_send_no_label() {
+    let unlabelled =
+        json!({ "key": "KEY-1", "machineFingerprint": FINGERPRINT, "os": std::env::consts::OS });
+    let plain = activation_body(|rekey| rekey.activate(Credential::Key("KEY-1".into())));
+    assert_eq!(plain, unlabelled);
+    let blank =
+        activation_body(|rekey| rekey.activate_with_label(Credential::Key("KEY-1".into()), "  "));
+    assert_eq!(blank, unlabelled);
+}
+
+#[test]
+fn activate_and_refresh_send_the_first_app_version_given() {
+    let body = activation_body(|rekey| {
+        rekey.remember_app_version("1.4.0");
+        rekey.remember_app_version("9.9.9");
+        rekey.activate(Credential::Key("KEY-1".into()))
+    });
+    assert_eq!(body["appVersion"], json!("1.4.0"));
+
+    let (url, handle) = one_shot_server(
+        200,
+        r#"{"success":true,"data":{"ok":true,"licenseFile":{}}}"#,
+    );
+    HttpLicenceServer::new(&url, "pk_test_1")
+        .refresh("KEY-1", FINGERPRINT, Some("1.4.0"))
+        .unwrap();
+    let sent: Value = serde_json::from_str(&handle.join().unwrap().body).unwrap();
+    assert_eq!(sent["appVersion"], json!("1.4.0"));
+    assert_eq!(sent["os"], json!(std::env::consts::OS));
+}
+
+#[test]
+fn a_started_trial_is_stored_and_needs_no_key_or_network_afterwards() {
+    let signer = Signer::new();
+    let server = Arc::new(FakeServer::default());
+    let issued = SystemTime::now();
+    let mut doc = document(issued, "trial");
+    doc["subject"] = json!("trial:t_1");
+    doc["graceUntil"] = doc["leaseUntil"].clone();
+    *server.file.lock().unwrap() = Some(signer.sign(doc).to_string());
+    let rekey = client(&signer, server.clone());
+
+    assert!(matches!(
+        rekey.start_trial("pro"),
+        Ok(State::Trial { days_left: 14, .. })
+    ));
+    assert!(matches!(rekey.check(), Ok(State::Trial { .. })));
+    assert_eq!(server.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(rekey.storage.read_state().unwrap().licence_key, None);
+    assert_eq!(rekey.check_at(issued + 15 * DAY), Err(Error::LeaseExpired));
+}
+
+#[test]
+fn a_machine_with_a_key_starts_no_trial() {
+    let signer = Signer::new();
+    let server = Arc::new(FakeServer::default());
+    *server.file.lock().unwrap() = Some(
+        signer
+            .sign(document(SystemTime::now(), "standard"))
+            .to_string(),
+    );
+    let rekey = client(&signer, server.clone());
+    rekey.activate(Credential::Key("KEY-1".into())).unwrap();
+    assert!(matches!(rekey.start_trial("pro"), Ok(State::Licensed(_))));
+    assert_eq!(server.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_ended_trial_carries_the_servers_code() {
+    let (url, handle) = one_shot_server(
+        403,
+        r#"{"success":false,"error":{"code":"LICENSE_TRIAL_ENDED","message":"ended"}}"#,
+    );
+    let rekey = Rekey::new(config(&Signer::new(), &url));
+    rekey.fingerprint.set(Ok(FINGERPRINT.into())).unwrap();
+    assert!(matches!(
+        rekey.start_trial("pro"),
+        Err(Error::Server { status: 403, code, .. }) if code == "LICENSE_TRIAL_ENDED"
+    ));
+    assert_eq!(rekey.check(), Ok(State::Unlicensed));
+    let request = handle.join().unwrap();
+    assert!(request.head.starts_with(&format!("POST {TRIAL_PATH} ")));
+    assert_eq!(
+        serde_json::from_str::<Value>(&request.body).unwrap(),
+        json!({ "planSlug": "pro", "fingerprint": FINGERPRINT })
+    );
+}
+
+#[test]
+fn a_long_label_is_cut_to_what_the_server_accepts_without_splitting_a_character() {
+    let fits = "é".repeat(120);
+    assert_eq!(sent_label(&fits), json!(fits));
+    assert_eq!(sent_label(&format!("{fits}é")), json!(fits));
+
+    let emoji_fits = format!("{}😀", "a".repeat(118));
+    assert_eq!(sent_label(&format!("{emoji_fits}b")), json!(emoji_fits));
+    let emoji_at_the_cut = format!("{}😀", "a".repeat(119));
+    assert_eq!(sent_label(&emoji_at_the_cut), json!("a".repeat(119)));
 }
 
 #[test]
@@ -609,7 +788,7 @@ fn http_errors_carry_the_server_code() {
         r#"{"success":false,"error":{"code":"PUBLISHABLE_KEY_INVALID","message":"unknown key"}}"#,
     );
     assert_eq!(
-        HttpLicenceServer::new(&url, "pk_test_1").refresh("KEY-1", FINGERPRINT),
+        HttpLicenceServer::new(&url, "pk_test_1").refresh("KEY-1", FINGERPRINT, None),
         Err(Error::Server {
             status: 401,
             code: "PUBLISHABLE_KEY_INVALID".into(),
@@ -729,7 +908,7 @@ fn an_unreachable_server_is_a_network_error() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     assert!(matches!(
-        HttpLicenceServer::new(&url, "pk_test_1").issue("KEY-1", FINGERPRINT),
+        HttpLicenceServer::new(&url, "pk_test_1").issue("KEY-1", FINGERPRINT, None, None),
         Err(Error::Network { .. })
     ));
 }

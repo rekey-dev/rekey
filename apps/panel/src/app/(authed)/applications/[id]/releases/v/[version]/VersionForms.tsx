@@ -87,7 +87,7 @@ export function VersionAdvancedForm({
         </Field>
         <Field
           label="Limit to plans with"
-          hint="Leave empty so every customer with a valid licence gets it. To limit it, enter the key of a licence item under What is included on a plan."
+          hint="Leave empty so everyone you allow under Who gets updates gets it. To limit it, enter a key from What is included on a plan."
         >
           <input
             type="text"

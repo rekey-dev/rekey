@@ -19,6 +19,7 @@ import { GoogleProvider } from '../src/modules/oauth/providers/google.js';
 import { webhookService } from '../src/modules/webhooks/webhook.service.js';
 import * as OTPAuth from 'otpauth';
 import { operatorsConfirmTheirEmail } from './confirmed-accounts.js';
+import { previousStepCode } from './totp-previous-step.js';
 
 operatorsConfirmTheirEmail();
 
@@ -234,6 +235,26 @@ describe('Claiming an unverified end-user account', () => {
     await vi.waitFor(() => expect(dispatch.mock.calls.filter((c) => c[0].eventKey === 'account_claimed')).toHaveLength(1));
   });
 
+  it('a buyer who never confirmed keeps a working key when they reset their password', async () => {
+    const buyer = await attackerSignsUp();
+    const { licensesService } = await import('../src/modules/licenses/licenses.service.js');
+    const application = await prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
+    const endUser = await prisma.endUser.findUniqueOrThrow({ where: { id: buyer.endUser.id } });
+    const issued = await licensesService.issue({ application, endUser, kind: 'PERPETUAL' });
+    await prisma.payment.create({
+      data: { applicationId, endUserId: endUser.id, amount: 4900, currency: 'USD', status: 'SUCCEEDED', providerPaymentId: 'pi_paid_unconfirmed' },
+    });
+    expect((await licensesService.verify({ applicationId, rawKey: issued.rawKey, machineFingerprint: 'their-pc' })).ok).toBe(true);
+
+    const verified = await post('/magic-link/verify', { token: await magicLinkToken() }, pk());
+    expect(verified.statusCode, verified.body).toBe(200);
+
+    expect((await licensesService.verify({ applicationId, rawKey: issued.rawKey, machineFingerprint: 'their-pc' })).ok).toBe(true);
+    expect(await prisma.licenseActivation.count({ where: { licenseId: issued.license.id } })).toBe(1);
+    const event = await prisma.securityEvent.findFirstOrThrow({ where: { applicationId, type: 'auth.unverified_account_claimed' } });
+    expect(event.metadata).toMatchObject({ licenseKeysReplaced: 0 });
+  });
+
   it('a licence pooled to an organization keeps its key: other members rely on it', async () => {
     const attacker = await attackerSignsUp();
     const org = await prisma.organization.create({ data: { applicationId, name: 'Acme', slug: 'acme' } });
@@ -425,7 +446,7 @@ describe('Claiming an unverified end-user account', () => {
         method: 'POST',
         url: '/api/v1/auth/mfa/setup-confirm',
         headers: user,
-        payload: { code: totp.generate({ timestamp: Date.now() - 30_000 }) },
+        payload: { code: await previousStepCode(totp) },
       });
       expect(confirmed.statusCode, confirmed.body).toBe(200);
       await prisma.endUser.update({ where: { id: attacker.endUser.id }, data: { emailVerified: false } });

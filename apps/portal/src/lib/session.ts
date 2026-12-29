@@ -183,17 +183,19 @@ export async function clearSignInLink(slug: string): Promise<void> {
 export const SIGN_IN_EMAIL = 'rekey_portal_sign_in_email';
 /** Long enough to fix a mistyped password, short enough not to linger on a shared computer. */
 const SIGN_IN_EMAIL_MAX_AGE = 5 * 60;
+/** The API's lifetime of an emailed sign-in code, which has to be sent back with its address. */
+export const SIGN_IN_CODE_MAX_AGE = 10 * 60;
 /** The API's own cap on an email address. */
 const MAX_EMAIL_LENGTH = 254;
 
 /**
- * The address typed into a sign-in that failed, kept so the form can offer it
- * again without the address riding in the URL, history or access logs.
+ * The address typed into a sign-in that failed, or that a code was emailed to,
+ * kept so the next step has it without the address riding in the URL, history or access logs.
  * Server Actions only.
  */
-export async function rememberSignInEmail(slug: string, email: string): Promise<void> {
+export async function rememberSignInEmail(slug: string, email: string, maxAge = SIGN_IN_EMAIL_MAX_AGE): Promise<void> {
   if (email && email.length <= MAX_EMAIL_LENGTH) {
-    (await cookies()).set(SIGN_IN_EMAIL, email, await cookieOpts(slug, SIGN_IN_EMAIL_MAX_AGE));
+    (await cookies()).set(SIGN_IN_EMAIL, email, await cookieOpts(slug, maxAge));
   }
 }
 

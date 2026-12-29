@@ -276,6 +276,25 @@ describe('deleting your own account', () => {
     expect((await del(ctx.liveKey, ctx.userToken)).statusCode).toBe(200);
   });
 
+  it('is refused for the only owner of a team that still has members, and allowed once someone else owns it', async () => {
+    const ctx = await bootstrap();
+    const colleague = await prisma.endUser.create({
+      data: { applicationId: ctx.applicationId, email: `colleague-${ctx.userId.slice(-6)}@example.com`, emailVerified: true },
+    });
+    const team = await prisma.organization.create({
+      data: { applicationId: ctx.applicationId, name: 'Night Shift', slug: `night-${ctx.userId.slice(-6)}` },
+    });
+    await prisma.organizationMembership.create({ data: { organizationId: team.id, endUserId: ctx.userId, role: 'OWNER' } });
+    const other = await prisma.organizationMembership.create({ data: { organizationId: team.id, endUserId: colleague.id, role: 'MEMBER' } });
+
+    const refused = await del(ctx.liveKey, ctx.userToken);
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().error).toMatchObject({ code: 'ACCOUNT_OWNS_ORGANIZATION', details: { organizations: ['Night Shift'] } });
+
+    await prisma.organizationMembership.update({ where: { id: other.id }, data: { role: 'OWNER' } });
+    expect((await del(ctx.liveKey, ctx.userToken)).statusCode).toBe(200);
+  });
+
   it('is refused while a subscription is paused at its provider, since it bills again if resumed there', async () => {
     const ctx = await bootstrap();
     const plan = await prisma.plan.create({

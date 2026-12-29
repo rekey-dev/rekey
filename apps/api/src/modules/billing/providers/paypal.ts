@@ -72,6 +72,18 @@ export class RealPaypalProvider implements BillingProvider {
     this.base = mode === 'live' ? LIVE_BASE : SANDBOX_BASE;
   }
 
+  /**
+   * PayPal's own list of automatic payments, where a payer changes how each is
+   * paid. One address for every payer: it opens on their PayPal login, names
+   * no subscription, and does not come back to `returnUrl`.
+   *
+   * @example
+   * await provider.createPaymentUpdateLink(); // { url: 'https://www.paypal.com/myaccount/autopay/' }
+   */
+  async createPaymentUpdateLink(): Promise<{ url: string }> {
+    return { url: `https://www.${this.base === LIVE_BASE ? '' : 'sandbox.'}paypal.com/myaccount/autopay/` };
+  }
+
   private async api(): Promise<PaypalApi> {
     return { base: this.base, token: await this.accessToken() };
   }

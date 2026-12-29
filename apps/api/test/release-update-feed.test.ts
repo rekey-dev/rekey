@@ -173,6 +173,7 @@ describe('releases and the update feed', () => {
     expect(info.files.map((f) => f.sha512).sort()).toEqual([sha512('arm64'), sha512('x64')].sort());
     for (const file of info.files) {
       expect(file.size).toBe(FOUR_GIB);
+      // Relative, so electron-updater downloads from the https address the app is configured with, whatever the proxy forwards.
       expect(file.url).toMatch(/^download\/[A-Za-z0-9_.-]+\/App-1\.1\.0(-arm64)?-mac\.zip$/);
     }
     expect(info.path).toBe(info.files[0]!.url);

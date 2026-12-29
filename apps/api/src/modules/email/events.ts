@@ -25,6 +25,7 @@ export type EmailEventKey =
   | 'password_reset'
   | 'email_verification'
   | 'magic_link_signin'
+  | 'signin_code'
   | 'workspace_invitation'
   | 'organization_invitation'
   | 'welcome'
@@ -41,7 +42,14 @@ export type EmailEventKey =
   | 'email_change_requested'
   | 'email_change_address_taken'
   | 'billing_payment_failed_reminder'
-  | 'billing_unapplied_payment';
+  | 'license_ready'
+  | 'billing_trial_ending'
+  | 'billing_subscription_canceled'
+  | 'billing_refund_issued'
+  | 'billing_renewal_reminder'
+  | 'billing_unapplied_payment'
+  | 'billing_payment_disputed'
+  | 'webhook_endpoint_failing';
 
 export interface EmailEventDef {
   key: EmailEventKey;
@@ -103,6 +111,17 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
       signInUrl: 'https://your-app.example.com/sign-in/magic?token=…',
       expiresAtIso: magic.iso,
       expiresAt: magic.plain,
+    },
+  },
+  signin_code: {
+    key: 'signin_code',
+    label: 'Sign-in code',
+    variables: ['userEmail', 'code', 'expiresAtIso', 'expiresAt'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      code: '048213',
+      expiresAtIso: code.iso,
+      expiresAt: code.plain,
     },
   },
   workspace_invitation: {
@@ -314,6 +333,63 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
       portalUrl: 'https://portal.example.com/your-app',
     },
   },
+  license_ready: {
+    key: 'license_ready',
+    label: 'Licence key after a purchase',
+    variables: ['userEmail', 'planName', 'licenseKey', 'portalUrl'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      planName: 'Pro',
+      licenseKey: 'rl_lic_SAMPLEsampleSAMPLEsampleSAMPLEsample',
+      portalUrl: 'https://portal.example.com/your-app/licenses',
+    },
+  },
+  billing_trial_ending: {
+    key: 'billing_trial_ending',
+    label: 'Trial ending soon',
+    variables: ['userEmail', 'planName', 'trialEndsOn', 'whatHappens', 'portalUrl'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      planName: 'Pro Monthly',
+      trialEndsOn: 'January 15, 2026',
+      whatHappens: 'Your card will then be charged $9.99 and your plan continues. To stop that, cancel before then.',
+      portalUrl: 'https://portal.example.com/your-app',
+    },
+  },
+  billing_subscription_canceled: {
+    key: 'billing_subscription_canceled',
+    label: 'Plan cancelled',
+    variables: ['userEmail', 'planName', 'accessEnds', 'portalUrl'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      planName: 'Pro Monthly',
+      accessEnds: 'You keep access until January 15, 2026, and you will not be charged again.',
+      portalUrl: 'https://portal.example.com/your-app',
+    },
+  },
+  billing_refund_issued: {
+    key: 'billing_refund_issued',
+    label: 'Refund issued',
+    variables: ['userEmail', 'planName', 'amount', 'portalUrl'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      planName: 'Pro Monthly',
+      amount: '$9.99',
+      portalUrl: 'https://portal.example.com/your-app',
+    },
+  },
+  billing_renewal_reminder: {
+    key: 'billing_renewal_reminder',
+    label: 'Yearly renewal reminder',
+    variables: ['userEmail', 'planName', 'renewsOn', 'amount', 'portalUrl'] as const,
+    sampleValues: {
+      userEmail: 'sample@example.com',
+      planName: 'Pro Yearly',
+      renewsOn: 'January 15, 2026',
+      amount: '$99.00',
+      portalUrl: 'https://portal.example.com/your-app',
+    },
+  },
   // Addressed to the OPERATOR, not to a buyer, the only event here that is.
   // It reports money the operator has received and Rekey could not attribute,
   // and asks them to decide what happens to it.
@@ -335,6 +411,44 @@ export const EMAIL_EVENTS: Record<EmailEventKey, EmailEventDef> = {
       endUserEmail: 'sample@example.com',
       receivedAtIso: now.iso,
       receivedAt: now.plain,
+    },
+  },
+  billing_payment_disputed: {
+    key: 'billing_payment_disputed',
+    label: 'Payment disputed (operator)',
+    variables: [
+      'status',
+      'amount',
+      'provider',
+      'providerDisputeId',
+      'providerPaymentId',
+      'endUserEmail',
+      'disputeReason',
+      'respondBy',
+      'nextStep',
+    ] as const,
+    sampleValues: {
+      status: 'opened',
+      amount: '49.00 USD',
+      provider: 'stripe',
+      providerDisputeId: 'dp_1QSampleSample',
+      providerPaymentId: 'in_1QSampleSample',
+      endUserEmail: 'sample@example.com',
+      disputeReason: 'fraudulent',
+      respondBy: '2026-01-15',
+      nextStep: 'Answer the dispute in your payment provider before the date above, or accept it there.',
+    },
+  },
+  webhook_endpoint_failing: {
+    key: 'webhook_endpoint_failing',
+    label: 'Webhook endpoint failing (operator)',
+    variables: ['productName', 'endpointUrl', 'failedCount', 'lastAnswer', 'webhooksUrl'] as const,
+    sampleValues: {
+      productName: 'Your Product',
+      endpointUrl: 'https://example.com/rekey/webhook',
+      failedCount: '12',
+      lastAnswer: 'HTTP 500',
+      webhooksUrl: 'https://panel.example.com/applications/app_1/webhooks',
     },
   },
 };

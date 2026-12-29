@@ -1,0 +1,8 @@
+{
+  "name": "rekey-railway",
+  "private": true,
+  "description": "Types and the config runner for railway.ts. Not part of the pnpm workspace.",
+  "dependencies": {
+    "railway": "^3.26.0"
+  }
+}

@@ -80,8 +80,16 @@ function hostedParams(input: HostedFallbackInput, embedded: Stripe.Checkout.Sess
           currency: embedded.currency,
         }
       : input.plan;
+  const purchase = purchaseFor({ ...input, plan }, input.kind, input.priceId, carriedDiscounts(embedded));
+  const rekeyCouponId = embedded.metadata?.rekeyCouponId;
   return {
-    ...purchaseFor({ ...input, plan }, input.kind, input.priceId, carriedDiscounts(embedded)),
+    ...purchase,
+    ...(rekeyCouponId !== undefined && {
+      metadata: { ...purchase.metadata, rekeyCouponId },
+      ...(purchase.subscription_data && {
+        subscription_data: { ...purchase.subscription_data, metadata: { ...purchase.subscription_data.metadata, rekeyCouponId } },
+      }),
+    }),
     client_reference_id: clientReference(input),
     success_url: stripeReturnUrl(input.successUrl),
     cancel_url: input.cancelUrl,

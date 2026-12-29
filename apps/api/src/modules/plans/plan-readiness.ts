@@ -86,7 +86,10 @@ export async function planCheckoutReadiness(
       message: 'This Application has no billing provider configured, so nothing can be bought.',
       fix: 'Connect Stripe, PayPal or Razorpay in Panel → your product → Settings → Billing setup → Providers. Plans created before that will need registering afterwards.',
     };
-    for (const plan of plans) out.set(plan.id, { ready: false, blockers: [blocker] });
+    // A plan that costs nothing is started without a provider, so it is ready.
+    for (const plan of plans) {
+      out.set(plan.id, costsNothing(plan) ? { ready: true, blockers: [] } : { ready: false, blockers: [blocker] });
+    }
     return out;
   }
 

@@ -379,6 +379,54 @@ describe('a full refund ends the one-time purchase it paid for', () => {
     expect(await outcomes(await paymentId('pi_disputed'))).toMatchObject([{ outcome: 'kept', reason: 'dispute' }]);
   });
 
+  it('a dispute lost in full ends what the payment bought, once, and a partial one ends nothing', async () => {
+    await buy('pack', 'pi_lost');
+    const lost = (amount: number, id: string) =>
+      applyBillingEvent(
+        {
+          type: 'payment.refunded',
+          providerEventId: `evt_${randomUUID()}`,
+          applicationId,
+          providerPaymentId: 'pi_lost',
+          providerSubscriptionId: null,
+          amount,
+          currency: 'USD',
+          description: null,
+          providerRefundId: `dispute:${id}`,
+          chargeback: true,
+          disputeLost: true,
+          raw: {},
+        },
+        { log: quiet, provider: 'stripe', mode: 'test' },
+      );
+    await lost(PRICE, 'dp_1');
+    await lost(PRICE, 'dp_1');
+
+    expect(await balance()).toBe(0);
+    expect((await features()).priority_support).toBeUndefined();
+    expect(await outcomes(await paymentId('pi_lost'))).toMatchObject([{ outcome: 'ended' }]);
+
+    await buy('pack', 'pi_part_lost');
+    await applyBillingEvent(
+      {
+        type: 'payment.refunded',
+        providerEventId: `evt_${randomUUID()}`,
+        applicationId,
+        providerPaymentId: 'pi_part_lost',
+        providerSubscriptionId: null,
+        amount: PRICE - 100,
+        currency: 'USD',
+        description: null,
+        providerRefundId: 'dispute:dp_2',
+        chargeback: true,
+        disputeLost: true,
+        raw: {},
+      },
+      { log: quiet, provider: 'stripe', mode: 'test' },
+    );
+    expect(await outcomes(await paymentId('pi_part_lost'))).toMatchObject([{ outcome: 'kept', reason: 'dispute' }]);
+  });
+
   it("a full refund of a recurring subscription's payment ends nothing", async () => {
     const sessionId = await openCheckout('pro');
     expect(

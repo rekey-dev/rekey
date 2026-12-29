@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ClientHintSchema, CLIENT_PLATFORMS, DeviceBindingRequestSchema } from '@rekey.dev/shared-types';
 import { requestClient } from '../../lib/client-platform.js';
+import { websiteClaim } from '../../lib/website-caller.js';
 import { oauthService } from './oauth.service.js';
 import {
   requirePublishableOrSecretKey,
@@ -37,15 +38,20 @@ import { authRateLimit } from '../../lib/rate-limit.js';
 import { assertVerifiedForCredential } from '../auth/user-lifecycle.js';
 
 const ProviderParam = z.object({ provider: z.string().min(1).max(40) });
-const StartBody = z.object({ state: z.string().min(1).max(512) });
-const RedirectUri = z.string().min(1).max(2048);
-const SignInStartBody = StartBody.extend({ redirectUri: RedirectUri.optional() });
+const CODE_CHALLENGE_PATTERN = '^[A-Za-z0-9_-]{43}$';
+const CODE_VERIFIER_PATTERN = '^[A-Za-z0-9._~-]{43,128}$';
+const StartBody = z.object({
+  state: z.string().min(1).max(512),
+  redirectUri: z.string().min(1).max(2048).optional(),
+  codeChallenge: z.string().regex(new RegExp(CODE_CHALLENGE_PATTERN)).optional(),
+});
 const CallbackBody = z.object({
   code: z.string().min(1).max(4096),
+  redirectUri: z.string().min(1).max(2048).optional(),
+  codeVerifier: z.string().regex(new RegExp(CODE_VERIFIER_PATTERN)).optional(),
   device: DeviceBindingRequestSchema.optional(),
   client: ClientHintSchema.optional(),
 });
-const SignInCallbackBody = CallbackBody.extend({ redirectUri: RedirectUri.optional() });
 /** One bucket per (caller, token): see the route's `rateLimit` config. */
 function tokenExchangeRateLimitKey(req: FastifyRequest): string {
   const token = (req.body as { accessToken?: unknown } | undefined)?.accessToken;
@@ -86,16 +92,39 @@ const REDIRECT_URI_PROPERTY = {
   minLength: 1,
   maxLength: 2048,
   description:
-    "Only for this Application's hosted portal: its sign-in page (`<PUBLIC_PORTAL_URL>/<slug>/oauth/callback`, or " +
-    '`https://<verified custom domain>/oauth/callback`), used in place of the redirect URI configured for the ' +
-    "provider. Refused unless the provider's `hostedPortal` is on, and the provider console must list it too. " +
-    'Pass the same value to /start and /callback. Leave it ' +
-    'out everywhere else.',
+    "Where the provider sends the browser back, in place of the redirect URI configured for it: one of the provider's " +
+    "`additionalRedirectUris`, compared exactly, or this Application's hosted portal sign-in page " +
+    '(`<PUBLIC_PORTAL_URL>/<slug>/oauth/callback`, or `https://<verified custom domain>/oauth/callback`) when the ' +
+    "provider's `hostedPortal` is on. The provider console must list it too. Pass the same value when you start " +
+    'the flow and when you send the code. Left out, the configured one is used. An `http` address on this ' +
+    'computer also needs PKCE (`codeChallenge`, then `codeVerifier`).',
+} as const;
+
+const CODE_CHALLENGE_PROPERTY = {
+  type: 'string',
+  pattern: CODE_CHALLENGE_PATTERN,
+  description:
+    'PKCE: the base64url SHA-256 hash of a random `codeVerifier` your app keeps. Required when `redirectUri` is an ' +
+    '`http` address on this computer, optional otherwise.',
+} as const;
+
+const CODE_VERIFIER_PROPERTY = {
+  type: 'string',
+  pattern: CODE_VERIFIER_PATTERN,
+  description: 'PKCE: the `codeVerifier` whose hash was sent as `codeChallenge` when the flow started.',
 } as const;
 
 const REDIRECT_URI_400 =
-  "; or OAUTH_REDIRECT_URI_NOT_ALLOWED: `redirectUri` is not this Application's hosted portal sign-in page; or " +
-  'OAUTH_PROVIDER_NOT_IN_PORTAL: it is, but the operator has not turned on `hostedPortal` for this provider.';
+  "; or OAUTH_REDIRECT_URI_NOT_ALLOWED: `redirectUri` is not one of the provider's `additionalRedirectUris`; or " +
+  'OAUTH_PROVIDER_NOT_IN_PORTAL: it is the hosted portal page, but the operator has not turned on `hostedPortal` ' +
+  'for this provider; or OAUTH_PKCE_REQUIRED: `redirectUri` is an `http` address on this computer and the PKCE ' +
+  'field is missing';
+
+const START_400 =
+  REDIRECT_URI_400 +
+  '; or OAUTH_PKCE_UNSUPPORTED: `codeChallenge` was sent and the OpenID Connect issuer does not support PKCE.';
+const CODE_400 =
+  REDIRECT_URI_400 + '; or OAUTH_CODE_VERIFIER_MISMATCH: the code was not started with this `codeVerifier`.';
 
 const USER_SESSION_ERRORS = {
   401:
@@ -128,7 +157,11 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
         body: {
           type: 'object',
           required: ['state'],
-          properties: { state: { type: 'string', minLength: 1, maxLength: 512 }, redirectUri: REDIRECT_URI_PROPERTY },
+          properties: {
+            state: { type: 'string', minLength: 1, maxLength: 512 },
+            redirectUri: REDIRECT_URI_PROPERTY,
+            codeChallenge: CODE_CHALLENGE_PROPERTY,
+          },
         },
         security: [{ apiKey: [] }, { publishableKey: [] }],
         response: {
@@ -147,7 +180,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
             400:
               'BAD_REQUEST: `state` is missing or too long; or OAUTH_PROVIDER_NOT_CONFIGURED: ' +
               'this Application has no config (or no client secret) for this provider' +
-              REDIRECT_URI_400,
+              START_400,
             ...KEY_ERRORS,
             404: 'OAUTH_PROVIDER_UNKNOWN: the provider is not registered (use google or github).',
           }),
@@ -156,12 +189,13 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
     },
     async (req) => {
       const { provider } = ProviderParam.parse(req.params);
-      const body = SignInStartBody.parse(req.body);
+      const body = StartBody.parse(req.body);
       const url = await oauthService.buildAuthUrl({
         application: req.application!,
         providerName: provider,
         state: body.state,
         ...(body.redirectUri !== undefined && { redirectUri: body.redirectUri }),
+        ...(body.codeChallenge !== undefined && { codeChallenge: body.codeChallenge }),
       });
       return { success: true, data: { authorizationUrl: url } };
     },
@@ -183,6 +217,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           properties: {
             code: { type: 'string', minLength: 1, maxLength: 4096 },
             redirectUri: REDIRECT_URI_PROPERTY,
+            codeVerifier: CODE_VERIFIER_PROPERTY,
             device: {
               type: 'object',
               required: ['fingerprint'],
@@ -220,7 +255,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
               'OAUTH_PROVIDER_NOT_CONFIGURED: this Application has no config (or no client ' +
               'secret) for this provider; or OAUTH_NO_EMAIL: the provider did not return an ' +
               'email, so a new user cannot be created' +
-              REDIRECT_URI_400,
+              CODE_400,
             401:
               `${KEY_ERRORS[401]}; or OAUTH_IDENTITY_WRONG_APPLICATION: defence-in-depth, ` +
               'should be unreachable via normal flows; or OAUTH_EMAIL_NOT_VERIFIED: the ' +
@@ -239,13 +274,14 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
     },
     async (req) => {
       const { provider } = ProviderParam.parse(req.params);
-      const body = SignInCallbackBody.parse(req.body);
+      const body = CallbackBody.parse(req.body);
       const client = requestClient(req, body.client);
       const outcome = await oauthService.handleCallback({
         application: req.application!,
         providerName: provider,
         code: body.code,
         ...(body.redirectUri !== undefined && { redirectUri: body.redirectUri }),
+        ...(body.codeVerifier !== undefined && { codeVerifier: body.codeVerifier }),
         device: {
           userAgent: client.userAgent,
           ip: req.ip || null,
@@ -253,6 +289,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           label: body.device?.label ?? null,
           client,
           internalCaller: req.internalCaller,
+          website: websiteClaim(req),
         },
         // Signup policy: refuse OAuth-first user creation via a pub key in
         // `secret_only` apps (and entirely in `invite_only`).
@@ -360,6 +397,7 @@ export async function oauthRoutes(app: FastifyInstance): Promise<void> {
           label: body.device?.label ?? null,
           client,
           internalCaller: req.internalCaller,
+          website: websiteClaim(req),
         },
         ...(req.authKind !== undefined && { authKind: req.authKind }),
       });
@@ -449,7 +487,11 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
         body: {
           type: 'object',
           required: ['state'],
-          properties: { state: { type: 'string', minLength: 1, maxLength: 512 } },
+          properties: {
+            state: { type: 'string', minLength: 1, maxLength: 512 },
+            redirectUri: REDIRECT_URI_PROPERTY,
+            codeChallenge: CODE_CHALLENGE_PROPERTY,
+          },
         },
         security: [
           { publishableKey: [], userToken: [] },
@@ -469,7 +511,8 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
           ...errs({
             400:
               'BAD_REQUEST: `state` is missing or too long; or OAUTH_PROVIDER_NOT_CONFIGURED: ' +
-              'this Application has no config (or no client secret) for this provider.',
+              'this Application has no config (or no client secret) for this provider' +
+              START_400,
             ...USER_SESSION_ERRORS,
             404: 'OAUTH_PROVIDER_UNKNOWN: the provider is not registered (use google or github).',
           }),
@@ -484,6 +527,8 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
         application: req.application!,
         providerName: provider,
         state: body.state,
+        ...(body.redirectUri !== undefined && { redirectUri: body.redirectUri }),
+        ...(body.codeChallenge !== undefined && { codeChallenge: body.codeChallenge }),
       });
       return { success: true, data: { authorizationUrl: url } };
     },
@@ -505,7 +550,11 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
         body: {
           type: 'object',
           required: ['code'],
-          properties: { code: { type: 'string', minLength: 1, maxLength: 4096 } },
+          properties: {
+            code: { type: 'string', minLength: 1, maxLength: 4096 },
+            redirectUri: REDIRECT_URI_PROPERTY,
+            codeVerifier: CODE_VERIFIER_PROPERTY,
+          },
         },
         security: [
           { publishableKey: [], userToken: [] },
@@ -531,7 +580,8 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
             400:
               'VALIDATION_ERROR: `code` is missing or too long; or ' +
               'OAUTH_PROVIDER_NOT_CONFIGURED: this Application has no config (or no client ' +
-              'secret) for this provider.',
+              'secret) for this provider' +
+              CODE_400,
             401:
               `${USER_SESSION_ERRORS[401]}; or OAUTH_EMAIL_NOT_VERIFIED: the provider did ` +
               'not verify the email; refusing to link.',
@@ -551,6 +601,8 @@ export async function oauthLinkRoutes(app: FastifyInstance): Promise<void> {
         application: req.application!,
         providerName: provider,
         code: body.code,
+        ...(body.redirectUri !== undefined && { redirectUri: body.redirectUri }),
+        ...(body.codeVerifier !== undefined && { codeVerifier: body.codeVerifier }),
         endUserId: req.endUser!.id,
       });
       return { success: true, data: result };

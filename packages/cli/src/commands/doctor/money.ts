@@ -10,12 +10,11 @@ import type {
   BillingCredentialDto,
   BillingStatsDto,
   CouponWithStatsDto,
-  Paged,
   PlanDto,
   ReconciliationReport,
   BillingOutboxStatus,
 } from '@rekey.dev/node';
-import { MAX_LIST_LIMIT, callApi, type ApiError, type ApiResult } from '../../lib/api.js';
+import { callApi } from '../../lib/api.js';
 import { appPath } from '../../lib/input.js';
 import type { Check, Finding } from './check.js';
 import {
@@ -29,6 +28,7 @@ import {
   unpricedSubscriptionsCheck,
   type UnappliedPaymentRow,
 } from './money-checks.js';
+import { allPages, ifRead } from './reads.js';
 
 /** The checks made once per Application, in the order they are reported. */
 export const APPLICATION_CHECKS = [
@@ -44,13 +44,8 @@ type ApplicationCheck = (typeof APPLICATION_CHECKS)[number];
 
 const OUTBOX = 'billing-outbox';
 
-/** Pages read per list before a check works with what it has. 50 pages of 100 rows. */
-const MAX_PAGES = 50;
-
-const TOKEN_FIX =
+export const TOKEN_FIX =
   'Set REKEY_OPERATOR_TOKEN (or pass --operator-token) to an operator personal access token with the read scope. Create one in the panel under Account, API tokens.';
-const SCOPE_FIX =
-  'The operator token is not allowed this read. Use a token with the read scope whose workspace membership can read billing on this Application.';
 const ADMIN_KEY_FIX =
   'Set SUPER_ADMIN_KEY (or pass --admin-key) to check the billing outbox. Only whoever runs the deployment holds it; a Rekey Cloud workspace has none.';
 
@@ -61,42 +56,6 @@ export interface MoneyCheckInput {
   /** Check this Application only. Left out, every Application the token can see. */
   applicationId: string | undefined;
   now: Date;
-}
-
-interface AllRows<T> {
-  items: T[];
-  total: number;
-}
-
-async function allPages<T>(apiUrl: string, token: string, path: string): Promise<ApiResult<AllRows<T>>> {
-  const items: T[] = [];
-  const joiner = path.includes('?') ? '&' : '?';
-  for (let pageNumber = 0; ; pageNumber++) {
-    const page = await callApi<Paged<T>>(apiUrl, token, {
-      method: 'GET',
-      path: `${path}${joiner}limit=${MAX_LIST_LIMIT}&offset=${pageNumber * MAX_LIST_LIMIT}`,
-    });
-    if (!page.ok) return page;
-    items.push(...page.data.items);
-    if (!page.data.page.hasMore || pageNumber + 1 >= MAX_PAGES) return { ok: true, data: { items, total: page.data.page.total } };
-  }
-}
-
-/** A check whose rows could not be read: skipped when the token may not read them, failed otherwise. */
-function unread(what: string, failure: { status: number; error: ApiError }): Finding {
-  if (failure.status === 403) {
-    return { status: 'skipped', message: `not checked: ${failure.error.code} reading ${what}`, fix: SCOPE_FIX };
-  }
-  return {
-    status: 'fail',
-    message: `Could not read ${what}: ${failure.error.code}: ${failure.error.message}`,
-    fix: failure.error.fix ?? 'Check the Rekey API logs for this request.',
-  };
-}
-
-/** The finding of a check over rows that were read, or why they could not be. */
-function ifRead<T>(what: string, result: ApiResult<T>, check: (data: T) => Finding): Finding {
-  return result.ok ? check(result.data) : unread(what, result);
 }
 
 async function checkApplication(input: MoneyCheckInput, token: string, applicationId: string): Promise<Check[]> {

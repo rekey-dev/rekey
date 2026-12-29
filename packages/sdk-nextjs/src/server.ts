@@ -47,6 +47,8 @@ import {
 export { DEFAULT_REFRESH_PATH, DEFAULT_SIGN_IN_PATH } from './paths.js';
 export { subscribeToList, subscribeInputFromForm } from './lists.js';
 export { attributeReferral } from './referrals.js';
+export { createRekeyAuthHandler, type RekeyAuthHandlerOptions } from './auth-handler.js';
+export { MFA_CHALLENGE_COOKIE } from '@rekey.dev/node/auth-handler';
 
 /**
  * The cookie options to actually write with, `secure` resolved against THIS
@@ -79,7 +81,8 @@ function client(): Rekey {
         'secret key (rp_…) from Panel → your product → Developers → API keys.',
     );
   }
-  _client = new Rekey({ apiUrl, secretKey });
+  const website = process.env.REKEY_WEBSITE_URL;
+  _client = new Rekey({ apiUrl, secretKey, ...(website && { website }) });
   return _client;
 }
 
@@ -248,7 +251,8 @@ export interface VisitorOptions {
   clientIp?: string | null;
 }
 
-interface TokenPair {
+/** @internal */
+export interface TokenPair {
   accessToken: string;
   refreshToken: string;
   /** Present on every API result; absent for tokens handed to `createSession`. */
@@ -581,8 +585,10 @@ export async function auth(options?: SessionDeviceOptions): Promise<Session | nu
  * request carried the old pair and cannot finish, but the user is still signed
  * in and a retry sends the browser's current cookies. A second one for the
  * same token is a verdict (see `racedGuard`).
+ *
+ * @internal Exported for `./auth-handler.ts` only.
  */
-async function rotateInPlace(
+export async function rotateInPlace(
   jar: Awaited<ReturnType<typeof cookies>>,
   refresh: string,
   device: DeviceBindingRequest | undefined,
@@ -657,7 +663,8 @@ export type SignInOutcome =
       user: EndUserDto;
     };
 
-async function setSessionCookies(tokens: TokenPair): Promise<void> {
+/** @internal Exported for `./auth-handler.ts` only. */
+export async function setSessionCookies(tokens: TokenPair): Promise<void> {
   const jar = await cookies();
   jar.set(ACCESS_COOKIE, tokens.accessToken, await accessOpts(tokens));
   jar.set(REFRESH_COOKIE, tokens.refreshToken, await refreshOpts());

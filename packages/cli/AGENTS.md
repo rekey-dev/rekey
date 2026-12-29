@@ -2,7 +2,7 @@
 
 You are an AI agent reading the Rekey CLI. This file tells you how to use it correctly on the first try.
 
-**Three credentials, by command.** `init`, `apps` and `plans list|create|set-active` drive the deployment-wide admin API and need `SUPER_ADMIN_KEY`, which only whoever runs the deployment holds. If the user is on Rekey Cloud (`REKEY_URL=https://api.rekey.dev`) they do not have that key and never will: do not ask them for it. Point them at the panel for bootstrap and at the hosted operator MCP (`https://api.rekey.dev/api/v1/tenant/mcp`, see [rekey.dev/docs/mcp](https://rekey.dev/docs/mcp)) for agent access. `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor` take an operator personal access token, and `lists` an Application secret key; those work anywhere, Rekey Cloud included.
+**Three credentials, by command.** `init`, `apps`, `operators` and `plans list|create|set-active` drive the deployment-wide admin API and need `SUPER_ADMIN_KEY`, which only whoever runs the deployment holds. If the user is on Rekey Cloud (`REKEY_URL=https://api.rekey.dev`) they do not have that key and never will: do not ask them for it. Point them at the panel for bootstrap and at the hosted operator MCP (`https://api.rekey.dev/api/v1/tenant/mcp`, see [rekey.dev/docs/mcp](https://rekey.dev/docs/mcp)) for agent access. `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor` take an operator personal access token, and `lists` an Application secret key; those work anywhere, Rekey Cloud included.
 
 ## Two design rules
 
@@ -14,7 +14,7 @@ You are an AI agent reading the Rekey CLI. This file tells you how to use it cor
 | Var | Override flag | Used for |
 |---|---|---|
 | `REKEY_URL` | `--api-url <url>` | Where the API is. e.g. `http://localhost:3030` or `https://rekey.example.com`. |
-| `SUPER_ADMIN_KEY` | `--admin-key <hex>` | Bootstrap admin credential, for `init`, `apps`, `plans list`, `plans create`, `plans set-active`, and the `billing-outbox` check of `doctor`. |
+| `SUPER_ADMIN_KEY` | `--admin-key <hex>` | Bootstrap admin credential, for `init`, `apps`, `operators`, `plans list`, `plans create`, `plans set-active`, and the `billing-outbox` check of `doctor`. |
 | `REKEY_SECRET` | `--secret-key <key>` | An Application secret key, for `lists`. |
 | `REKEY_OPERATOR_TOKEN` | `--operator-token <token>` | An operator personal access token, for `plans prices`, `coupons`, `billing`, `payments`, `refunds`, `analytics`, `releases` and the money checks of `doctor`. Reads need the `read` scope; `plans local-prices`, `plans prices add|update|archive`, `coupons create|update`, `releases publish|withdraw` and `billing reporting-currency set` need `applications:write`. Issuing a refund and changing the unavailable-currency default need an operator session: do them in the panel. |
 
@@ -26,11 +26,13 @@ You are an AI agent reading the Rekey CLI. This file tells you how to use it cor
 rekey version                                    # CLI version (--json aware)
 rekey --version                                  # same value, plain string
 rekey doctor [--app <id>]                        # config, connectivity and money checks
+rekey doctor --production [--app <id>]           # the same, plus go-live checks
 rekey init --tenant-name … --owner-email …       # one-shot bootstrap
             --app-name … --app-slug …
 rekey apps list [--tenant <id>]                  # Application CRUD
 rekey apps get <id>
 rekey apps create --tenant <id> --name … --slug …
+rekey operators reset-link --email <email>       # panel password-reset link, no email sent; a secret
 rekey plans list --app <id> [--include-inactive]
 rekey plans create --app <id> --slug … --name …
                     --amount <int> [--currency USD] [--interval MONTH|YEAR]
@@ -112,6 +114,8 @@ With `REKEY_OPERATOR_TOKEN` (scope `read`) it checks every Application the token
 
 Without an operator token the money checks are `skipped` with a fix naming `REKEY_OPERATOR_TOKEN`. A check whose read the token is not allowed (403) is `skipped`; any other API error makes it `fail`.
 
+`--production` adds `public-url`, `readiness`, `licence-signing-keys`, `webhook-https-required` and `backups` for the server, and `email-delivery`, `provider-live-mode`, `provider-webhooks` and `webhook-https` for each product. The [README](./README.md#before-you-go-live-rekey-doctor---production) says when each one trips. Use it on a server that sells to real customers, not on a local or staging one. `backups` is always `skipped`. `email-delivery` and the webhook checks are `skipped` on a server whose routes refuse operator tokens. Tell the user about every `skipped` check: exit code 0 does not mean those passed.
+
 With `--json`, a malformed invocation (unknown option or command, missing required option) is the same JSON envelope on stderr with code `CLI_USAGE_ERROR`. `--limit` must be an integer from 1 to 100 and `--offset` a non-negative integer; anything else fails with `CLI_LIST_LIMIT_INVALID` or `CLI_LIST_OFFSET_INVALID` before a request is sent.
 
 ## What you should always do
@@ -121,7 +125,7 @@ With `--json`, a malformed invocation (unknown option or command, missing requir
 3. **An amount is minor units of its currency.** `999` is $9.99 in USD, `5000` is ¥5,000 in JPY. Floats are rejected so nothing is rounded.
 4. **Save the rawKey from `init`.** It's printed once and is unrecoverable. The structured `init` output puts it at `apiKey.rawKey`.
 5. **Hand the owner invite from `init` to `--owner-email`.** `ownerInvite.url` (or `<panel>/accept-invite?token=` + `ownerInvite.token` when `url` is null) is the only way that address becomes the tenant's OWNER: the admin routes write no membership, and a plain panel sign-up creates a separate workspace. It is single-use, bound to that email, and expires at `ownerInvite.expiresAt` (7 days). Relay `ownerInvite.nextStep` with it: it is worded for the deployment's sign-up mode (`ownerInvite.signupMode`). Never print it anywhere but to the person running `init`. If `init` fails with `CLI_INVITE_UNBOUND`, the API is older than 2.2.0: the tenant exists without an Application, and the fix names the call to mint its invite after upgrading.
-6. **`plans create` makes SUBSCRIPTION plans only.** For a LICENSE, USAGE or CREDIT plan use `POST /api/v1/tenant/applications/:id/plans` with an operator token, or the panel. Asking this command for one fails with `CLI_PLANS_KIND_UNSUPPORTED` rather than creating the wrong plan.
+6. **`plans create` makes SUBSCRIPTION plans, and LICENSE plans with `--kind LICENSE` and an operator token.** For a USAGE or CREDIT plan use `POST /api/v1/tenant/applications/:id/plans` with an operator token, or the panel. Asking this command for one fails with `CLI_PLANS_KIND_UNSUPPORTED` rather than creating the wrong plan.
 7. **Pass `--environment` to `apps create`** when you want anything other than a DEVELOPMENT app. It is fixed at creation; raising it afterwards is a one-way `POST /api/v1/tenant/applications/:id/promote`. The environment decides whether keys are `rp_live_` or `rp_test_`.
 
 ## What you should never do

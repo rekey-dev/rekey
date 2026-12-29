@@ -18,7 +18,7 @@ import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { recordSecurityEventIn, withActorEmails } from '../../lib/security-events.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
-import { closeOpenCaseIn, operatorSupportActor } from '../support-cases/support-case-writes.js';
+import { closeOpenCaseIn, operatorSupportActor, type SupportActor } from '../support-cases/support-case-writes.js';
 
 export const BAN_REASON_MAX = 500;
 
@@ -30,6 +30,30 @@ export interface BanActor {
   via: OperatorVia;
   ip: string | null;
   userAgent: string | null;
+}
+
+/** The customer's own backend, acting with a secret key. */
+export interface ServerBanActor {
+  apiKeyId: string;
+  tenantId: string | null;
+  via: 'secret_key';
+  ip: string | null;
+  userAgent: string | null;
+}
+
+/**
+ * Who a ban's security event names. A secret key is a `system` actor, as it is
+ * when a backend releases a device, and never fills the operator columns.
+ */
+function auditActorOf(actor: BanActor | ServerBanActor): SupportActor & { actorId: string } {
+  if (actor.via !== 'secret_key') return { ...operatorSupportActor(actor), actorId: actor.operatorUserId };
+  return {
+    actorType: 'system',
+    actorId: actor.apiKeyId,
+    tenantId: actor.tenantId,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+  };
 }
 
 export interface BanState {
@@ -198,7 +222,7 @@ export const endUserBansService = {
     applicationId: string;
     endUserId: string;
     reason: string;
-    actor: BanActor;
+    actor: BanActor | ServerBanActor;
   }): Promise<{ state: BanState; alreadyBanned: boolean; sessionsRevoked: number }> {
     const reason = normaliseOperatorText(args.reason, {
       max: BAN_REASON_MAX,
@@ -207,6 +231,7 @@ export const endUserBansService = {
       fix: REASON_FIX,
     });
     const { applicationId, endUserId, actor } = args;
+    const auditActor = auditActorOf(actor);
     const result = await prisma.$transaction(async (tx) => {
       const current = await lockLiveEndUser(tx, applicationId, endUserId);
       if (current.banned_at !== null) {
@@ -222,7 +247,7 @@ export const endUserBansService = {
         where: { id: endUserId },
         data: {
           bannedAt: now,
-          bannedBy: actor.operatorUserId,
+          bannedBy: actor.via === 'secret_key' ? null : actor.operatorUserId,
           banReason: reason,
           sessionsInvalidBefore: now,
         },
@@ -246,19 +271,25 @@ export const endUserBansService = {
       });
       await recordSecurityEventIn(tx, {
         type: 'end_user.banned',
-        actorType: 'operator',
-        actorId: actor.operatorUserId,
+        actorType: auditActor.actorType,
+        actorId: auditActor.actorId,
         tenantId: actor.tenantId,
         applicationId,
         ip: actor.ip,
         userAgent: actor.userAgent,
-        metadata: { endUserId, reason, sessionsRevoked: revoked.count, via: actor.via },
+        metadata: {
+          endUserId,
+          reason,
+          sessionsRevoked: revoked.count,
+          via: actor.via,
+          ...(actor.via === 'secret_key' && { apiKeyId: actor.apiKeyId }),
+        },
       });
       const supportDeliveryIds = await closeOpenCaseIn(tx, {
         applicationId,
         endUserId,
         cause: 'banned',
-        actor: operatorSupportActor(actor),
+        actor: auditActor,
       });
       return {
         row: updated,
@@ -286,9 +317,10 @@ export const endUserBansService = {
   async unban(args: {
     applicationId: string;
     endUserId: string;
-    actor: BanActor;
+    actor: BanActor | ServerBanActor;
   }): Promise<{ state: BanState; wasBanned: boolean }> {
     const { applicationId, endUserId, actor } = args;
+    const auditActor = auditActorOf(actor);
     const result = await prisma.$transaction(async (tx) => {
       const current = await lockLiveEndUser(tx, applicationId, endUserId);
       if (current.banned_at === null) return { wasBanned: false, deliveryIds: [] as string[] };
@@ -303,8 +335,8 @@ export const endUserBansService = {
       });
       await recordSecurityEventIn(tx, {
         type: 'end_user.unbanned',
-        actorType: 'operator',
-        actorId: actor.operatorUserId,
+        actorType: auditActor.actorType,
+        actorId: auditActor.actorId,
         tenantId: actor.tenantId,
         applicationId,
         ip: actor.ip,
@@ -312,6 +344,7 @@ export const endUserBansService = {
         metadata: {
           endUserId,
           via: actor.via,
+          ...(actor.via === 'secret_key' && { apiKeyId: actor.apiKeyId }),
           bannedAt: current.banned_at.toISOString(),
           bannedBy: current.banned_by,
         },

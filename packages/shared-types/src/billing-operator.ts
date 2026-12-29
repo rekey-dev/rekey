@@ -174,6 +174,9 @@ export const CreatePlanRequestSchema = z.object({
   licenseKind: z.enum(['PERPETUAL', 'TIMED', 'SEATS']).optional(),
   licenseSeatsAllowed: z.number().int().positive().optional(),
   licenseDurationDays: z.number().int().positive().optional(),
+  licenseUpdateDays: z.number().int().positive().optional(),
+  /** LICENSE plans only, 1 to 365: days one machine may run the app free, with no account. */
+  licenseTrialDays: z.number().int().min(1).max(365).optional(),
   meterSlug: z.string().min(1).max(40).optional(),
   creditsAmount: z.number().int().positive().optional(),
   /** SUBSCRIPTION plans only, 1 to 365. */

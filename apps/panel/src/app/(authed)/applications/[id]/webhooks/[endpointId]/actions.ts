@@ -30,6 +30,43 @@ async function failedDeliveryIds(
   return { ids: items.map((d) => d.id), capped: page.hasMore };
 }
 
+/**
+ * Change where an endpoint sends and which events it gets. The signing secret
+ * and the delivery history stay, which deleting and adding again would lose.
+ */
+export async function updateEndpoint(
+  applicationId: string,
+  endpointId: string,
+  view: string,
+  formData: FormData,
+): Promise<void> {
+  const url = String(formData.get('url') ?? '').trim();
+  const picked = formData.getAll('events').map(String).filter(Boolean);
+  const events = formData.get('wildcard') ? ['*'] : picked;
+  if (!url || events.length === 0) {
+    redirect(landing(applicationId, endpointId, view, { editError: 'missing', ...(url && { editUrl: url }) }));
+  }
+  try {
+    await api({ method: 'PATCH', path: endpointPath(applicationId, endpointId), body: { url, events } });
+  } catch (err) {
+    if (err instanceof PanelApiError) {
+      redirect(landing(applicationId, endpointId, view, { editError: err.code, editUrl: url }));
+    }
+    throw err;
+  }
+  redirect(landing(applicationId, endpointId, view, { edited: '1' }));
+}
+
+export async function sendTestEvent(applicationId: string, endpointId: string, view: string): Promise<void> {
+  try {
+    await api({ method: 'POST', path: `${endpointPath(applicationId, endpointId)}/test` });
+  } catch (err) {
+    if (err instanceof PanelApiError) redirect(landing(applicationId, endpointId, view, { testError: err.code }));
+    throw err;
+  }
+  redirect(landing(applicationId, endpointId, view, { tested: '1' }));
+}
+
 export async function retryDelivery(
   applicationId: string,
   endpointId: string,

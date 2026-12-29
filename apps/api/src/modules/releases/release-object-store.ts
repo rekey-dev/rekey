@@ -40,19 +40,23 @@ export function __setStoreRequestTimeoutForTests(ms: number | undefined): void {
   requestTimeoutMs = ms ?? 30_000;
 }
 
-async function send(action: string, objectUrl: string, store: ObjectStore, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
-  // Security: a tenant's host could name this deployment's own network, so the request goes only to a
-  // public address the name resolved to. The managed endpoint is the owner's setting and is often a
-  // private-network store, so it is not held to that.
-  const pinned = store.tenantChosen ? pinnedFetchInit(await assertSafeUrlResolved(objectUrl)) : {};
-  const { accessKeyId, secretAccessKey, region } = store;
-  const request = await new AwsClient({ accessKeyId, secretAccessKey, region, service: 's3' }).sign(objectUrl, init);
+/** Security: a tenant's host could name this deployment's own network, so its request goes only to a
+ * public address the name resolved to. The managed endpoint is the owner's setting and is often a
+ * private-network store, so it is not held to that. */
+async function reach(action: string, url: string, request: Request, store: ObjectStore, signal?: AbortSignal): Promise<Response> {
+  const pinned = store.tenantChosen ? pinnedFetchInit(await assertSafeUrlResolved(url)) : {};
   try {
     // A redirect could lead anywhere, and no S3 call needs one.
     return await fetch(request, { ...pinned, redirect: 'error', signal: signal ?? AbortSignal.timeout(requestTimeoutMs) });
   } catch {
     throw new ObjectStoreUnreachable(action);
   }
+}
+
+async function send(action: string, objectUrl: string, store: ObjectStore, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
+  const { accessKeyId, secretAccessKey, region } = store;
+  const request = await new AwsClient({ accessKeyId, secretAccessKey, region, service: 's3' }).sign(objectUrl, init);
+  return reach(action, objectUrl, request, store, signal);
 }
 
 async function refusal(action: string, res: Response): Promise<ObjectStoreRefusal> {
@@ -133,6 +137,88 @@ export async function deleteObject(objectUrl: string, store: ObjectStore): Promi
 export async function putObject(objectUrl: string, body: string, headers: Record<string, string>, store: ObjectStore): Promise<void> {
   const res = await send('store the object', objectUrl, store, { method: 'PUT', body, headers });
   if (!res.ok) throw await refusal('store the object', res);
+  await res.body?.cancel().catch(() => undefined);
+}
+
+const listed = (header: string | null, value: string): boolean =>
+  (header ?? '').split(',').some((item) => item.trim() === '*' || item.trim().toLowerCase() === value.toLowerCase());
+
+/**
+ * Ask the bucket what a browser on `origin` asks before it uploads there.
+ *
+ * @example
+ * await allowsUploadsFrom('https://bucket.s3.eu-west-1.amazonaws.com', 'https://panel.example.com', store); // false
+ */
+export async function allowsUploadsFrom(bucketUrl: string, origin: string, store: ObjectStore): Promise<boolean> {
+  const url = `${bucketUrl}/upload-check`;
+  const request = new Request(url, {
+    method: 'OPTIONS',
+    headers: { origin, 'access-control-request-method': 'PUT', 'access-control-request-headers': 'content-type' },
+  });
+  const res = await reach('say who may upload to it', url, request, store);
+  await res.body?.cancel().catch(() => undefined);
+  return (
+    res.ok &&
+    listed(res.headers.get('access-control-allow-origin'), origin) &&
+    listed(res.headers.get('access-control-allow-methods'), 'PUT') &&
+    listed(res.headers.get('access-control-allow-headers'), 'content-type')
+  );
+}
+
+/** S3 keeps at most 64 KB of CORS rules; more than this is not a CORS configuration. */
+const CORS_CONFIGURATION_MAX_BYTES = 128 * 1024;
+
+/** The bucket's CORS configuration, or null when it has none. */
+async function readBucketCors(corsUrl: string, store: ObjectStore): Promise<string | null> {
+  const action = 'show its CORS rules';
+  const res = await send(action, corsUrl, store);
+  if (res.status === 404) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!res.ok || !res.body) throw await refusal(action, res);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => {
+      throw new ObjectStoreUnreachable(action);
+    });
+    if (done) break;
+    size += value.byteLength;
+    if (size > CORS_CONFIGURATION_MAX_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new ObjectStoreRefusal(action, res.status);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * Let browsers on `origin` PUT objects into the bucket. Rules already there are
+ * kept: a bucket whose rules cannot be read is refused, never overwritten.
+ *
+ * @example
+ * await addBucketCorsRule('https://bucket.s3.eu-west-1.amazonaws.com', 'https://panel.example.com', store);
+ */
+export async function addBucketCorsRule(bucketUrl: string, origin: string, store: ObjectStore): Promise<void> {
+  const action = 'set the bucket CORS rule';
+  const corsUrl = `${bucketUrl}/?cors`;
+  const current = (await readBucketCors(corsUrl, store)) ?? '';
+  const kept = /<CORSRule>[\s\S]*<\/CORSRule>/.exec(current)?.[0] ?? '';
+  // Rules written in a form this does not read would be lost by the PUT below.
+  if (kept === '' && current.includes('CORSRule')) throw new ObjectStoreRefusal(action, 200);
+  // A new rule takes a while to apply, and the bucket keeps refusing until then. Adding it again would pile up copies.
+  const wanted = [`<AllowedOrigin>${origin}</AllowedOrigin>`, '<AllowedMethod>PUT</AllowedMethod>', '<AllowedHeader>*</AllowedHeader>'];
+  if (kept.split('</CORSRule>').some((rule) => wanted.every((part) => rule.includes(part)))) return;
+  const body =
+    `<CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${kept}<CORSRule>` +
+    wanted.join('') +
+    '<MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>';
+  const headers = { 'Content-Type': 'application/xml', 'Content-MD5': createHash('md5').update(body).digest('base64') };
+  const res = await send(action, corsUrl, store, { method: 'PUT', body, headers });
+  if (!res.ok) throw await refusal(action, res);
   await res.body?.cancel().catch(() => undefined);
 }
 

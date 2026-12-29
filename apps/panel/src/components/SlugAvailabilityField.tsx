@@ -328,7 +328,7 @@ function SlugStatus({
       );
     case 'available':
       return (
-        <span id={STATUS_ID} role="status" aria-live="polite" className={`${common} text-green-600 dark:text-green-400`}>
+        <span id={STATUS_ID} role="status" aria-live="polite" className={`${common} text-green-700 dark:text-green-400`}>
           <Icon name="check" size={14} className="inline align-[-2px]" /> {folded ? 'Available' : <><code className="font-mono">{value}</code> is available</>}
         </span>
       );

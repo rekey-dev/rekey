@@ -22,7 +22,7 @@ export function SocialSignInButtons({
       {providers.map((provider) => (
         <form key={provider.id} action={startSocialSignInAction.bind(null, slug, provider.id)}>
           {returnTo && <input type="hidden" name="return" value={returnTo} />}
-          <SubmitButton pendingLabel={`Opening ${provider.name}…`} variant="secondary" className="w-full">
+          <SubmitButton pendingLabel={`Opening ${provider.name}…`} variant={provider.id === 'apple' ? 'monochrome' : 'secondary'} className="w-full">
             Continue with {provider.name}
           </SubmitButton>
         </form>

@@ -8,6 +8,7 @@
  * not compile.
  */
 
+import { durationText } from './coupon-form';
 import type { BillingEventType, BillingLogEntry } from '@rekey.dev/shared-types';
 import { UNAVAILABLE_CURRENCY, type UnavailableCurrencyRule } from './billing-config';
 import { formatDateTime } from './date';
@@ -98,6 +99,16 @@ export const EVENT_COPY = {
   'subscription.canceled': {
     title: 'Subscription cancelled',
     description: 'A subscription was cancelled, now or at the end of its period.',
+    group: 'money',
+  },
+  'subscription.resumed': {
+    title: 'Cancellation withdrawn',
+    description: 'A cancellation scheduled for the end of the period was withdrawn, so the subscription renews.',
+    group: 'money',
+  },
+  'subscription.plan_changed': {
+    title: 'Plan changed',
+    description: 'A running subscription moved to another plan, by the customer or at the payment provider.',
     group: 'money',
   },
   'subscription.granted': {
@@ -225,6 +236,9 @@ const NOT_APPLIED_REASON: Record<string, string> = {
   price_not_on_plan: 'it paid for something at the provider other than this plan',
   no_subscription: 'no subscription could be found for it',
   duplicate_completion: 'the checkout had already been completed',
+  guest_email_missing: 'the buyer had no account and the payment provider gave no email address for them',
+  guest_customer_banned: 'it was paid without signing in, by the email address of a banned customer',
+  guest_account_refused: 'it was paid without signing in, and no account could hold the purchase',
 };
 
 const NOT_RECORDED_REASON: Record<string, string> = {
@@ -249,7 +263,7 @@ const FINDING_WORDS: Record<string, string> = {
 
 const REFUND_KEPT_REASON: Record<string, string> = {
   partial_refund: 'the refund was partial. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
-  dispute: 'it was a dispute or chargeback. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
+  dispute: 'it was a partial dispute or a reversal that can still be overturned. Cancel the plan, revoke a licence or adjust credits by hand if they should go',
   recurring_plan: "the plan renews. Cancel it from the customer's page if it should end",
   other_payment: 'another payment or a grant still pays for the plan',
   already_ended: 'what it bought had already ended',
@@ -324,6 +338,10 @@ export function eventSentence(entry: BillingLogEntry): string {
       return `Subscription to ${entry.data.planSlug} started${entry.data.trial ? ' in a trial' : ''}`;
     case 'subscription.canceled':
       return `Subscription to ${entry.data.planSlug} cancelled${entry.data.atPeriodEnd ? ' at the end of its period' : ''}`;
+    case 'subscription.resumed':
+      return `Cancellation of ${entry.data.planSlug} withdrawn; it renews as before`;
+    case 'subscription.plan_changed':
+      return `Subscription moved from ${entry.data.fromPlanSlug} to ${entry.data.toPlanSlug}`;
     case 'subscription.granted':
       return `Subscription to ${entry.data.planSlug} granted`;
     case 'subscription.imported':
@@ -410,6 +428,9 @@ interface TermsLike {
   amounts: ReadonlyArray<{ currency: string; amountOff: number }>;
   currencies: readonly string[];
   planSlugs: readonly string[];
+  /** Absent on a coupon for the first payment only. */
+  duration?: 'once' | 'repeating' | 'forever' | undefined;
+  durationMonths?: number | null | undefined;
   /** The three below are absent on entries written before they were logged. */
   endsAt?: string | null | undefined;
   maxRedemptions?: number | null | undefined;
@@ -439,8 +460,9 @@ function terms(label: string, value: TermsLike): EventField[] {
       ? `${value.basisPoints / 100}% off`
       : value.amounts.map((amount) => eventMoney(amount.amountOff, amount.currency)).join(', ') || 'no amount';
   const where = value.basisPoints === null ? '' : value.currencies.length === 0 ? ', any currency' : `, in ${value.currencies.join(', ')}`;
+  const lasting = durationText({ duration: value.duration ?? 'once', durationMonths: value.durationMonths ?? null });
   const plans = value.planSlugs.length === 0 ? 'every plan' : value.planSlugs.join(', ');
-  return [{ label, value: `${discount}${where}; ${plans}; ${value.active ? 'active' : 'inactive'}${termLimits(value)}` }];
+  return [{ label, value: `${discount}${lasting === null ? '' : ` ${lasting}`}${where}; ${plans}; ${value.active ? 'active' : 'inactive'}${termLimits(value)}` }];
 }
 
 function countries(list: readonly string[]): string {
@@ -555,6 +577,16 @@ export function eventFields(entry: BillingLogEntry): EventField[] {
         ...field('Plan', entry.data.planSlug),
         ...field('When', entry.data.atPeriodEnd ? 'At the end of the period' : 'Immediately'),
         ...field('Cancelled by', entry.data.cause.replace('_', ' ')),
+      ];
+    case 'subscription.resumed':
+      return [...field('Plan', entry.data.planSlug)];
+    case 'subscription.plan_changed':
+      return [
+        ...field('From plan', entry.data.fromPlanSlug),
+        ...field('To plan', entry.data.toPlanSlug),
+        ...field('Before', entry.data.before === null ? 'no price' : price(entry.data.before)),
+        ...field('After', price(entry.data.after)),
+        ...field('Changed by', entry.data.cause === 'end_user' ? 'the customer' : 'the payment provider'),
       ];
     case 'subscription.granted':
       return [...field('Plan', entry.data.planSlug), ...field('Price', entry.data.price === null ? 'none recorded' : price(entry.data.price))];

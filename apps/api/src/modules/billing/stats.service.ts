@@ -197,8 +197,9 @@ export const billingStatsService = {
       db.subscription.count({
         where: { applicationId, status: 'CANCELED', canceledAt: { gte: since30d } },
       }),
+      // A checkout nobody finished leaves a PENDING row; it is not a new subscription.
       db.subscription.count({
-        where: { applicationId, createdAt: { gte: since30d } },
+        where: { applicationId, createdAt: { gte: since30d }, status: { not: 'PENDING' } },
       }),
       db.$queryRaw<Array<{ currency: string; gross: bigint; refunded: bigint; payments: bigint }>>(Prisma.sql`
         SELECT upper("currency") AS currency,

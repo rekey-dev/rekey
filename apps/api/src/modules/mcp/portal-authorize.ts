@@ -53,7 +53,7 @@ export function authorizationRequestUnknown(): RekeyError {
 }
 
 /**
- * A hosted-portal session asked to approve a client on an Application that
+ * A hosted-portal or website session asked to approve a client on an Application that
  * binds sign-in to a device. `details` carries the client's own name and
  * nothing else, so the portal can say whom it is sending back.
  */
@@ -62,11 +62,11 @@ export function authorizationNeedsDeviceSession(clientName: string | null): Reke
     statusCode: 403,
     code: 'AUTHORIZATION_NEEDS_DEVICE_SESSION',
     message:
-      'This Application binds sign-in to a device, so another app cannot be approved from its hosted portal.',
+      'This Application binds sign-in to a device, so another app cannot be approved from its hosted portal or website.',
     fix:
       'End user: sign in from the application itself. Operator: authorization for an Application that binds ' +
-      'sign-in to a device needs your own page, set as authConfig.hostedAuthorizeUrl and backed by your ' +
-      'server; see docs/oidc-provider.md.',
+      'sign-in to a device needs your own page, set as authConfig.hostedAuthorizeUrl, whose users signed in ' +
+      'with a `device`. A website session signed in without one is refused too; see docs/oidc-provider.md.',
     details: { client_name: clientName },
   });
 }

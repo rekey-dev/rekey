@@ -70,7 +70,7 @@ Sign-up asks for no proof of the address, so anyone can register a password for 
 
 When that happens Rekey records the security event `auth.unverified_account_claimed` and sends a `user.updated` webhook with `changed: ["emailVerified", "credentials"]`. When a password, passkey, linked provider or licence key was removed, it also mails the address the `account_claimed` notice ("your earlier sign-in details were removed, set a new password"). A reset always sends `password_changed`, and the notice as well when it removed more than the password.
 
-**Licence keys.** A licence key is shown once, to whoever was signed in when it was issued, and it activates devices by itself. On a claim, each personal licence of the account gets a new key that nobody is shown and its activations are removed, so a key the first registrant saw stops working. The licence, its plan and its seats stay with the account, and `user.updated` lists `licenseKeys` in `changed`: issue the user a fresh key when you see it. Licences pooled to an organization keep their keys, because other members use them.
+**Licence keys.** A licence key is shown once, to whoever was signed in when it was issued, and it activates devices by itself. On a claim, each personal licence of the account gets a new key that nobody is shown and its activations are removed, so a key the first registrant saw stops working. An account that has a successful payment keeps its keys and activations: the key was mailed to the address, and the usual case is a buyer who never confirmed and later resets a password. The licence, its plan and its seats stay with the account, and `user.updated` lists `licenseKeys` in `changed`: issue the user a fresh key when you see it. Licences pooled to an organization keep their keys, because other members use them.
 
 **In-flight sign-ins.** The claim holds the account while it revokes. A password sign-in, refresh or other sign-in that verified just before it gets no session: 401 `INVALID_CREDENTIALS`, `REFRESH_TOKEN_REVOKED` or `CREDENTIAL_SUPERSEDED`. The same holds across a password change, a reset and sign-out everywhere. If what the account holds should be reviewed when its sign-in details change hands, that webhook is the moment.
 
@@ -130,13 +130,52 @@ With verification off, sign-up hands out a live session, which no refusal can im
 
 Email is normalised to lowercase before storage. Email is unique per Application — the same address can exist in multiple Applications as separate users.
 
+#### Signing up with a team invitation
+
+Someone invited to an organization may have no account yet. Send the token from their invitation email with the sign-up:
+
+```json
+POST /api/v1/auth/sign-up
+{ "email": "sam@example.com", "password": "…", "invitationToken": "<token from the link>" }
+```
+
+While the invitation is pending and names the same address:
+
+- the account is created even when `signupMode` is `invite_only` or `secret_only`, for this one sign-up. The [email rules](#sign-up-email-rules) still apply;
+- the person joins the organization in the same step, so the invitation cannot be used again;
+- the address is marked verified, **if the token is the one from the email**. The API also returns a token to whoever created the invitation. That copy opens sign-up and joins the organization too, but it does not show that the person signing up reads the mailbox, so the address stays unverified and gets the usual verification email.
+
+Any other token (unknown, expired, revoked, used, or for another address) is ignored. The answer is then the same as without one: `SIGNUP_DISABLED` where sign-up is closed, an ordinary account where it is open. Someone who already has an account signs in and accepts the invitation instead.
+
+Only password sign-up takes an invitation. A product with the password method off and sign-up closed has to create the customer first.
+
 ### `POST /api/v1/auth/sign-in`
 
 Authenticates an existing EndUser. Same response shape as sign-up, with `isNewUser: false`. Errors: `INVALID_CREDENTIALS` (401) for any auth failure (wrong email *or* wrong password *or* user signed up via OAuth). One code on purpose, so it never discloses which.
 
+### Sign in with an emailed code
+
+A six-digit code does what a magic link does for someone who reads their mail on another device, or signs in from an app a link cannot open. It is on whenever the `magic_link` method is.
+
+```json
+POST /api/v1/auth/email-code/start    { "email": "sam@example.com" }
+POST /api/v1/auth/email-code/verify   { "email": "sam@example.com", "code": "048213" }
+```
+
+`start` emails the code and answers `{ "emailSent": true, "expiresInSeconds": 600 }`. With a publishable key that body never changes, so it does not say whether the address has an account. With a secret key `emailSent` is the real outcome: do not show it to the person. The code itself is never in a response, with either key, so a product that cannot send email cannot use this.
+
+`verify` answers like `/auth/sign-in`: a session, or `mfaRequired: true` with a challenge for an account that has two-factor. It proves the mailbox, so it verifies the address and [takes an unverified account](#an-unverified-account-belongs-to-whoever-proves-the-mailbox) exactly as a magic link does, and creates the account for a new address when the sign-up mode allows. It accepts the optional `device` and `client` objects.
+
+- A code works once, for 10 minutes. Five wrong tries end it, and asking for a new code ends the old one.
+- Wrong, expired, used, replaced and never sent all answer 401 `SIGN_IN_CODE_INVALID`.
+- Only a hash of the code is stored, and it is never written to the email log.
+- Codes count towards [how much auth email one address can be sent](#how-much-auth-email-one-address-can-be-sent).
+
+The Node SDK has `rekey.auth.startEmailCode` and `rekey.auth.verifyEmailCode`. The hosted portal offers "Email me a code instead" next to its sign-in link.
+
 ### Saying what the client is
 
-Every route that starts a session (sign-up, sign-in, MFA verify, magic-link verify, passkey complete, OAuth callback) accepts an optional `client` object:
+Every route that starts a session (sign-up, sign-in, MFA verify, magic-link verify, emailed-code verify, passkey complete, OAuth callback) accepts an optional `client` object:
 
 ```json
 { "email": "…", "password": "…", "client": { "platform": "ios", "appVersion": "4.2.0" } }
@@ -155,6 +194,8 @@ Every second-factor credential works once:
 - **A backup code is consumed** on success, and concurrent requests carrying the same backup code cannot both succeed. Presenting a spent backup code again at sign-in verify answers 401 `MFA_BACKUP_CODE_USED` so the user knows to pick another one; it still counts toward the lockout. Re-enrolling issues new codes and forgets the spent ones. This is end-user sign-in only: operator sign-in still answers `MFA_CODE_INVALID` for a spent backup code.
 
 The records behind this live in Redis (spent challenge tokens until they expire, the last accepted TOTP step for 120 seconds, which covers the 90-second window plus 30 seconds of clock skew between replicas). Like the lockout counters, they fail closed: if Redis is unreachable, MFA verification answers 503 `DEPENDENCY_UNAVAILABLE` rather than accepting a code it cannot record.
+
+**A user who lost their authenticator and their backup codes** cannot get past this challenge, and cannot turn two-factor off themselves, because that takes a code too. A workspace OWNER or ADMIN removes it for them: `POST /api/v1/tenant/applications/:id/end-users/:euid/mfa/remove` `{ "reason": "…" }`, or **Remove two-step sign-in** on the customer's Security tab in the panel. It deletes the authenticator and its backup codes, fires `mfa.disabled`, and records `end_user.mfa_removed_by_operator` with the operator and the reason. It answers `{ removed: false }` when there was nothing to remove. `GET /api/v1/tenant/applications/:id/end-users/:euid` reports the authenticator as `mfa` (`{ enrolled, enrolledAt }`, or null). Passkeys and sessions are left alone, and where the Application requires two-factor the next sign-in sets up a new authenticator. No support level can be given this action: someone who stole a password asks for exactly this, so confirm who is asking first.
 
 ### `GET /api/v1/users/me/`
 
@@ -216,6 +257,19 @@ claim's name, stays freely writable and is never emitted as a claim. See
 
 SDK: `rekey.auth.updateCurrentUser(accessToken, { metadata })`.
 
+## Passkeys
+
+Passkeys are off until you say which domain they belong to. In the panel: your product, Sign-in methods, Verification & sessions, More options, **Passkeys**. Or with the API:
+
+```
+PATCH /api/v1/tenant/applications/:id/auth-config
+{ "webauthn": { "rpId": "example.com", "rpOrigins": ["https://app.example.com"] } }
+```
+
+`rpId` is a bare domain. A passkey made for `example.com` also works on its subdomains. `rpOrigins` lists each page customers sign in from, up to ten; every one must be on `rpId` or a subdomain of it, and https unless it is `localhost`. Anything else is refused with `VALIDATION_ERROR` when you save. `"webauthn": null` turns passkeys off; the ones customers registered stay stored and work again when the same `rpId` is set.
+
+A signed-in customer adds a passkey with `POST /api/v1/auth/passkey/register/start` and `/complete`, and signs in with `POST /api/v1/auth/passkey/authenticate/start` and `/complete`. `@rekey.dev/react` wraps the sign-in pair (`startPasskeyAuthentication` and its completion); `<UserProfile>` lets a signed-in customer add and remove passkeys (list `passkeys` in its `sections`). Until a domain is set, those routes answer 400 `WEBAUTHN_NOT_CONFIGURED`.
+
 ## OAuth sign-in and the redirect URI
 
 The redirect URI is the single most misconfigured value in Rekey, and it fails
@@ -239,13 +293,82 @@ Step 3 is the one that surprises people. Pointing the redirect URI at
 `api.rekey.dev`, or at a Rekey-hosted page, breaks the flow, because Rekey is
 not what the provider is redirecting to.
 
-The one exception is the hosted portal ([portal.md](portal.md)). It runs the
-same four steps for its own sign-in page, passing `redirectUri` to both `start`
-and `callback` in place of the configured one. The API takes nothing there but
-this Application's portal page, `<PUBLIC_PORTAL_URL>/<slug>/oauth/callback`
-(or `/oauth/callback` on its verified custom domain), and answers anything
-else with `OAUTH_REDIRECT_URI_NOT_ALLOWED`. Your own app leaves `redirectUri`
-out and nothing changes for it.
+A sign-in uses the redirect URI configured for the provider. To return
+somewhere else, name the address in `redirectUri`, on `start` and again on
+`callback`. Rekey accepts two kinds and answers anything else with
+`OAUTH_REDIRECT_URI_NOT_ALLOWED`: one of the provider's additional redirect
+URIs, described next, or this Application's hosted portal page.
+
+### More than one redirect URI: a website and a desktop app
+
+One Application often has two apps, such as a website and a desktop app, and
+each needs its own redirect URI at Google. Keep the website's address as the
+provider's redirect URI and list the others under **Additional redirect URIs**
+(Panel → your product → Settings → Sign-in providers), or send them with the
+provider's config:
+
+```json
+PUT /api/v1/tenant/applications/:id/oauth-config/google
+{
+  "clientId": "…",
+  "clientSecret": "…",
+  "redirectUri": "https://example.com/api/auth/oauth/google/callback",
+  "additionalRedirectUris": ["http://127.0.0.1:47613/oauth/callback"]
+}
+```
+
+- Works for every provider: Google, GitHub, Microsoft, Discord, GitLab, Slack,
+  Apple and generic OIDC. Apple itself accepts only `https` addresses on a
+  domain name, so it cannot return to `127.0.0.1` or `localhost`.
+- Up to 20, `https` only. A desktop app may use `http` on `127.0.0.1`, `[::1]`
+  or `localhost`.
+- Compared exactly, port and trailing slash included. Register each one in the
+  provider's console too. A GitHub OAuth App holds a single callback URL; a
+  GitHub App holds several.
+- A save that leaves `additionalRedirectUris` out keeps the stored list. An
+  empty list removes them all.
+- Account linking (`link/start` and `link/complete`) follows the same rules.
+
+**A sign-in that returns to the user's computer needs PKCE.** Any program on
+that computer could be listening on the port, so the code alone must not be
+enough to sign in. The app creates a random `codeVerifier`, sends its SHA-256
+hash when the flow starts, and sends the verifier itself with the code. Without
+them Rekey answers `OAUTH_PKCE_REQUIRED`. PKCE is accepted, and optional, with
+an `https` redirect URI.
+
+<!-- snippet: no-check a fragment: the client, and `code` read from the loopback request -->
+```ts
+import { createHash, randomBytes } from 'node:crypto';
+
+const redirectUri = 'http://127.0.0.1:47613/oauth/callback';
+const state = randomBytes(16).toString('base64url');
+const codeVerifier = randomBytes(32).toString('base64url');
+const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+
+// 1. Listen on 127.0.0.1:47613, then open the browser at the provider.
+const { authorizationUrl } = await rekey.auth.startOAuth('google', state, { redirectUri, codeChallenge });
+
+// 2. The browser comes back to the listener. Check `state`, then exchange the code.
+const outcome = await rekey.auth.completeOAuth('google', code, {
+  redirectUri,
+  codeVerifier,
+  device: { fingerprint, label: 'Work laptop' },
+});
+```
+
+The verifier must be created and kept in the desktop app. If the app calls
+Rekey through your own server, the server passes the challenge and the verifier
+on and creates neither. With generic OIDC, the issuer has to advertise S256 in
+its discovery document; otherwise `start` answers `OAUTH_PKCE_UNSUPPORTED`.
+
+If the Application also limits devices, the website signs in without one. See
+[devices.md](devices.md#a-website-next-to-a-desktop-app) for the whole setup.
+
+### The hosted portal
+
+The hosted portal ([portal.md](portal.md)) runs the same four steps for its own
+sign-in page, `<PUBLIC_PORTAL_URL>/<slug>/oauth/callback` (or `/oauth/callback`
+on its verified custom domain).
 
 Offering a provider in the portal is opt-in, per provider, because it only
 works once the provider's console lists the portal page too. Register
@@ -259,6 +382,64 @@ the provider's entry in `oauthConfig` and starts off. Until it is on, the
 portal shows no button for the provider and the API refuses the portal page
 with `OAUTH_PROVIDER_NOT_IN_PORTAL`. `GET /api/v1/auth/oauth/providers`
 reports it per provider as `hostedPortal`.
+
+### Apple
+
+Sign in with Apple needs a paid Apple Developer account, and differs from the
+other providers in two ways: you give Rekey a private key instead of a client
+secret, and Apple sends the code back as a form `POST`.
+
+In [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources):
+
+1. **App ID.** Under Identifiers, open or create an App ID and turn on **Sign in
+   with Apple**.
+2. **Services ID.** Create a Services ID, such as `com.example.signin`. Turn on
+   Sign in with Apple, choose **Configure**, pick the App ID as the primary one,
+   and add your domain and your **return URL**. The return URL is the redirect
+   URI you save in Rekey, character for character. To offer Apple in the hosted
+   portal, add the portal's domain and the exact page the panel shows too.
+3. **Key.** Under Keys, create a key with Sign in with Apple turned on, tied to
+   the same App ID. Download the `.p8` file, which Apple lets you do once, and
+   note the **Key ID**.
+4. **Team ID.** It is under Membership details in your account.
+
+Then fill in Apple under Panel → your product → Settings → Sign-in providers,
+or send it to the API. `clientId` is the Services ID, not the App ID, and
+`clientSecret` is the whole `.p8` file. It is stored encrypted and never
+returned:
+
+```json
+PUT /api/v1/tenant/applications/:id/oauth-config/apple
+{
+  "clientId": "com.example.signin",
+  "teamId": "A1B2C3D4E5",
+  "keyId": "F6G7H8J9K0",
+  "clientSecret": "-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----",
+  "redirectUri": "https://example.com/api/auth/oauth/apple/callback"
+}
+```
+
+Rekey signs the short-lived client secret Apple asks for with that key at each
+sign-in, so there is no secret to renew every six months. Values that cannot
+work are refused with `OAUTH_APPLE_CONFIG_INVALID`.
+
+**Your redirect route must accept `POST`.** Apple posts `code` and `state` as
+form fields (`response_mode=form_post`), which it requires when a sign-in asks
+for the email address. Browsers leave `SameSite=Lax` cookies out of that
+request, so a `state` cookie is missing when it arrives. Answer the `POST` with
+a 303 redirect to the same address with `code` and `state` in the query, and
+check `state` there as for any other provider. The hosted portal does this, and
+so does `createRekeyAuthHandler()` in `@rekey.dev/nextjs` and `@rekey.dev/astro`.
+
+- An account is recognised by Apple's subject for it. Someone who chose **Hide
+  My Email** has an address ending in `@privaterelay.appleid.com`, which Rekey
+  keeps as it is. To reach it, register your sending domain with Apple under
+  Services → Sign in with Apple for Email Communication.
+- An address Apple verified links to the account that already holds it, by the
+  same rule as every other provider.
+- PKCE: `codeChallenge` is sent to Apple as the `nonce`, and Rekey checks it in
+  the signed token against your `codeVerifier`.
+- The name Apple posts on the first sign-in is not signed, so Rekey ignores it.
 
 ### Which buttons to show
 
@@ -305,8 +486,9 @@ It is compared byte for byte, so a trailing slash, a missing `www.`, or `http`
 where you registered `https` is a hard failure:
 
 1. the provider's console (Google Cloud, Discord Developer Portal, ...);
-2. `redirectUri` on the provider's entry in the Application's OAuth config
-   (Panel → your product → Settings → Sign-in providers);
+2. `redirectUri` or `additionalRedirectUris` on the provider's entry in the
+   Application's OAuth config (Panel → your product → Settings → Sign-in
+   providers);
 3. a route your app actually serves.
 
 ### The shape rekey.dev itself uses
@@ -445,6 +627,11 @@ the code the page delivers. Do this instead:
    too: the handoff endpoints never receive it, so a page reached directly is
    the only place it is checked. Anything but `code` redirects to the
    confirmed URI with `error=unsupported_response_type`.
+   If the request has a `resource` (the client is asking for a token for one
+   of your own MCP servers, see [mcp.md](./mcp.md)), send it to `/preview` and
+   `/grant` unchanged. The preview's `resource` then names the server; show its
+   name and host in place of the account wording, since the token will work
+   there and nowhere else.
 2. Submit Allow and Deny as a `POST` from your own origin, with CSRF protection
    (a Next.js Server Action has an Origin check built in). Treat the posted
    fields as a fresh request: they are the client's own parameters handed back.
@@ -709,11 +896,13 @@ For an account that joined by emailed link or a social provider and has no passw
 ### Change email address (authenticated)
 
 ```
-POST /api/v1/users/me/email            { newEmail, confirmUrl? }   → 202 { sent: true }
+POST /api/v1/users/me/email            { newEmail, confirmUrl?, password? | code? | emailCode? }   → 202 { sent: true }
 POST /api/v1/auth/email-change/confirm { token, password? }        → 200 { ok: true, email }
 ```
 
-The request mails a link to the new address and a notice naming it to the current one. Nothing changes until the link's `token` is confirmed, with the same account's `X-Rekey-User-Token` or, where nobody is signed in, its current `password`. The link is an email-verification token for the new address, valid for an hour.
+A browser (publishable key) request must prove the account first: `password`, or `code` from the authenticator when MFA is enrolled. An account with neither sends `emailCode`, from `POST /api/v1/auth/email-code { purpose: "change_email" }`, which goes to its current verified address. Without one the answer is `STEP_UP_REQUIRED` or `EMAIL_CODE_REQUIRED` and nothing is mailed, so a stolen access token cannot move the account to an address its holder reads. A secret-key caller sends no proof: your server is the gate.
+
+The request then mails a link to the new address and a notice naming it to the current one. Nothing changes until the link's `token` is confirmed, with the same account's `X-Rekey-User-Token` or, where nobody is signed in, its current `password`. The link is an email-verification token for the new address, valid for an hour.
 
 - **The answer never says whether the new address has an account.** When it does, that address is mailed `email_change_address_taken` instead of a link, and the change cannot complete. A confirmation that finds the address taken since answers `EMAIL_ALREADY_EXISTS`: whoever holds the link reads that mailbox.
 - **The new address must pass the sign-up domain rules** (`signupRestrictions`), at the request and again at the confirmation.
@@ -744,16 +933,20 @@ Reset, magic-link and verification requests take an address from anyone holding 
 - `a+1@example.com` and `a+2@example.com` are one mailbox. For Gmail, dots in the local part and `googlemail.com` are ignored too.
 - **Counted:** password reset, magic link, verification (including the resend routes and the signed-in `POST /auth/send-verification`), welcome, the two sign-up notices, and operator-triggered resets and resends from the panel. Operator mail has its own count per mailbox: reset, sign-in link, invitation and the confirmation email, including the one sent at sign-up.
 - **Not counted:** security notices (`password_changed`, `mfa_enabled`, `account_claimed`, `email_change_requested`, `operator_account_claimed`, `operator_email_confirmed`).
-- **Also counted:** the emailed code (`account_code`), and the mail to the new address of an email change (`email_change_confirm` or `email_change_address_taken`).
+- **Also counted:** the emailed codes (`account_code`, and `signin_code` for signing in), and the mail to the new address of an email change (`email_change_confirm` or `email_change_address_taken`).
 - **Also counted:** a built-in template test send from the panel, to the address it is sent to.
-- **Over the limit, from a publishable key:** `/auth/forgot-password`, `/auth/magic-link/request` and `/auth/resend-verification` answer 200 with their usual constant body and send nothing. The allowance is spent before the address is looked up, so a known and an unknown address behave the same and the limit says nothing about whether an account exists.
+- **Over the limit, from a publishable key:** `/auth/forgot-password`, `/auth/magic-link/request`, `/auth/email-code/start` and `/auth/resend-verification` answer 200 with their usual constant body and send nothing. The allowance is spent before the address is looked up, so a known and an unknown address behave the same and the limit says nothing about whether an account exists.
 - **Over the limit, from a secret key, or on the signed-in resend:** 429 `AUTH_EMAIL_RECIPIENT_CAPPED` with `Retry-After`.
 - **A request that mails nobody gives its reservation back.** Asking for a reset for an address with no account, or a verification mail for an address that is already verified, sends nothing, so it does not use up the allowance of mail to that address: five such requests cannot stop a person's own sign-in mail. Those requests are counted on their own, to the same limits, and a secret key is answered 429 once that count is spent. A known and an unknown address are therefore refused after the same number of requests, and the 429 does not say which is which. The per-IP request limits on those routes still apply.
 - **Mail a request did not ask for by address** (the welcome and verification mails at sign-up) is skipped over the limit. The account is still created: sign-up answers 201.
-- **If Redis is unreachable** the three routes answer 503 `DEPENDENCY_UNAVAILABLE` rather than sending uncounted.
+- **If Redis is unreachable** these routes answer 503 `DEPENDENCY_UNAVAILABLE` rather than sending uncounted.
 - The first refusal for a mailbox in an hour records the security event `auth.email_recipient_capped`. It carries a hash of the address, never the address.
 
 Someone who spends another person's allowance leaves that person with five working links in their inbox: a newer link does not cancel an older one, and a link is not tied to the browser that asked for it.
+
+### Sending yourself a test email
+
+In the panel, **Settings → Email sending** has **Save and send me a test** beside Save, and **Send me a test** for the settings already saved. Both send the welcome email with sample details to the address you are signed in with, never to one you type, and show either that it was sent or the provider's own error. Behind them is `POST /api/v1/tenant/applications/:id/email-templates/:eventKey/test-send`, which needs your own address confirmed and counts against the limits above.
 
 ### What's still deliberately not here
 
@@ -775,9 +968,60 @@ browser can never enumerate accounts through them):
 
 Both return the same shape as `GET /users/me`, including the sign-in counters
 `lastSignedInAt`, `lastSignInVia` and `signInCount` (see
-[analytics.md](analytics.md)). For what that user is entitled
+[analytics.md](analytics.md)), plus `bannedAt`. For what that user is entitled
 to, `GET /api/v1/billing/entitlements/for-user?endUserId=` returns the same
 union as `/billing/entitlements` (SDK: `rekey.billing.getEntitlementsFor(id)`).
+
+## Managing users with a secret key
+
+Your backend can do to a user most of what an operator does in the panel. Every
+route takes a secret key and nothing else: a publishable key and a user token
+are refused. An id from another Application answers `404 END_USER_NOT_FOUND`.
+
+| Route | Scope | SDK |
+| --- | --- | --- |
+| `GET /api/v1/users` | `auth:read` | `rekey.users.list({ emailContains, banned, limit, offset })` |
+| `PATCH /api/v1/users/:id` | `auth:write` | `rekey.users.update(id, { role, metadata, emailVerified })` |
+| `POST /api/v1/users/:id/ban` | `users:manage` | `rekey.users.ban(id, { reason })` |
+| `POST /api/v1/users/:id/unban` | `users:manage` | `rekey.users.unban(id)` |
+| `POST /api/v1/users/:id/sessions/revoke` | `users:manage` | `rekey.users.revokeSessions(id)` |
+| `DELETE /api/v1/users/:id` | `users:manage` | `rekey.users.delete(id)` |
+| `DELETE /api/v1/users/:id?erasure=true` | `users:manage` | `rekey.users.delete(id, { erasure: true })` |
+
+```ts
+const { items } = await rekey.users.list({ emailContains: '@acme.com', limit: 100 });
+for (const user of items) {
+  await rekey.users.update(user.id, { role: 'editor', metadata: { crmId: 'c_123' } });
+}
+```
+
+- **List** answers `{ items, page }`, newest first, 50 at a time unless you send
+  `limit` (at most 100). `emailContains` matches part of the address and
+  `banned` is `true` or `false`. Erased users are left out. `?email=` stays the
+  exact lookup above: it answers one user, and takes no other parameter.
+- **Update** changes only the fields you send. `metadata` replaces the stored
+  object, and `null` clears it. The email and the password cannot be changed
+  here, and any field not in the table is refused. Profile answers have
+  [their own route](profile-fields.md). A change emits `user.updated` with
+  `via: "server"`.
+- **Ban** is the ban described under [Banning an end-user](#banning-an-end-user),
+  reason included. The answer never repeats the reason. `unban` lifts any ban,
+  an operator's too.
+- **Revoke sessions** signs the user out everywhere. They can sign in again at
+  once.
+- **Delete** cannot be undone and takes the user's payments, subscriptions and
+  licences with it. It cancels live subscriptions at the payment provider first,
+  and answers `502 PROVIDER_CANCEL_FAILED` and keeps the user if the provider
+  will not. For a data-subject request send `?erasure=true`, described under
+  [Data erasure](#data-erasure-right-to-be-forgotten).
+
+Bans, sign-outs, deletes and erasures are recorded in the security log with
+actor type `system`, `via: "secret_key"` and the key's id.
+
+`users:manage` is an elevated scope: the default `*` does not include it, so
+no key you already have can ban or delete anyone. Only a workspace OWNER,
+signed in to the panel, can create a key with it. Give it to the one service
+that needs it, and keep that key out of anything a visitor can reach.
 
 ## Migrating users from another auth system
 
@@ -810,6 +1054,22 @@ Impersonation is bounded twice over. It is **revocable**: `POST /api/v1/tenant/a
 
 An operator can also put an account into support mode, which turns on capabilities your app reads until the operator ends it. See [support-mode.md](support-mode.md).
 
+### Correcting an end-user's email address
+
+```
+POST /api/v1/tenant/applications/:id/end-users/:euid/email     { email, reason, confirmedWithCustomer? }
+→ { email, emailVerified, sessionsRevoked, oldAddressNotified }
+```
+
+For someone who mistyped their address and so can receive neither a licence key nor a reset link. Whoever reads the new mailbox can reset the password, so confirm who is asking first. It needs write access to the Application, a panel session and a confirmed operator address. A support agent cannot do it.
+
+- The change is immediate. Every session ends, and unspent links mailed to the old address stop working. Passkeys, linked providers, subscriptions and licences stay.
+- The new address is **unverified** unless you send `confirmedWithCustomer: true`. An account whose address is unverified is [claimed](#an-unverified-account-belongs-to-whoever-proves-the-mailbox) by the first person who proves the mailbox, which removes sign-in methods added before.
+- The old address gets a notice that does not name the new one, when email can be sent and `email_change_requested` is on. `oldAddressNotified` says whether it went.
+- Refused: an address another account holds (`409 EMAIL_ALREADY_EXISTS`), one the sign-up rules refuse (`403 EMAIL_CHANGE_DOMAIN_NOT_ALLOWED`), a banned user (`403 END_USER_BANNED`) and an erased one (`410 END_USER_ERASED`).
+
+It is recorded as `end_user.email_changed_by_operator` with the reason, and sends `user.updated` with `via: "operator"`. In the panel: customer page → **Change email**.
+
 ### Banning an end-user
 
 ```
@@ -817,6 +1077,8 @@ POST /api/v1/tenant/applications/:id/end-users/:euid/ban     { reason }
 POST /api/v1/tenant/applications/:id/end-users/:euid/unban
 GET  /api/v1/tenant/applications/:id/end-users/:euid/ban     → { state, history }
 ```
+
+Your backend can place and lift the same ban with a secret key, see [Managing users with a secret key](#managing-users-with-a-secret-key).
 
 A ban stops the person, where a device block stops one machine. It needs write access to the Application, and a reason of 1 to 500 characters that only operators ever see. In one transaction it records who banned and why, ends every session and OAuth/MCP grant, ends open impersonations, deletes outstanding password-reset links, and expires outstanding magic-link and verification links (kept, so a later erasure and the data export still find an address an email change was pending for). From then on:
 
@@ -830,7 +1092,7 @@ Subscriptions keep billing. Cancel them separately if the person should stop pay
 
 Two windows remain. An app that verifies RS256 access tokens offline with `verifyAccessToken` cannot see any revocation, so a banned user's access token keeps passing there until it expires (15 minutes by default). And erasing a banned user frees their email, so the same person can sign up again afterwards.
 
-Every ban and lift is an `end_user.banned` / `end_user.unbanned` security event (with the reason and which operator credential acted) and a `user.banned` / `user.unbanned` webhook (without the reason). The person's data export carries `bannedAt` and the `end_user.banned` event, but never the reason. In the panel: end-user detail page → Access tab. The end-user list filters with `?banned=true`; an erased end-user counts as not banned there.
+Every ban and lift is an `end_user.banned` / `end_user.unbanned` security event (with the reason and which operator credential or secret key acted) and a `user.banned` / `user.unbanned` webhook (without the reason). The person's data export carries `bannedAt` and the `end_user.banned` event, but never the reason. In the panel: end-user detail page → Access tab. The end-user list filters with `?banned=true`; an erased end-user counts as not banned there.
 
 ### Data export (DSAR)
 
@@ -840,6 +1102,14 @@ GET /api/v1/tenant/applications/:id/end-users/:euid/export
 ```
 
 Operator-initiated subject-access export for GDPR Art. 15 / CCPA requests. Returns one JSON document of everything Rekey stores about the end-user: profile, OAuth identities, session **metadata** (never token hashes), MFA enrollment metadata (never secrets), passkey metadata, organization memberships, subscriptions, payments, licenses (key prefix only), credit balance + ledger, usage records (capped at the most recent 10 000 rows — see `notes` in the document), security events, and impersonation audits. Credential material (password hashes, token/secret material, license key hashes) is never included. OWNER/ADMIN only; every export is recorded as an `end_user.data_exported` security event. In the panel: end-user detail page → "Export data (JSON)".
+
+### Every customer as a CSV
+
+```
+GET /api/v1/tenant/applications/:id/end-users/export.csv
+```
+
+One row per customer who has not been erased: `id`, `email`, `emailVerified`, `role`, `createdAt`, `banned`, `plans` (the slugs they hold now, space separated) and `activeLicences`. No password hashes and no profile data. It needs the OWNER or ADMIN workspace role and an operator session; a personal access token is refused. The panel's Customers page has the same file behind **Export CSV**. Each download is recorded as the security event `app.customers_exported` with the row count.
 
 ### Data erasure (right to be forgotten)
 
@@ -851,6 +1121,15 @@ DELETE /api/v1/tenant/applications/:id/end-users/:euid?erasure=true
 Operator-initiated erasure for GDPR Art. 17 / CCPA delete requests. Unlike a plain `DELETE` (which cascade-removes the user **and** their financial records), erasure **tombstones** the user — hard-deleting PII/auth material while **retaining anonymized financial records** for accounting / legal-retention obligations. A tombstoned user can never authenticate again (every auth path rejects with `END_USER_ERASED`, HTTP 410), and nothing can be granted to one. Workspace **OWNER only** — as is the plain `DELETE`, which is the more destructive of the two and was the weaker-gated one until 2.2. Recorded as an `end_user.erased` security event and emits a `user.erased` outbound webhook. In the panel: end-user detail page → Data &amp; privacy tab → "Erase (GDPR)" (type the email to confirm).
 
 The full per-model cascade guarantee (delete / anonymize / retain) lives in **[docs/data-erasure.md](data-erasure.md)**.
+
+### A copy of your data (for the end user)
+
+```
+GET /api/v1/users/me/export
+→ { success, data: { account, sessions, devices, licenses, subscriptions, payments, organizations, … } }
+```
+
+A signed-in user can download their own data: with a publishable key and their `X-Rekey-User-Token`, or with a secret key that has `auth:read` and `billing:read`. In the hosted portal it is **Download my data** on the Profile page. It holds no password, token or full licence key, and leaves out the `metadata` of subscriptions, payments and licences, where your own notes may be. Each person can do it 5 times an hour (`429 RATE_LIMITED` after that), and each download is recorded as an `end_user.data_exported` security event. An impersonation session is refused. For a formal access request, the operator export (`GET /api/v1/tenant/applications/:id/end-users/:euid/export`, workspace OWNER or ADMIN) also holds the credit ledger, usage, security events, list memberships and app data.
 
 ## Honoring `Application.authConfig`
 
@@ -881,6 +1160,7 @@ Each Application has an `authConfig`:
   oidcEnabled: boolean,                    // default false — see oidc-provider.md
   mcpEnabled: boolean,                     // default false — see mcp.md
   dynamicClientRegistration: boolean,      // default true — per-Application MCP/OIDC, see mcp.md
+  deviceAuthorizationEnabled: boolean,     // default false — sign in from a CLI or TV, see mcp.md
   webauthn?: { … },                        // passkey relying-party config
 }
 ```
@@ -913,7 +1193,7 @@ The auth module enforces:
   | `off` | never | never | never |
 
   "On first verification" means the first successful `POST /auth/verify-email`, or a magic link that proves the address, and the mail goes exactly once however many links are opened at the same time. `on_signup` waits while `requireEmailVerification` is on because that account is refused a session, and welcoming it would greet an address nobody has proven. A user welcomed before a switch is not welcomed again, and switching to `off` drops any welcome still waiting. Set it from Panel → your product → Settings → Sign-in methods, `PATCH /api/v1/tenant/applications/:id/auth-config`, or the operator MCP `update_auth_config` tool.
-- **`signupMode`** (default `public`): `secret_only` lets only a secret key create accounts, and `invite_only` refuses every self-service creation (password, magic link, OAuth) with **403 `SIGNUP_DISABLED`**. Under `invite_only` the ways in are an operator creating the user (Panel → your product → Customers → "+ New customer", or `POST /api/v1/tenant/applications/:id/end-users`) or a server-side `POST /api/v1/users/import` with a secret key. An organization invitation does not create an account: accepting one needs a signed-in end-user.
+- **`signupMode`** (default `public`): `secret_only` lets only a secret key create accounts, and `invite_only` refuses every self-service creation (password, magic link, OAuth) with **403 `SIGNUP_DISABLED`**. Under `invite_only` the ways in are an operator creating the user (Panel → your product → Customers → "+ New customer", or `POST /api/v1/tenant/applications/:id/end-users`) or a server-side `POST /api/v1/users/import` with a secret key. An organization invitation also opens password sign-up, once, for the address it was sent to: see [Signing up with a team invitation](#signing-up-with-a-team-invitation).
 
 ### Sign-up email rules
 

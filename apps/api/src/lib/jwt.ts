@@ -10,6 +10,9 @@
  *                        it is accepted only from a request that proved
  *                        INTERNAL_CALLER_SECRET, and always HS256 so that no
  *                        offline JWKS verifier can accept it.
+ *   "eu_website"      , the same for a website the operator listed in
+ *                        authConfig.websiteOrigins: accepted only from that
+ *                        site's server (lib/website-caller.ts).
  *   "eu_mfa_challenge", short-lived intermediate token issued at sign-in
  *                        when MFA is required. Holds an unauthenticated
  *                        identity; can only be exchanged at /auth/mfa-verify
@@ -31,12 +34,11 @@
  * signed with the deployment's JWKS key (lib/signing-keys.ts, published at
  * /.well-known/jwks.json) and carry `kid` + `gen`. Verifiers accept both via
  * `verifyUserAccessTokenAnyAlg` (strict per-alg dispatch, see its docblock).
- * MFA-challenge, MCP, impersonation and portal tokens stay HS256 regardless.
+ * MFA-challenge, hosted MCP, impersonation, portal and website tokens stay HS256 regardless.
  *
- * OIDC ID Tokens (`issueIdToken`) are the exception that is ALWAYS RS256: they
- * are read by third-party relying parties that only ever see our JWKS, never a
- * shared secret. They are assertions ABOUT an authentication, not credentials
- * for this API, nothing here verifies one.
+ * Two kinds are ALWAYS RS256, because someone who only ever sees our JWKS reads
+ * them: OIDC ID Tokens (`issueIdToken`), and MCP access tokens for a server the
+ * developer runs (`issueMcpResourceAccessToken`).
  */
 
 import jwt from 'jsonwebtoken';
@@ -112,7 +114,19 @@ export function peekTokenApplicationId(token: string): string | null {
   }
 }
 
-export type EndUserTokenType = 'eu_access' | 'eu_portal' | 'eu_mfa_challenge';
+/** A session that holds no device slot on an Application that requires one, by who may use it. */
+export type SlotlessSession = 'portal' | 'website';
+
+const SLOTLESS_TOKEN_TYPE = { portal: 'eu_portal', website: 'eu_website' } as const;
+type SlotlessTokenType = (typeof SLOTLESS_TOKEN_TYPE)[SlotlessSession];
+
+/** Which kind of slotless session an access token belongs to, or null for an ordinary one. */
+export function slotlessSessionOf(typ: 'eu_access' | SlotlessTokenType): SlotlessSession | null {
+  if (typ === 'eu_portal') return 'portal';
+  return typ === 'eu_website' ? 'website' : null;
+}
+
+export type EndUserTokenType = 'eu_access' | SlotlessTokenType | 'eu_mfa_challenge';
 
 export interface EndUserClaims<TType extends EndUserTokenType = EndUserTokenType> {
   /** Token-type discriminator. */
@@ -201,7 +215,7 @@ export interface EndUserClaims<TType extends EndUserTokenType = EndUserTokenType
   exp: number;
 }
 
-export type UserSessionClaims = EndUserClaims<'eu_access' | 'eu_portal'>;
+export type UserSessionClaims = EndUserClaims<'eu_access' | SlotlessTokenType>;
 export type MfaChallengeClaims = EndUserClaims<'eu_mfa_challenge'>;
 
 // Short access lifetime, paired with a 30-day refresh token.
@@ -226,8 +240,8 @@ export interface IssueOptions {
   deviceId?: string;
   /** Refresh-token family → embedded as the `sid` claim (access tokens only). */
   sessionId?: string;
-  /** Access tokens only: mint an `eu_portal` token instead of `eu_access`. */
-  portal?: boolean;
+  /** Access tokens only: mint this kind's token type instead of `eu_access`. */
+  slotless?: SlotlessSession | null;
   /** Embedded as the `mbx` claim (MFA challenges only). */
   mailboxProven?: boolean;
   /** Challenge tokens only, and only with `mailboxProven`: the identity to link once the code is given. */
@@ -282,7 +296,7 @@ export function issueUserAccessToken(
   options: IssueOptions = {},
 ): { token: string; expiresAt: Date } {
   return signEndUserToken(
-    options.portal ? 'eu_portal' : 'eu_access',
+    options.slotless ? SLOTLESS_TOKEN_TYPE[options.slotless] : 'eu_access',
     endUserId,
     applicationId,
     tokenGeneration,
@@ -307,7 +321,7 @@ export function issueUserAccessTokenRS256(
   options: IssueOptions = {},
 ): { token: string; expiresAt: Date } {
   // Refused rather than minted as `eu_access`, which would hand out a slotless session as an ordinary one.
-  if (options.portal === true) throw new Error('A portal access token is always HS256.');
+  if (options.slotless) throw new Error('A slotless access token is always HS256.');
   const lifetime = options.lifetimeSeconds ?? DEFAULT_ACCESS_LIFETIME_SECONDS;
   const token = jwt.sign(
     {
@@ -337,10 +351,10 @@ export async function issueUserAccessTokenForApp(
   options: IssueOptions = {},
 ): Promise<{ token: string; expiresAt: Date }> {
   const { tokenAlg } = AuthConfigSchema.parse(application.authConfig);
-  // A portal token holds no device slot. Signed with the JWKS key, any customer
+  // A slotless token holds no device. Signed with the JWKS key, any customer
   // backend verifying offline with a library that ignores `typ` would accept it
-  // and the user would carry a slotless session out of the portal.
-  if (tokenAlg === 'RS256' && options.portal !== true) {
+  // and the user would carry the session out of the portal or website.
+  if (tokenAlg === 'RS256' && !options.slotless) {
     const key = await getActiveSigningKey();
     return issueUserAccessTokenRS256(
       endUserId,
@@ -375,7 +389,7 @@ export function issueMfaChallengeToken(
 }
 
 /**
- * MCP access token (issued by the per-app OAuth AS). Signed with the SAME
+ * MCP access token for the hosted account tools (issued by the per-app OAuth AS). Signed with the SAME
  * per-app derived key as session tokens, so the session kill-switch
  * (tokenGeneration bump) revokes live MCP tokens too. `aud` binds the token to
  * one MCP resource (the app's MCP URL) so it can't be replayed elsewhere;
@@ -459,6 +473,171 @@ export function verifyMcpAccessToken(
 }
 
 /**
+ * MCP access token for a server the developer runs, in the RFC 9068 shape, so
+ * that server can verify it against the JWKS without calling this API.
+ *
+ * It names its Application by `iss` and carries no `applicationId` on purpose.
+ * The key is the one RS256 session tokens are signed with, and verifiers of
+ * those are told to require `applicationId`: without the claim, an MCP client
+ * cannot pass this token off as the user's session at one of them.
+ */
+export interface McpResourceAccessClaims {
+  typ: 'mcp_access';
+  iss: string;
+  sub: string;
+  aud: string;
+  client_id: string;
+  scope: string;
+  jti: string;
+  /** `Application.tokenGeneration` at issue, so the sign-out-everyone switch ends it (see `EndUserClaims.gen`). */
+  gen: number;
+  /** The organization the grant acts for, as on {@link McpAccessClaims}. */
+  oid?: string;
+  iat: number;
+  iat_ms: number;
+  exp: number;
+}
+
+/** RFC 9068 §2.1. Tells an access token from an ID Token signed with the same key. */
+const ACCESS_TOKEN_HEADER_TYPE = 'at+jwt';
+
+export function issueMcpResourceAccessToken(args: {
+  endUserId: string;
+  tokenGeneration: number;
+  issuer: string;
+  audience: string;
+  clientId: string;
+  scope: string;
+  organizationId?: string | null | undefined;
+  key: ActiveSigningKey;
+  lifetimeSeconds?: number;
+}): { token: string; expiresAt: Date } {
+  const lifetime = args.lifetimeSeconds ?? DEFAULT_MCP_ACCESS_LIFETIME_SECONDS;
+  const token = jwt.sign(
+    {
+      typ: 'mcp_access' as const,
+      sub: args.endUserId,
+      client_id: args.clientId,
+      scope: args.scope,
+      gen: args.tokenGeneration,
+      ...(args.organizationId && { oid: args.organizationId }),
+      iat_ms: Date.now(),
+    },
+    args.key.privatePem,
+    {
+      expiresIn: lifetime,
+      algorithm: 'RS256',
+      header: { alg: 'RS256', typ: ACCESS_TOKEN_HEADER_TYPE },
+      keyid: args.key.kid,
+      issuer: args.issuer,
+      audience: args.audience,
+      jwtid: randomUUID(),
+    },
+  );
+  return { token, expiresAt: new Date(Date.now() + lifetime * 1000) };
+}
+
+/** Verify a token from `issueMcpResourceAccessToken` for any of `audiences`. Never accepts another algorithm. */
+export async function verifyMcpResourceAccessToken(
+  token: string,
+  expected: { issuer: string; tokenGeneration: number; audiences: readonly string[] },
+): Promise<McpResourceAccessClaims | null> {
+  let header: { alg?: unknown; kid?: unknown; typ?: unknown } | undefined;
+  try {
+    header = jwt.decode(token, { complete: true })?.header;
+  } catch {
+    return null;
+  }
+  if (header?.alg !== 'RS256' || header.typ !== ACCESS_TOKEN_HEADER_TYPE) return null;
+  if (typeof header.kid !== 'string' || header.kid.length === 0) return null;
+  const publicPem = await getPublicKeyByKid(header.kid);
+  if (!publicPem) return null;
+  try {
+    const decoded = jwt.verify(token, publicPem, { algorithms: ['RS256'], issuer: expected.issuer });
+    if (typeof decoded !== 'object' || decoded === null) return null;
+    const claims = decoded as Record<string, unknown>;
+    if (
+      claims.typ !== 'mcp_access' ||
+      typeof claims.sub !== 'string' ||
+      claims.gen !== expected.tokenGeneration ||
+      typeof claims.aud !== 'string' ||
+      !expected.audiences.includes(claims.aud)
+    ) {
+      return null;
+    }
+    return claims as unknown as McpResourceAccessClaims;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Proof, carried between the steps of the device page (RFC 8628), that the
+ * end-user signed in moments ago. Without a `code` it only lets them type
+ * one; with one it lets them answer that request, for that scope, and no
+ * other, so an answer always follows a page that showed what it is about.
+ */
+export interface DeviceSignInClaims {
+  typ: 'device_sign_in';
+  sub: string; // endUserId
+  applicationId: string;
+  /** The user code whose request was shown. */
+  code?: string;
+  /** The granted scope that was shown with it. */
+  scope?: string;
+  /** The stamp the sign-in stood on, see `boundStamp` (lib/session-basis.ts). */
+  sib: number;
+  /** When the end-user signed in, in milliseconds. Kept when the token is minted again for a code. */
+  auth_ms: number;
+  iat: number;
+  exp: number;
+}
+
+export function issueDeviceSignInToken(args: {
+  endUserId: string;
+  applicationId: string;
+  tokenGeneration: number;
+  sessionsInvalidBefore: Date | null;
+  signedInAt: number;
+  shown?: { code: string; scope: string } | undefined;
+}): string {
+  return jwt.sign(
+    {
+      typ: 'device_sign_in' as const,
+      sub: args.endUserId,
+      applicationId: args.applicationId,
+      sib: args.sessionsInvalidBefore?.getTime() ?? 0,
+      auth_ms: args.signedInAt,
+      ...args.shown,
+      exp: Math.floor(args.signedInAt / 1000) + MCP_CONSENT_LIFETIME_SECONDS,
+    },
+    appSigningKey(args.applicationId, args.tokenGeneration),
+    { algorithm: 'HS256' },
+  );
+}
+
+export function verifyDeviceSignInToken(
+  token: string,
+  applicationId: string,
+  tokenGeneration: number,
+): DeviceSignInClaims | null {
+  try {
+    const decoded = jwt.verify(token, appSigningKey(applicationId, tokenGeneration), {
+      algorithms: ['HS256'],
+    }) as Partial<DeviceSignInClaims>;
+    const valid =
+      decoded.typ === 'device_sign_in' &&
+      typeof decoded.sub === 'string' &&
+      decoded.applicationId === applicationId &&
+      typeof decoded.sib === 'number' &&
+      typeof decoded.auth_ms === 'number';
+    return valid ? (decoded as DeviceSignInClaims) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Proof, carried between the two steps of the MCP consent page, that the
  * end-user signed in (password, and MFA when required) moments ago. The second
  * step asks which account the connection acts for; without this the page would
@@ -478,6 +657,8 @@ export interface McpConsentClaims {
   ruri: string; // redirect_uri
   cc: string; // PKCE code_challenge
   scope: string; // granted scope
+  /** The MCP server of the Application's own the consent is for. Absent for the hosted account tools. */
+  aud?: string;
   nonce?: string;
   iat: number;
   /** Issue time in milliseconds, for the per-user stamp (lib/session-stamp.ts). */
@@ -495,6 +676,7 @@ export function issueMcpConsentToken(args: {
   redirectUri: string;
   codeChallenge: string;
   scope: string;
+  audience?: string | null | undefined;
   nonce?: string | undefined;
 }): string {
   return jwt.sign(
@@ -506,6 +688,7 @@ export function issueMcpConsentToken(args: {
       ruri: args.redirectUri,
       cc: args.codeChallenge,
       scope: args.scope,
+      ...(args.audience && { aud: args.audience }),
       ...(args.nonce !== undefined && { nonce: args.nonce }),
       iat_ms: Date.now(),
     },
@@ -801,10 +984,16 @@ export interface VerifyAccessOptions {
    * request it would let a browser sidestep `max_devices`.
    */
   acceptPortal?: boolean;
+  /** Accept an `eu_website` token too. Pass `websiteClaim(request)?.allowed` and nothing else. */
+  acceptWebsite?: boolean;
 }
 
-function acceptedAccessTypes(options: VerifyAccessOptions): readonly ('eu_access' | 'eu_portal')[] {
-  return options.acceptPortal === true ? ['eu_access', 'eu_portal'] : ['eu_access'];
+function acceptedAccessTypes(options: VerifyAccessOptions): readonly UserSessionClaims['typ'][] {
+  return [
+    'eu_access',
+    ...(options.acceptPortal === true ? (['eu_portal'] as const) : []),
+    ...(options.acceptWebsite === true ? (['eu_website'] as const) : []),
+  ];
 }
 
 /**
@@ -814,7 +1003,8 @@ function acceptedAccessTypes(options: VerifyAccessOptions): readonly ('eu_access
  *
  * **Refuses non-access typ.** An MFA challenge token (`eu_mfa_challenge`)
  * presented here returns `null`, it must be exchanged via /auth/mfa-verify
- * first. An `eu_portal` token returns `null` unless `acceptPortal` is set.
+ * first. An `eu_portal` or `eu_website` token returns `null` unless
+ * `acceptPortal` or `acceptWebsite` is set.
  *
  * @example
  *   const claims = verifyUserAccessToken(token, app.id, app.tokenGeneration, { acceptPortal: req.internalCaller });
@@ -843,7 +1033,7 @@ export function verifyUserAccessToken(
  *     signing keys (`getPublicKeyByKid`, strict). Verified with that public
  *     key only (algorithms pinned to RS256), then the `gen` claim must match
  *     the app's current `tokenGeneration` (kill-switch parity with HS256's
- *     derived key). `eu_access` only: a portal token is never RS256, so one
+ *     derived key). `eu_access` only: a slotless token is never RS256, so one
  *     arriving that way was not minted by `issueUserAccessTokenForApp`.
  *   - anything else → null.
  *

@@ -4,6 +4,10 @@ import { errorQuery, readErrorFlash, api, PanelApiError, getApplication } from '
 import { Modal } from '@/components/Modal';
 import { ApiErrorText } from '@/components/api-error';
 import { TypedConfirmButton } from '@/components/TypedConfirmButton';
+import { AddressListField } from '@/components/AddressListField';
+import { ClientSecretField } from '@/components/ClientSecretField';
+import { addressLines } from '@/lib/address-lines';
+import { savedStateKey } from '@/lib/saved-state-key';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { SavedBanner } from '@/components/SavedBanner';
@@ -23,6 +27,7 @@ type ProviderName =
   | 'discord'
   | 'gitlab'
   | 'slack'
+  | 'apple'
   | 'oidc';
 
 interface ProviderInfo {
@@ -72,6 +77,12 @@ const PROVIDERS: ProviderInfo[] = [
     consoleUrl: 'https://api.slack.com/apps',
   },
   {
+    name: 'apple',
+    label: 'Apple',
+    hint: 'Sign in with Apple. Needs a Services ID and a private key from a paid Apple Developer account. Apple posts the code to your redirect URI as a form, so that route must accept POST.',
+    consoleUrl: 'https://developer.apple.com/account/resources/identifiers/list/serviceId',
+  },
+  {
     name: 'oidc',
     label: 'Generic OIDC',
     hint: 'Any OpenID Connect issuer (Okta, Auth0, Keycloak, Authentik, Cognito, …). Rekey finds its endpoints from /.well-known/openid-configuration.',
@@ -88,15 +99,21 @@ async function setOauth(applicationId: string, formData: FormData): Promise<void
   const redirectUri = String(formData.get('redirectUri') ?? '').trim();
   const issuerUrl = String(formData.get('issuerUrl') ?? '').trim();
 
-  if (!provider || !clientId || !clientSecret || !redirectUri) {
+  if (!provider || !clientId || !redirectUri) {
     redirect(`/applications/${applicationId}/oauth?error=missing&newOauth_${provider}=1`);
   }
   const body: Record<string, unknown> = {
     clientId,
-    clientSecret,
+    // Left out when blank, which keeps the stored secret.
+    ...(clientSecret && { clientSecret }),
     redirectUri,
+    additionalRedirectUris: addressLines(formData, 'additionalRedirectUris'),
     hostedPortal: formData.get('hostedPortal') === 'on',
   };
+  if (provider === 'apple') {
+    body.teamId = String(formData.get('teamId') ?? '').trim();
+    body.keyId = String(formData.get('keyId') ?? '').trim();
+  }
   if (provider === 'oidc') {
     if (!issuerUrl) {
       redirect(`/applications/${applicationId}/oauth?error=missing_issuer&newOauth_oidc=1`);
@@ -135,7 +152,8 @@ async function removeOauth(applicationId: string, provider: string): Promise<voi
 }
 
 const ERR: Record<string, string> = {
-  missing: 'All fields are required.',
+  missing: 'The client ID and the redirect URI are required.',
+  OAUTH_CLIENT_SECRET_REQUIRED: 'Enter the client secret. It is needed when you add a provider, and when you change its client ID or issuer URL. For Apple, that is the private key, with the Services ID, Team ID or Key ID.',
   missing_issuer: 'The OIDC provider requires an issuer URL.',
   TENANT_ROLE_INSUFFICIENT: 'Only workspace owners and admins, or members with Full access to this product, can change sign-in providers.',
   APPLICATION_NOT_FOUND: 'Product not found.',
@@ -211,7 +229,7 @@ export default async function OAuthPage({
       <PageHeader
         level={2}
         title="Sign-in providers"
-        description="Optional: let customers sign in with an account they already have, such as Google or GitHub. Each provider needs a client ID and secret from its developer console, and a matching redirect URI. Secrets are stored encrypted and never shown again, in the panel or by the API."
+        description="Optional: let customers sign in with an account they already have, such as Google or GitHub. Each provider needs a client ID and secret from its developer console, and a matching redirect URI. Secrets are stored encrypted and never shown again, in the panel or by the API. An edit keeps the stored secret unless you enter a new one."
       />
 
       {saved && <SavedBanner message={`${saved} configuration saved.`} />}
@@ -292,7 +310,10 @@ export default async function OAuthPage({
                     <div className="mt-2 space-y-0.5 break-all font-mono text-xs text-[var(--color-muted-fg)]">
                       <p>clientId: {cfg.clientId}</p>
                       <p>redirect: {cfg.redirectUri}</p>
+                      {cfg.additionalRedirectUris?.map((uri) => <p key={uri}>also redirects to: {uri}</p>)}
                       {cfg.issuerUrl && <p>issuer: {cfg.issuerUrl}</p>}
+                      {cfg.teamId && <p>team: {cfg.teamId}</p>}
+                      {cfg.keyId && <p>key: {cfg.keyId}</p>}
                       {(cfg.tokenExchangeAudiences?.length ?? 0) > 0 && (
                         <p>token exchange for: {cfg.tokenExchangeAudiences!.join(', ')}</p>
                       )}
@@ -306,13 +327,14 @@ export default async function OAuthPage({
               </div>
               <div className="mt-auto flex items-center gap-3">
                 <Modal
-                  trigger={isConfigured ? 'Rotate / edit' : 'Configure'}
+                  trigger={isConfigured ? 'Edit' : 'Configure'}
                   triggerClassName="inline-block rounded-md border border-[var(--color-border)] px-3 py-1.5 text-xs text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   modalKey={`newOauth_${p.name}`}
-                  title={`${isConfigured ? 'Rotate' : 'Configure'} ${p.label}`}
+                  title={`${isConfigured ? 'Edit' : 'Configure'} ${p.label}`}
                   description={p.hint}
                 >
                   <ConfigForm
+                    key={savedStateKey(cfg ?? null)}
                     applicationId={id}
                     provider={p}
                     existing={cfg ?? null}
@@ -374,6 +396,7 @@ function ConfigForm({
   errorFix?: string;
 }): React.JSX.Element {
   const isOidc = provider.name === 'oidc';
+  const isApple = provider.name === 'apple';
   const hasPortal = portalUrls.length > 0;
   const hasMoreOptions = isOidc || hasPortal;
   const moreSummary = isOidc
@@ -397,7 +420,14 @@ function ConfigForm({
         </p>
       )}
 
-      <Field label="Client ID" hint="From the provider's developer console.">
+      <Field
+        label={isApple ? 'Services ID' : 'Client ID'}
+        hint={
+          isApple
+            ? 'The identifier of the Services ID you made for this product, such as com.example.signin. Not the App ID.'
+            : "From the provider's developer console."
+        }
+      >
         <input
           type="text"
           name="clientId"
@@ -408,16 +438,32 @@ function ConfigForm({
         />
       </Field>
 
-      <Field label="Client secret" hint="Stored encrypted and never shown again, so paste it each time you save.">
-        <input
-          type="password"
-          name="clientSecret"
-          required
-          autoComplete="off"
-          placeholder={existing ? 'Paste the secret again to save' : ''}
-          className={inputCls}
-        />
-      </Field>
+      {isApple && (
+        <>
+          <Field label="Team ID" hint="10 characters, shown under Membership details in your Apple Developer account.">
+            <input
+              type="text"
+              name="teamId"
+              required
+              pattern="[A-Z0-9]{10}"
+              defaultValue={existing?.teamId ?? ''}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Key ID" hint="10 characters, shown next to the Sign in with Apple key you made.">
+            <input
+              type="text"
+              name="keyId"
+              required
+              pattern="[A-Z0-9]{10}"
+              defaultValue={existing?.keyId ?? ''}
+              className={inputCls}
+            />
+          </Field>
+        </>
+      )}
+
+      <ClientSecretField saved={existing} className={inputCls} privateKey={isApple} />
 
       {/* The single most misread field on this page, and the reason is that
           the answer is counter-intuitive on Rekey Cloud: it is YOUR app's URL,
@@ -462,6 +508,27 @@ function ConfigForm({
           </p>
         )}
       </Field>
+
+      <AddressListField
+        kind="redirect"
+        name="additionalRedirectUris"
+        label="Additional redirect URIs"
+        initial={existing?.additionalRedirectUris ?? []}
+        placeholder="http://127.0.0.1:47613/oauth/callback"
+        addLabel="Add redirect URI"
+        empty="Only the redirect URI above is accepted."
+        hint={
+          <>
+            For another app that uses {provider.label} on this product, such as a desktop app next to your website. The
+            app names one of these as <code className="font-mono text-[0.7rem]">redirectUri</code>; every other sign-in
+            keeps using the one above. Use https, or http on 127.0.0.1, [::1] or localhost for a desktop app, which must
+            also use PKCE. Each is compared exactly.{' '}
+            {provider.name === 'github'
+              ? 'A GitHub OAuth App holds one callback URL, so register a GitHub App, which holds several, and list each one there.'
+              : `Register each one at ${provider.label} too.`}
+          </>
+        }
+      />
 
       {provider.needsIssuerUrl && (
         <Field
@@ -540,7 +607,10 @@ function ConfigForm({
 
 type ProviderConfig = {
   clientId: string;
+  teamId?: string;
+  keyId?: string;
   redirectUri: string;
+  additionalRedirectUris?: string[];
   issuerUrl?: string;
   hostedPortal?: boolean;
   tokenExchangeAudiences?: string[];

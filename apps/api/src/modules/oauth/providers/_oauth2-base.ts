@@ -7,7 +7,9 @@
  * `/.well-known/openid-configuration` instead, see that file.
  */
 
+import { createHash } from 'node:crypto';
 import { readCappedBody } from '../../../lib/capped-body.js';
+import { RekeyError } from '../../../lib/error.js';
 import type {
   BuildAuthUrlInput,
   ExchangeInput,
@@ -78,6 +80,40 @@ export async function fetchJsonWithTimeout(
   }
 }
 
+/**
+ * RFC 7636 §4.2: BASE64URL(SHA256(ASCII(verifier))), unpadded. Only this is
+ * put in the redirect, so an attacker who reads the authorization code there
+ * still cannot redeem it.
+ */
+export function challengeFor(verifier: string): string {
+  return createHash('sha256').update(verifier, 'ascii').digest('base64url');
+}
+
+/** The PKCE parameters of an authorization URL, or none without a challenge. */
+export function pkceParams(codeChallenge: string | undefined): Record<string, string> {
+  return codeChallenge === undefined ? {} : { code_challenge: codeChallenge, code_challenge_method: 'S256' };
+}
+
+/**
+ * The provider would not redeem the code. Its `error` code is passed on; its
+ * free-text `error_description` is not.
+ */
+export function tokenExchangeRefused(provider: string, response: { status: number; data: unknown }): RekeyError {
+  const { error } = (response.data ?? {}) as { error?: unknown };
+  const upstream = typeof error === 'string' ? error : null;
+  return new RekeyError({
+    statusCode: 502,
+    code: 'OAUTH_TOKEN_EXCHANGE_FAILED',
+    message: `${provider} refused the token exchange (${upstream ?? `HTTP ${response.status}`}).`,
+    fix:
+      upstream === 'invalid_grant'
+        ? 'The authorization code was already used, expired, or was issued for a different client, redirect URI or ' +
+          '`codeVerifier`. Start the sign-in again.'
+        : 'Check the client id, client secret, redirect URI and, with PKCE, the `codeVerifier` against what the ' +
+          'provider expects, then start the sign-in again.',
+  });
+}
+
 export interface StaticOAuthDef {
   name: string;
   authUrl: string;
@@ -92,6 +128,12 @@ export interface StaticOAuthDef {
   toIdentity: (data: Record<string, unknown>) => OAuthIdentityResult;
   /** Extra params to include on the auth URL (e.g. `prompt=select_account`). */
   extraAuthParams?: Record<string, string>;
+  /**
+   * The provider does not document PKCE, so the challenge also goes out as the
+   * OpenID Connect `nonce` and the id_token must bring it back. That ties the
+   * code to whoever holds the verifier without the provider's help.
+   */
+  bindsCodeWithNonce?: boolean;
 }
 
 export function decodeJwtPayload(jwt: string): Record<string, unknown> {
@@ -153,6 +195,8 @@ export class StaticOAuth2Provider implements OAuthProvider {
       response_type: 'code',
       scope: (input.scopes ?? this.def.defaultScopes).join(' '),
       state: input.state,
+      ...pkceParams(input.codeChallenge),
+      ...(this.def.bindsCodeWithNonce && input.codeChallenge !== undefined && { nonce: input.codeChallenge }),
       ...(this.def.extraAuthParams ?? {}),
     });
     return `${this.def.authUrl}?${params.toString()}`;
@@ -165,6 +209,7 @@ export class StaticOAuth2Provider implements OAuthProvider {
       client_id: input.config.clientId,
       client_secret: input.config.clientSecret,
       redirect_uri: input.config.redirectUri,
+      ...(input.codeVerifier !== undefined && { code_verifier: input.codeVerifier }),
     });
     const tokenRes = await fetchJsonWithTimeout(this.def.tokenUrl, {
       method: 'POST',
@@ -172,7 +217,7 @@ export class StaticOAuth2Provider implements OAuthProvider {
       body: tokenBody.toString(),
     });
     if (!tokenRes.ok) {
-      throw new Error(`${this.name} token exchange failed: HTTP ${tokenRes.status}`);
+      throw tokenExchangeRefused(this.name, tokenRes);
     }
     const tokenData = (tokenRes.data ?? {}) as {
       access_token?: string;
@@ -183,6 +228,16 @@ export class StaticOAuth2Provider implements OAuthProvider {
     // hit userinfo with the access token.
     if (tokenData.id_token) {
       const claims = decodeJwtPayload(tokenData.id_token);
+      // Compared even without a verifier, so leaving it out does not skip the check.
+      const expectedNonce = input.codeVerifier === undefined ? undefined : challengeFor(input.codeVerifier);
+      if (this.def.bindsCodeWithNonce && (claims['nonce'] || undefined) !== expectedNonce) {
+        throw new RekeyError({
+          statusCode: 400,
+          code: 'OAUTH_CODE_VERIFIER_MISMATCH',
+          message: 'This sign-in code was not started with this `codeVerifier`.',
+          fix: 'Start the sign-in again, and send the `codeVerifier` whose S256 hash you passed to /start as `codeChallenge`.',
+        });
+      }
       return this.def.toIdentity(claims);
     }
 

@@ -9,6 +9,117 @@ npm i @rekey.dev/astro
 
 Requires an SSR adapter and `output: 'server'`. Sessions are httpOnly cookies read on the server; there is nothing to prerender.
 
+## One route file
+
+The quick path: one file answers provider sign-in, emailed links, token refresh,
+sign-out and "who is signed in". Set the variables from [Setup](#setup) and add
+the [middleware](#middleware), then:
+
+```ts
+// src/pages/api/auth/[...rekey].ts
+import { createRekeyAuthHandler } from '@rekey.dev/astro';
+
+export const prerender = false;
+export const { GET, POST } = createRekeyAuthHandler({
+  afterSignIn: '/dashboard',
+  errorPath: '/sign-in',
+  mfaPath: '/sign-in/code',
+});
+```
+
+```astro
+---
+// src/pages/sign-in.astro
+---
+<a href="/api/auth/oauth/google?returnTo=/dashboard">Continue with Google</a>
+<a href="/api/auth/oauth/github?returnTo=/dashboard">Continue with GitHub</a>
+
+<form action="/api/auth/sign-out" method="post"><button>Sign out</button></form>
+```
+
+A React island that calls Rekey from the browser gets its token from the same file:
+
+```tsx
+// src/components/Account.tsx
+import { RekeyProvider, UserButton } from '@rekey.dev/react';
+
+export function Account({ apiUrl, publishableKey }: { apiUrl: string; publishableKey: string }) {
+  return (
+    <RekeyProvider apiUrl={apiUrl} publishableKey={publishableKey} refreshUrl="/api/auth/refresh">
+      <UserButton />
+    </RekeyProvider>
+  );
+}
+```
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/auth/oauth/:provider` | Starts a provider sign-in, with `state` and PKCE. Takes `?returnTo=/path`. |
+| `GET /api/auth/callback/:provider` | Checks `state`, exchanges the code, sets the session cookies and redirects. |
+| `GET /api/auth/magic-link?token=…` | Signs in from an emailed link. Takes `&returnTo=/path`. |
+| `GET /api/auth/verify-email?token=…` | Confirms an address, then goes to `afterVerify` with `?verified=true`, or `?verified=false&error=CODE`. |
+| `POST /api/auth/refresh` | Rotates the session and answers `{ accessToken, expiresAt }`. Only for pages of your own site. |
+| `GET /api/auth/session` | `{ user }`, `null` when signed out. Never a token. |
+| `POST /api/auth/sign-out` | Revokes the session and clears the cookies. A form is redirected to `afterSignOut`; a `fetch` gets JSON. |
+
+A sign-in goes to `returnTo` when it is a path on your own site, otherwise to
+`afterSignIn`. A failed one goes to `errorPath?error=CODE`, where `CODE` is one
+of Rekey's [error codes](../../docs/errors.md), or `OAUTH_STATE_MISMATCH`,
+`OAUTH_CANCELED`, `MFA_REQUIRED` or `MAGIC_LINK_TOKEN_MISSING` from the route.
+Mounted somewhere else? Set `basePath`.
+
+**Set the provider's redirect URI** to
+`https://example.com/api/auth/callback/google`, in the provider's console and in
+Rekey (Panel, your product, Sign-in providers). If a provider lists several, set
+`baseUrl: 'https://example.com'` so the sign-in names this one. Every sign-in
+uses PKCE, so a custom OpenID Connect issuer that does not advertise `S256`
+answers `OAUTH_PKCE_UNSUPPORTED`; start those with `rekey.auth.startOAuth`.
+
+**Emailed links** point at the route when you ask for them. The address must be
+one of your app's own ([auth.md](../../docs/auth.md)):
+
+```ts
+import { rekey as rekeyClient } from '@rekey.dev/astro';
+
+const rekey = rekeyClient();
+
+export async function emailSignInLink(email: string): Promise<void> {
+  await rekey.auth.requestMagicLink({
+    email,
+    signInUrl: 'https://example.com/api/auth/magic-link?token={token}',
+  });
+}
+```
+
+A link works once and is spent when it is opened. The route ignores prefetches
+and `HEAD` requests, but a mail scanner that opens links with a plain `GET` can
+use one up before the person does. If your users sit behind one, point
+`signInUrl` at a page of yours whose button does the sign-in.
+
+**Two-factor.** When the user has MFA, the browser goes to `mfaPath` and the
+challenge waits five minutes in the httpOnly cookie `MFA_CHALLENGE_COOKIE`. Your
+page's form posts the code to a route of yours. Leave `mfaPath` out and such a
+sign-in fails with `MFA_REQUIRED`.
+
+<!-- snippet: no-check imports the `astro` package, which the package running the check does not install -->
+```ts
+// src/pages/api/sign-in-code.ts
+import type { APIRoute } from 'astro';
+import { MFA_CHALLENGE_COOKIE, setSession, visitorClient } from '@rekey.dev/astro';
+
+export const POST: APIRoute = async (context) => {
+  const mfaChallengeToken = context.cookies.get(MFA_CHALLENGE_COOKIE)?.value;
+  if (!mfaChallengeToken) return context.redirect('/sign-in', 303);
+  const code = String((await context.request.formData()).get('code'));
+  const session = await visitorClient(context).auth.mfaVerify({ mfaChallengeToken, code });
+  setSession(context.cookies, context.request, session);
+  context.cookies.delete(MFA_CHALLENGE_COOKIE, { path: '/' });
+  return context.redirect('/dashboard', 303);
+};
+```
+
+Password sign-in is a page of yours, see [Signing in](#signing-in).
+
 ## Why this exists
 
 Astro gives you `cookies` and `locals` and leaves the rest to you, so every Astro app that talks to Rekey ends up writing the same ninety lines. Two of those lines are easy to get wrong, and both fail in the silent direction — no error, no red build, just a bad afternoon that costs more than it should. Those two lines are the reason this package is not "a thin wrapper you could write yourself":
@@ -290,6 +401,8 @@ It is a hint: a visitor who reaches your origin directly can write that header. 
 
 | Export | Purpose |
 | --- | --- |
+| `createRekeyAuthHandler(options?)` | `{ GET, POST }` for `src/pages/api/auth/[...rekey].ts`. Also takes everything `config` does. See [One route file](#one-route-file). |
+| `MFA_CHALLENGE_COOKIE` | The httpOnly cookie that handler keeps an MFA challenge in. |
 | `rekeyMiddleware(config?)` | Astro middleware; sets `locals.session`. |
 | `getSession(cookies, request, config?, { refresh? })` | Resolve the session. Returns the middleware's result when it ran; otherwise refreshes only with `refresh: true` (endpoints and top-level page frontmatter). `null` when signed out; throws when the API failed, and throws `REFRESH_TOKEN_RACED` with the cookies kept when another request won the rotation (retry). |
 | `setSession(cookies, request, tokens, config?)` | Write both cookies with the right flags. |
@@ -303,9 +416,11 @@ It is a hint: a visitor who reaches your origin directly can write that header. 
 | `ACCESS_COOKIE` / `REFRESH_COOKIE` | Cookie names, shared with `@rekey.dev/nextjs`. |
 | `RekeyAstroConfigError` | Thrown for a misconfigured deploy; the middleware lets it through. |
 
-`config` accepts `secretKey`, `apiUrl`, `cookieSecure` and `device`, defaulting the first three to `REKEY_SECRET`, `REKEY_URL` and `REKEY_COOKIE_SECURE`. You only need `cookieSecure` when serving plain HTTP on a hostname that is not localhost.
+`config` accepts `secretKey`, `apiUrl`, `website`, `cookieSecure` and `device`, defaulting the first four to `REKEY_SECRET`, `REKEY_URL`, `REKEY_WEBSITE_URL` and `REKEY_COOKIE_SECURE`. You only need `cookieSecure` when serving plain HTTP on a hostname that is not localhost.
 
 ## Device binding
+
+A website next to a desktop app needs no device: set `REKEY_WEBSITE_URL` (or `website` in the config) to this site's address, list the same address in the panel under Settings, Sign-in methods, Devices, and skip the rest of this section. See [devices.md](https://github.com/rekey-dev/rekey/blob/main/docs/devices.md#a-website-next-to-a-desktop-app).
 
 If your Application sets `authConfig.deviceBinding: 'required'`, every primary sign-in must name its machine or the API answers `400 DEVICE_FINGERPRINT_REQUIRED` and issues no token. The sign-in call is `@rekey.dev/node`'s, so pass it there:
 

@@ -24,6 +24,10 @@ NEXT_PUBLIC_REKEY_URL=https://your-rekey.example.com
 NEXT_PUBLIC_REKEY_PUBLIC_KEY=rp_pub_…     # Application publishable key
 ```
 
+## Auth routes: use the catch-all
+
+`app/api/auth/[...rekey]/route.ts` with `export const { GET, POST } = createRekeyAuthHandler({ afterSignIn, errorPath, mfaPath })` answers `oauth/:provider`, `callback/:provider`, `magic-link`, `verify-email`, `session`, `refresh` and `sign-out`. Pair it with `rekeyMiddleware({ authHandlerPath: '/api/auth' })` and `<RekeyProvider refreshUrl="/api/auth/refresh">`. Do not hand-write these routes: the handler holds `state` and the PKCE verifier in an httpOnly cookie, refuses a `returnTo` off the site, refuses cross-site POSTs, and never puts a token in a URL. Link to its GET routes with `<a>`, not `<Link>`.
+
 ## Browser login → cookie hand-off (publishable-key path)
 
 When you want login/register to run in a Client Component (no `'use server'`):
@@ -90,7 +94,7 @@ Two httpOnly cookies, set by `signIn` / `signUp`:
 
 ## Device binding
 
-An Application with `authConfig.deviceBinding: 'required'` refuses every primary sign-in that does not name its machine (`400 DEVICE_FINGERPRINT_REQUIRED`). `signIn`, `signUp` and `mfaVerify` all take `device: { fingerprint, label? }`, and `auth()` / `refreshSession()` take the same option so the rotation identifies the same machine. A bound chain refreshed from a different fingerprint is `REFRESH_TOKEN_DEVICE_MISMATCH` and revokes every session the user has. Omit it and nothing is sent. Browsers have no fingerprint worth having; this is for a Next server fronting a desktop or mobile client. See `docs/devices.md`.
+An Application with `authConfig.deviceBinding: 'required'` refuses every primary sign-in that does not name its machine (`400 DEVICE_FINGERPRINT_REQUIRED`). `signIn`, `signUp` and `mfaVerify` all take `device: { fingerprint, label? }`, and `auth()` / `refreshSession()` take the same option so the rotation identifies the same machine. A bound chain refreshed from a different fingerprint is `REFRESH_TOKEN_DEVICE_MISMATCH` and revokes every session the user has. Omit it and nothing is sent. Browsers have no fingerprint worth having; this is for a Next server fronting a desktop or mobile client. A plain website sets `REKEY_WEBSITE_URL` to its own address instead, listed in `authConfig.websiteOrigins`, and signs users in without a device; do not set it on a server that relays a desktop app's sign-ins. See `docs/devices.md`.
 
 ## Reading a failed sign-in
 

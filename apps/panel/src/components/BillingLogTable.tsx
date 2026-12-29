@@ -11,7 +11,7 @@ import { formatDateTime } from '@/lib/date';
 const linkCls =
   'rounded text-[var(--color-fg)] underline decoration-[var(--color-border)] underline-offset-2 hover:decoration-[var(--color-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 const detailsTrigger =
-  'cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
+  'cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
 /** The records an entry names, as links to where each one is shown. */
 function linkedRecords(entry: BillingLogEntry, applicationId: string): Array<{ label: string; href: string; id: string }> {

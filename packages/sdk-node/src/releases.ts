@@ -205,7 +205,7 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /** RFC 8785 for the values a release document holds: strings, integers, null, arrays and objects. */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   const object = value as Record<string, unknown>;
@@ -215,7 +215,7 @@ function canonicalJson(value: unknown): string {
   return `{${members.join(',')}}`;
 }
 
-function signatureHolds(bytes: Buffer, jwk: Record<string, string>, signature: unknown): boolean {
+export function signatureHolds(bytes: Buffer, jwk: Record<string, string>, signature: unknown): boolean {
   if (typeof signature !== 'string') return false;
   try {
     // ML-DSA keys are a Node 24 format that the installed type definitions do not list yet.

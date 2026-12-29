@@ -13,6 +13,7 @@ import type { CheckoutSession, PlanPrice, Subscription } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { WITH_DEFAULT_PRICE, withDefaultPrice } from '../../plans/default-price.js';
 import { getModule } from '../providers/registry.js';
+import { planChangeRecord } from '../plan-change/change-record.js';
 import { providerRegistration } from '../priced-plan.js';
 import { reportingCurrencyOf } from '../reporting-currency.js';
 import { planPriceIn, pricedByCheckout, type SubscriptionPriceColumns } from '../unpriced-subscription.js';
@@ -50,6 +51,8 @@ export type ChargeVerdict =
       discountAmount: number;
       /** The CheckoutSession row the charge pays for, when it names one. */
       checkoutSessionId: string | null;
+      /** Set when the charge bills the price of a plan the subscription was on before its last change. */
+      earlierPlan: { planId: string; planPriceId: string } | null;
     }
   | {
       kind: 'not_applied';
@@ -147,19 +150,21 @@ function registeredId(price: Pick<PlanPrice, 'metadata'>, provider: string): str
 }
 
 /**
- * The price row of this plan a provider price id belongs to, beside the id
+ * The price row of this plan, or of one the subscription has since left, that a
+ * provider price id belongs to, beside the id
  * registered for the price the subscription is on. `'unregistered'` when that
  * price was never registered with this provider, so there is nothing to
  * compare; `billed: null` when the id belongs to no price of the plan.
  */
 async function priceRowBilled(
-  planId: string,
-  applicationId: string,
+  subscription: ChargedSubscription,
   expectedPriceId: string | null,
   provider: string,
   providerPriceId: string,
 ): Promise<'unregistered' | { registered: string; billed: PlanPrice | null }> {
-  const rows = await prisma.planPrice.findMany({ where: { planId, applicationId } });
+  const { planId, applicationId, metadata } = subscription;
+  const { earlierPriceIds } = planChangeRecord(metadata);
+  const rows = await prisma.planPrice.findMany({ where: { applicationId, OR: [{ planId }, { id: { in: earlierPriceIds } }] } });
   const expected = rows.find((row) => row.id === expectedPriceId);
   const registered = expected === undefined ? undefined : registeredId(expected, provider);
   if (registered === undefined) return 'unregistered';
@@ -191,6 +196,7 @@ export async function judgeCharge(
   let expected = ownPrice(subscription);
   let firstPrice: SubscriptionPriceColumns | null = null;
   let viaSession: SessionPrice | null = null;
+  let earlierPlan: { planId: string; planPriceId: string } | null = null;
 
   if (payingSession !== null && priceOfSession(payingSession) !== null) {
     // The charge pays a checkout Rekey priced: that checkout's price is what
@@ -220,7 +226,7 @@ export async function judgeCharge(
     const fallback = plan?.defaultPrice ?? null;
     if (fallback === null) {
       const currency = named ?? (await reportingCurrencyOf(subscription.applicationId)).toUpperCase();
-      return { kind: 'apply', currency, price: null, firstPrice: null, discountAmount: 0, checkoutSessionId: null };
+      return { kind: 'apply', currency, price: null, firstPrice: null, discountAmount: 0, checkoutSessionId: null, earlierPlan: null };
     }
     // An unpriced row on a priced plan is on the plan's default price.
     expected = { planPriceId: fallback.id, currency: fallback.currency.toUpperCase(), amount: fallback.amount };
@@ -291,7 +297,7 @@ export async function judgeCharge(
     };
   }
   if (charge.providerPriceId !== undefined && provider) {
-    const compared = await priceRowBilled(subscription.planId, subscription.applicationId, expected.planPriceId, provider, charge.providerPriceId);
+    const compared = await priceRowBilled(subscription, expected.planPriceId, provider, charge.providerPriceId);
     const billed = compared === 'unregistered' ? 'unregistered' : compared.billed;
     if (compared !== 'unregistered' && billed === null) {
       ctx.log.error({ ...context, provider, providerPriceId: charge.providerPriceId }, 'webhook charge bills a provider price that belongs to no price of this plan; recorded unverified, not applied');
@@ -322,6 +328,7 @@ export async function judgeCharge(
       // Another price of the same plan and currency (an archived one, say).
       // The payment records the price that was billed.
       ctx.log.warn({ ...context, provider, providerPriceId: charge.providerPriceId, billedPlanPriceId: billed.id }, 'webhook charge bills another price of the same plan than the one this subscription is on');
+      if (billed.planId !== subscription.planId) earlierPlan = { planId: billed.planId, planPriceId: billed.id };
       expected = { planPriceId: billed.id, currency: billed.currency.toUpperCase(), amount: billed.amount };
       firstPrice = null;
     }
@@ -334,5 +341,6 @@ export async function judgeCharge(
     firstPrice,
     discountAmount: viaSession?.discountAmount ?? 0,
     checkoutSessionId: session?.id ?? null,
+    earlierPlan,
   };
 }

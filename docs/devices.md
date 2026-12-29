@@ -108,8 +108,10 @@ token, so releasing takes one of three routes:
 - Let an operator release it: `POST /api/v1/tenant/applications/:id/end-users/:euid/devices/:deviceId/release`,
   or the `release_device` MCP tool.
 
-With `deviceBinding: required` the first route is closed to your own
-clients, because it needs a session the policy refuses. The hosted portal
+With `deviceBinding: required` the first route is closed to your apps, because
+it needs a session the policy refuses. It stays open on
+[a website you listed](#a-website-next-to-a-desktop-app), whose server signs
+users in without a device. The hosted portal
 still offers it: set the same `INTERNAL_CALLER_SECRET` on the API and on the
 portal, and the portal signs users in without a device. That portal session
 holds no slot, and the API honours it only on requests that carry the secret, so it
@@ -238,8 +240,9 @@ stays unbound is left alone.
 
 `authConfig.deviceBinding` is `optional` by default. Set it to `required` and
 the primary sign-in flows refuse without a `device` (`400
-DEVICE_FINGERPRINT_REQUIRED`), except from the hosted portal when it carries
-`INTERNAL_CALLER_SECRET` (see above). Refresh is never gated by it, so flipping the
+DEVICE_FINGERPRINT_REQUIRED`), except from
+[a website you listed](#a-website-next-to-a-desktop-app) and from the hosted
+portal when it carries `INTERNAL_CALLER_SECRET` (see above). Refresh is never gated by it, so flipping the
 switch on a running Application does not sign anyone out; it changes what the
 next sign-in needs. Set it with `PATCH /tenant/applications/:id/auth-config`
 or the `update_auth_config` MCP tool.
@@ -250,6 +253,81 @@ refused (`SESSION_DEVICE_RELEASED`, or `DEVICE_BLOCKED` when an operator
 blocked it) rather than quietly bringing the device back; only a primary
 sign-in re-registers a released device.
 
+### A website next to a desktop app
+
+A plan that allows one device should mean one computer, and the customer also
+needs to sign in on your website. List the website, and its server signs users
+in without a device while the desktop app still has to name one.
+
+1. **List the address.** Panel → your product → Settings → Sign-in methods →
+   Devices → **Websites that sign in without a device**, or `websiteOrigins`
+   with `PATCH /api/v1/tenant/applications/:id/auth-config`. Enter scheme and
+   host with no path, such as `https://example.com`. `https://www.example.com`
+   is a separate entry, and `http` is accepted on localhost only. An empty list
+   exempts no website.
+2. **Name it on every call from the website's server**, together with the
+   secret key. The SDKs send the `X-Rekey-Website` header for you:
+
+   | SDK | Setting |
+   |---|---|
+   | `@rekey.dev/nextjs` | `REKEY_WEBSITE_URL=https://example.com` |
+   | `@rekey.dev/astro` | `REKEY_WEBSITE_URL`, or `website` in the config |
+   | `@rekey.dev/node` | `new Rekey({ apiUrl, secretKey, website: 'https://example.com' })` |
+
+3. **Leave the desktop app as it is.** It sends `device: { fingerprint, label? }`
+   on sign-in, sign-up and two-factor verification.
+4. **Give each app its own redirect URI** for Google and the other providers. See
+   [auth.md](auth.md#more-than-one-redirect-uri-a-website-and-a-desktop-app).
+
+It covers every primary sign-in: password, sign-up, social, token exchange,
+magic link, passkey, and the two-factor step that finishes one. The session
+holds no device slot, does not appear in the device list, and stays that way
+when it is refreshed.
+
+**What stops a desktop app from using it.** The secret key does. The address is
+only a label, which any program could send, so Rekey ignores it on a
+publishable key and answers `403 WEBSITE_SIGN_IN_NOT_ALLOWED`. The session is
+held to the same rule afterwards: its access and refresh tokens work only on
+calls that carry the secret key and a listed address. Copied into a desktop
+app, they are refused. Three things to keep in mind:
+
+- Never ship the secret key in an app. If one leaks, replace it. The IP allowlist
+  (Panel → Settings → Allowed origins & IPs) limits where secret keys work.
+- If one server serves both the website and the desktop app, name the website
+  only on the website's calls: `rekey.with({ website })`, on a client built without one. A server that adds it
+  to a desktop app's calls gives that app a session with no device.
+- A sign-in that names a device is bound to it, whether or not the website is
+  named.
+
+**What the website gives up.** Its access token works through your server only.
+The browser cannot use it with the publishable key, and it cannot approve
+another app through OpenID Connect or MCP. It is always signed with HS256, so
+check it by calling Rekey, not offline with JWKS. After you remove an address,
+every call that names it is refused, so customers signed in on that website are
+signed out at their next request.
+
+**If your website registered placeholder devices** to get past
+`DEVICE_FINGERPRINT_REQUIRED`, list the website and deploy the setting above,
+and stop sending the made-up fingerprint. Then release the placeholders, under
+Customers in the panel or from your backend:
+
+<!-- snippet: no-check a fragment: the client and the end-user id -->
+```ts
+const { items } = await rekey.devices.list(endUserId, { status: 'ACTIVE' });
+for (const device of items) {
+  if (device.label === 'My website') await rekey.devices.release(device.id, endUserId);
+}
+```
+
+Each release frees the slot and ends the website session that held it, so the
+customer signs in on the website once more. If the website also serves your
+`hostedAuthorizeUrl` page, keep sending a device from that page: approving
+another app needs a session with a device
+([oidc-provider.md](oidc-provider.md)).
+
+With `deviceBinding: optional` none of this is needed, and the header has no
+effect: a sign-in without a device is an ordinary session.
+
 ### Errors a client should handle
 
 | Code | Status | When | `details` |
@@ -258,6 +336,7 @@ sign-in re-registers a released device.
 | `DEVICE_BLOCKED` | 403 | An operator blocked this fingerprint. | — |
 | `DEVICE_SELF_RELEASE_DISABLED` | 403 | `deviceRelease` is `server_only` and the end-user tried to release a device with a publishable key. | — |
 | `DEVICE_FINGERPRINT_REQUIRED` | 400 | `deviceBinding` is `required` and the body had no `device`. | — |
+| `WEBSITE_SIGN_IN_NOT_ALLOWED` | 403 | `deviceBinding` is `required`, the body had no `device`, and `X-Rekey-Website` named a site that is not listed or came with a publishable key. | — |
 | `SESSION_DEVICE_RELEASED` | 401 | A refresh or organization switch on a session whose device was released since. | — |
 | `REFRESH_TOKEN_DEVICE_MISMATCH` | 401 | A bound chain was refreshed from a different fingerprint. All sessions revoked. | — |
 
@@ -295,8 +374,8 @@ keep a floor.
 `max_devices` only refuses a new device. An end-user who registered five and
 then moved to a plan that allows two still holds five, and by default
 (`authConfig.deviceOverLimit: keep`) all five stay signed in. Set it to
-`release_oldest` or `release_newest` (panel: Methods, Verification &
-sessions, Devices over the limit) and Rekey releases the surplus itself.
+`release_oldest` or `release_newest` (panel: Settings, Sign-in
+methods, Devices, Devices over the limit) and Rekey releases the surplus itself.
 
 | Value | What is released |
 |---|---|
@@ -320,7 +399,7 @@ asks again gets `DEVICE_LIMIT_REACHED` like any other device over the limit.
 ### Keeping release with your support team
 
 `authConfig.deviceRelease` is `self_service` by default. Set it to
-`server_only` (panel: Methods, Verification & sessions, Device release) and
+`server_only` (panel: Settings, Sign-in methods, Devices, Device release) and
 `DELETE /api/v1/users/me/devices/:id` from a publishable key answers `403
 DEVICE_SELF_RELEASE_DISABLED`, whatever the device id, so the refusal says
 nothing about which devices exist. A user at the limit then asks your support
@@ -337,7 +416,9 @@ your backend on a visitor's request undoes the setting; keep that route to
 your support tooling.
 
 It only holds with `deviceBinding: required`. With binding optional, a user
-at the limit can sign in without a fingerprint and holds no slot at all. The
+at the limit can sign in without a fingerprint and holds no slot at all. A
+listed website calls with the secret key, so its release calls keep working:
+leave the release button out of the website too. The
 hosted portal's session holds no slot either, but it reaches only the portal,
 and its release call uses the publishable key, so it meets the same 403. Like
 `max_devices` itself, it is a policy for your own clients, not a lock: the
@@ -379,6 +460,17 @@ opaque fingerprint. Since 2.1.0 it has always been possible to *take* a seat
   freed by its OWNER and ADMIN tiers; any other licence id answers 404
   `LICENSE_NOT_FOUND`. SDK: `rekey.licenses.listMyActivations(...)` and
   `rekey.licenses.releaseMyActivation(...)`.
+- The holder gets a new key at `POST /api/v1/users/me/licenses/:licenseId/key`
+  with their own session. The answer carries the full `key` once, the licence
+  and `activationsReset`. Rekey stores only a hash of a key, and a licence that
+  a purchase provisions is issued with nobody watching, so this is how its
+  buyer first holds a key: show it to them straight away. The previous key
+  stops working and its machines must activate again with the new one. A
+  licence pooled to an organization needs its OWNER or ADMIN tier, a revoked
+  licence answers 409 `LICENSE_REVOKED`, and the call is refused during
+  impersonation and limited to five a minute. Recorded as
+  `license.key_replaced_by_holder`. SDK: `rekey.licenses.replaceMyKey(...)`,
+  and `client.replaceLicenseKey(...)` in the browser.
 
 `deactivate` proves possession of the key and nothing else. On a `SEATS`
 licence shared by a team, any holder of the key can release any machine's

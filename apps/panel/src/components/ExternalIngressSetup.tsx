@@ -111,7 +111,7 @@ export function ExternalIngressSetup({
           <Dot n={3} />
           <div className="min-w-0 flex-1 space-y-1">
             <span>Sign every request over the raw body, the same scheme as the webhooks Rekey sends you:</span>
-            <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono text-[var(--color-fg)]">
+            <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono text-[var(--color-fg)]">
               {'X-Rekey-Signature: t=<unix seconds>,v1=<hex>\nv1 = HMAC-SHA256(secret, "<t>.<raw body>")'}
             </pre>
             <span>A timestamp more than five minutes off is refused, so sign at send time.</span>
@@ -128,7 +128,7 @@ export function ExternalIngressSetup({
               </span>
               <CopyButton value={curl} label="Copy" />
             </div>
-            <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono text-[var(--color-fg)]">
+            <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono text-[var(--color-fg)]">
               {curl}
             </pre>
           </div>

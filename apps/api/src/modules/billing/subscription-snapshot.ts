@@ -184,3 +184,23 @@ export async function snapshotSubscriptionPrice(
     return { written: true, price };
   });
 }
+
+/**
+ * Put a subscription on another plan at one of that plan's prices. The plan
+ * and the price are one write: the database refuses a price of another plan.
+ * The caller holds the subscription's row lock, and records the change.
+ *
+ * @example
+ * await snapshotPlanMove(tx, { subscriptionId: sub.id, planId: team.id, price: teamUsd });
+ */
+export async function snapshotPlanMove(
+  tx: Db,
+  input: { subscriptionId: string; planId: string; price: Pick<PlanPrice, 'id' | 'currency' | 'amount'> },
+): Promise<void> {
+  const price: SubscriptionPriceSnapshot = {
+    planPriceId: input.price.id,
+    currency: input.price.currency,
+    unitAmount: input.price.amount,
+  };
+  await tx.subscription.updateMany({ where: { id: input.subscriptionId }, data: { planId: input.planId, ...price } });
+}

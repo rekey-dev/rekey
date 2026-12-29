@@ -14,6 +14,7 @@ import { env } from '../src/config/env.js';
 import { prisma } from '../src/lib/prisma.js';
 import { __useManagedReleaseStorageForTests } from '../src/modules/releases/managed-release-storage.js';
 import { releasesChanged } from '../src/modules/releases/release-manifest-mirror.js';
+import { letPanelUploadTo, letPanelUploadToManagedStorage } from '../src/modules/releases/release-upload-cors.js';
 import { sweepReleaseUploads } from '../src/modules/releases/release-uploads.js';
 import { operatorsConfirmTheirEmail, endUsersConfirmTheirEmail } from './confirmed-accounts.js';
 import { releaseFixtures, type Workspace } from './release-fixtures.js';
@@ -57,11 +58,11 @@ describe.skipIf(process.env.RELEASE_TEST_S3_ENDPOINT !== undefined)('release upl
 
     // An own bucket is always reached over https and the test bucket speaks plain http.
     const send = globalThis.fetch;
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
       if (!url.startsWith(`https://${bucket.host}/`)) return send(input, init);
       const plain = url.replace('https://', 'http://');
-      return input instanceof Request ? send(new Request(plain, { method: input.method, headers: input.headers }), init) : send(plain, init);
+      return input instanceof Request ? send(new Request(plain, { method: input.method, headers: input.headers, body: input.body && (await input.arrayBuffer()) }), init) : send(plain, init);
     });
   });
 
@@ -115,6 +116,117 @@ describe.skipIf(process.env.RELEASE_TEST_S3_ENDPOINT !== undefined)('release upl
   const uploadProven = async (w: Workspace) =>
     ((await app.inject({ method: 'GET', url: at(w, 'release-overview'), headers: operator(w) })).json().data as { storage: { uploadProven: boolean } })
       .storage.uploadProven;
+
+  const CORS = () => `http://${bucket.host}/?cors`;
+  const checkUploads = async (w: Workspace) =>
+    app.inject({ method: 'POST', url: at(w, 'release-storage/check-uploads'), headers: operator(w) });
+  const save = (w: Workspace) =>
+    app.inject({ method: 'PUT', url: at(w, 'release-storage'), headers: operator(w), payload: { host: bucket.host, region: 'auto', ...OWN_KEY } });
+
+  it('adds the CORS rule for the panel when the bucket is saved, and saves it anyway when the key may not', async () => {
+    await bucket.remove(CORS());
+    bucket.refuse('?cors', 403, undefined, 'PUT');
+    const refused = await save(await workspace('own-cors-refused'));
+    expect(refused.statusCode, refused.body).toBe(200);
+    expect(refused.json().data).toMatchObject({ host: bucket.host, uploadCors: 'refused' });
+
+    bucket.refuse(null);
+    const allowed = await save(await workspace('own-cors-set'));
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json().data.uploadCors).toBe('set');
+  });
+
+  it('fixes a bucket saved earlier without its keys, and keeps the rules it already had', async () => {
+    const w = await workspace('own-cors-check');
+    await ownBucket(w, bucket.host);
+    const websiteRule = '<CORSRule><AllowedOrigin>https://www.example.com</AllowedOrigin><AllowedMethod>GET</AllowedMethod></CORSRule>';
+    await bucket.write(CORS(), `<CORSConfiguration>${websiteRule}</CORSConfiguration>`);
+
+    const fixed = await checkUploads(w);
+    expect(fixed.statusCode, fixed.body).toBe(200);
+    expect(fixed.json().data).toMatchObject({ storage: 'OWN', uploadCors: 'set', bucketStatus: null });
+    const rules = await bucket.read(CORS());
+    expect(rules).toContain(websiteRule);
+    expect(rules).toContain(`<AllowedOrigin>${fixed.json().data.panelOrigin}</AllowedOrigin>`);
+
+    const before = bucket.requests.length;
+    expect((await checkUploads(w)).json().data.uploadCors).toBe('allowed');
+    expect(bucket.requests.slice(before)).toEqual(['OPTIONS /upload-check']);
+  });
+
+  it('says the bucket gave no answer instead of waiting for it', async () => {
+    const release = bucket.hold('/upload-check', 'OPTIONS');
+    try {
+      const check = await letPanelUploadTo(`https://${bucket.host}`, { region: 'auto', ...OWN_KEY }, 50);
+      expect(check.uploadCors).toBe('unreachable');
+    } finally {
+      release();
+    }
+  });
+
+  it('adds the rule once, however often it is checked before the bucket applies it', async () => {
+    const w = await workspace('own-cors-once');
+    await ownBucket(w, bucket.host);
+    await bucket.remove(CORS());
+    bucket.refuse('/upload-check', 403, undefined, 'OPTIONS');
+    for (let i = 0; i < 3; i++) expect((await checkUploads(w)).json().data.uploadCors).toBe('set');
+    bucket.refuse(null);
+    expect((await bucket.read(CORS()))!.match(/<CORSRule>/g)).toHaveLength(1);
+  });
+
+  it('checks for the panel address in PANEL_URL, and skips the check when it is not a web address', async () => {
+    const w = await workspace('own-cors-panel');
+    await ownBucket(w, bucket.host);
+    const settings = env as { PANEL_URL?: string | undefined };
+    const configured = settings.PANEL_URL;
+    try {
+      settings.PANEL_URL = 'https://rekey.example.com/panel';
+      expect((await checkUploads(w)).json().data.panelOrigin).toBe('https://rekey.example.com');
+      for (const wrong of ['*', 'panel.example.com', 'localhost:3031']) {
+        settings.PANEL_URL = wrong;
+        const res = await checkUploads(w);
+        expect(res.statusCode, wrong).toBe(200);
+        expect(res.json().data, wrong).toMatchObject({ uploadCors: 'skipped', panelOrigin: null });
+      }
+    } finally {
+      settings.PANEL_URL = configured;
+    }
+  });
+
+  it('leaves the rules alone when the key may not read them, and says what the bucket answered', async () => {
+    const w = await workspace('own-cors-unread');
+    await ownBucket(w, bucket.host);
+    await bucket.write(CORS(), '<CORSConfiguration><CORSRule><AllowedMethod>GET</AllowedMethod></CORSRule></CORSConfiguration>');
+    bucket.refuse('?cors', 403, undefined, 'GET');
+    const before = bucket.requests.length;
+    const res = await checkUploads(w);
+    expect(res.json().data).toMatchObject({ storage: 'OWN', uploadCors: 'refused', bucketStatus: 403 });
+    expect(res.body).not.toContain(STORE_DETAIL);
+    expect(bucket.requests.slice(before)).not.toContain('PUT /?cors');
+  });
+
+  it('sets the rule on managed storage at boot and from the check, and refuses the check with no storage', async () => {
+    const w = await workspace('managed-cors');
+    const none = await checkUploads(w);
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error.code).toBe('RELEASE_STORAGE_NOT_CONFIGURED');
+
+    __useManagedReleaseStorageForTests(bucket.storage);
+    try {
+      const warn = vi.fn();
+      await letPanelUploadToManagedStorage({ warn });
+      expect(warn).not.toHaveBeenCalled();
+      expect((await checkUploads(w)).json().data).toMatchObject({ storage: 'MANAGED', uploadCors: 'allowed' });
+
+      await bucket.remove(`${bucket.storage.endpoint}/${bucket.storage.bucket}/?cors`);
+      bucket.refuse('?cors', 403, undefined, 'PUT');
+      await letPanelUploadToManagedStorage({ warn });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(bucket.storage.secretAccessKey);
+    } finally {
+      __useManagedReleaseStorageForTests(null);
+    }
+  });
 
   it('registers, checks and deletes a file in the own bucket, and records that the key can write', async () => {
     const w = await workspace('own-flow');

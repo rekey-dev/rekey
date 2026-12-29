@@ -144,7 +144,7 @@ export default async function TemplateEditorPage({
         <p className="text-sm">Unknown event: {eventKey}</p>
         <Link
           href={`/applications/${id}/email/templates`}
-          className="text-sm text-[var(--color-primary)] hover:underline"
+          className="text-sm text-[var(--color-primary)] underline underline-offset-2"
         >
           ← Back to templates
         </Link>

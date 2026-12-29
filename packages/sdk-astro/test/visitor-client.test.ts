@@ -40,6 +40,20 @@ describe('visitorClient', () => {
     expect(sent().get('x-rekey-client-user-agent')).toBe('Mozilla/5.0 (iPhone) Safari/604.1');
   });
 
+  it('names the website from REKEY_WEBSITE_URL, or from the config over it', async () => {
+    process.env.REKEY_WEBSITE_URL = 'https://acme.example';
+    try {
+      const context = { request: new Request('https://app.example/api/sign-in'), clientAddress: '203.0.113.9' };
+      await visitorClient(context).auth.signIn({ email: 'a@b.co', password: 'pw' });
+      expect(sent().get('x-rekey-website')).toBe('https://acme.example');
+      fetchImpl.mockClear();
+      await visitorClient(context, { website: 'https://beta.acme.example' }).auth.signIn({ email: 'a@b.co', password: 'pw' });
+      expect(sent().get('x-rekey-website')).toBe('https://beta.acme.example');
+    } finally {
+      delete process.env.REKEY_WEBSITE_URL;
+    }
+  });
+
   it('forwards the platform country as a hint, on a billing call too', async () => {
     const request = new Request('https://app.example/api/checkout', { headers: { 'cf-ipcountry': 'in' } });
     await visitorClient({ request, clientAddress: '203.0.113.9' }).billing.getProviders();

@@ -9,6 +9,7 @@ import {
   recordDiagnosticBillingEvent,
   recordMoneyPathBillingEvent,
 } from '../billing-log/index.js';
+import { durationOf } from './coupon-duration.js';
 import { termsOf, type CouponRecord } from './coupon-terms.js';
 
 type Tx = Prisma.TransactionClient;
@@ -21,6 +22,7 @@ function actorOf(actor: CouponActor) {
 }
 
 function loggedTerms(coupon: CouponRecord) {
+  const { duration, durationMonths } = durationOf(coupon);
   return {
     active: coupon.active,
     ...termsOf(coupon),
@@ -28,6 +30,8 @@ function loggedTerms(coupon: CouponRecord) {
     endsAt: coupon.endsAt?.toISOString() ?? null,
     maxRedemptions: coupon.maxRedemptions,
     maxRedemptionsPerUser: coupon.maxRedemptionsPerUser,
+    ...(duration !== 'once' && { duration }),
+    ...(durationMonths !== null && { durationMonths }),
   };
 }
 

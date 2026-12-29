@@ -41,7 +41,7 @@ interface DependencyReport {
   redis: 'ok' | 'unreachable' | 'not_configured';
 }
 
-async function checkDependencies(app: FastifyInstance): Promise<DependencyReport> {
+export async function checkDependencies(app: FastifyInstance): Promise<DependencyReport> {
   let db: DependencyReport['db'] = 'ok';
   try {
     await prisma.$queryRaw`SELECT 1`;

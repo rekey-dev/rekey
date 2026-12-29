@@ -19,9 +19,11 @@ import { Command, CommanderError } from 'commander';
 import { registerInitCommand } from './commands/init.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerAppsCommand } from './commands/apps.js';
+import { registerOperatorsCommand } from './commands/operators.js';
 import { registerPlansCommand } from './commands/plans.js';
 import { registerCouponsCommand } from './commands/coupons.js';
 import { registerReleasesCommand } from './commands/releases.js';
+import { registerLicensesCommand } from './commands/licenses.js';
 import { registerBillingCommand } from './commands/billing.js';
 import { registerRefundsCommand } from './commands/refunds.js';
 import { registerPaymentsCommand } from './commands/payments.js';
@@ -66,6 +68,7 @@ export function buildProgram(): Command {
   registerInitCommand(program);
   registerDoctorCommand(program);
   registerAppsCommand(program);
+  registerOperatorsCommand(program);
   registerPlansCommand(program);
   registerCouponsCommand(program);
   registerBillingCommand(program);
@@ -74,6 +77,7 @@ export function buildProgram(): Command {
   registerListsCommand(program);
   registerAnalyticsCommand(program);
   registerReleasesCommand(program);
+  registerLicensesCommand(program);
 
   return program;
 }

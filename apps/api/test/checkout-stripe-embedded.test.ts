@@ -208,6 +208,17 @@ describe('Stripe on the checkout page', () => {
       expect(res.statusCode, res.body).toBe(200);
     }
 
+    it("uses Stripe's page, which asks for the address, when Stripe works out the tax", async () => {
+      const { billingConfig } = await prisma.application.findUniqueOrThrow({ where: { id: applicationId } });
+      await prisma.application.update({
+        where: { id: applicationId },
+        data: { billingConfig: { ...(billingConfig as Prisma.JsonObject), stripeTax: 'inclusive' } },
+      });
+      const res = await checkoutRequest(await buyer(), { mode: 'embedded' });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().data.mode).toBe('redirect');
+    });
+
     it('tells the page when the default price is charged because the one selected cannot be', async () => {
       await addRupeePrice();
       await prisma.billingCredentials.updateMany({ where: { applicationId, provider: 'stripe' }, data: { currencies: ['USD'] } });

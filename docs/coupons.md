@@ -239,7 +239,7 @@ Providers differ on this and the difference is not cosmetic, so checkout **refus
 
 | Provider | One-time purchase | Recurring subscription |
 |---|---|---|
-| Stripe | ✅ ad-hoc Coupon on the Checkout Session | ✅ same, `duration: once` — the first invoice only |
+| Stripe | ✅ ad-hoc Coupon on the Checkout Session | ✅ the first invoice, the first 1 to 36 months, or every invoice (see [How long a coupon lasts](#how-long-a-coupon-lasts)) |
 | PayPal | ✅ `amount.breakdown.discount` (Orders v2) | ❌ Subscriptions v1 has no per-subscription discount; the inline `plan` override would cut the price of *every* period |
 | Razorpay | ✅ the payment link is created for the net amount | ❌ subscriptions bill from the plan; Offers are dashboard-created, not per-checkout |
 
@@ -256,7 +256,7 @@ It used to be recorded at apply-time on the theory that slight overcounting was 
 **The unit is one checkout session**, enforced by a unique index on `(couponId, checkoutSessionId)`. That is what a coupon is actually sold at:
 
 - A **one-time** purchase (Stripe `mode: 'payment'`, PayPal Orders v2) emits no invoice at all, so redemption is recorded where fulfilment happens — checkout completion / order approval. Recording only at payment-success meant a single-use coupon discounted an unlimited number of one-off checkouts.
-- A **recurring** purchase gets a provider coupon with `duration: 'once'`, so only the first invoice is discounted. Renewals reuse the same session id and record nothing further. Redeeming per payment multiplied one discount by the number of periods the customer stayed.
+- A **recurring** purchase records one redemption for the subscription, however many invoices the coupon comes off. Renewals reuse the same session id and add no redemption; a discounted renewal adds its amount to that redemption's `discountAmount`, so "discount given" grows with each invoice while the limits still count one use.
 - Redemption is **not** in the same transaction as the `Payment` row, and never throws at the webhook applier. An exhausted coupon is a bookkeeping fact; rolling a collected payment back over it is a lost charge.
 
 A redemption records the currency charged, the amount taken off in it (`discountAmount`) and the price row (`planPriceId`). The operator's coupon totals are summed from those, per currency. Limits are counted across currencies: a single-use coupon is used up by one purchase in any of them.
@@ -289,11 +289,27 @@ percentageDiscount('HUF', 499000, 1500); // 74900: 749 Ft, a whole forint
 
 Always integers. Always clamped at the amount (a discount can never exceed the price). A percentage that does not land on a chargeable amount is rounded up, toward the buyer: 15% of 19.99 takes 3.00 and the buyer pays 16.99. In a currency charged in whole units only (HUF, TWD, MGA) the discount is rounded up to a whole unit.
 
-The provider is always handed the computed amount, never the percentage, so the provider cannot round it differently from Rekey.
+For a coupon that lasts one payment the provider is handed the computed amount, never the percentage, so it cannot round differently from Rekey. A coupon that lasts longer is handed to Stripe as a percentage, because the amount is worked out again on every invoice; Stripe's rounding can then differ from Rekey's quote by one of the currency's smallest unit, and the payment is still recorded as verified.
+
+## How long a coupon lasts
+
+`duration` says how many payments of a subscription a coupon comes off:
+
+| `duration` | Comes off | `durationMonths` |
+|---|---|---|
+| `once` (default) | the first payment | not used |
+| `repeating` | payments in the first 1 to 36 months of the subscription | required |
+| `forever` | every payment | not used |
+
+Set it when you create or update a coupon, in the panel's coupon form, with `rekey coupons create --lasts forever` (or `--lasts 6` for six months), or as `duration` and `durationMonths` on the API.
+
+- Only a **percentage** coupon can last longer than one payment. A fixed amount could make a cheaper plan free after the customer switches plan.
+- Only **Stripe** can honour one. Creating one answers 409 when no enabled provider can, and a subscription checkout on another provider, or in HUF, TWD or MGA, answers 400 and redeems nothing.
+- On a one-time purchase the duration changes nothing.
+- When the customer switches plan, the discount carries over unless the coupon is limited to plans that exclude the new one.
 
 ## What's deliberately not here yet
 
-- **Multi-period discounts.** A coupon buys the first invoice, matching the one redemption it records. "20% off for six months" is not expressible.
 - **PayPal / Razorpay recurring discounts.** Doing this honestly needs a discounted plan variant with an intro cycle, minted at plan-registration time — a different feature from applying a coupon at checkout. Until then those combinations are refused, not approximated.
 - **Stacked coupons.** One per checkout. If a customer wants "pay-in-full discount + first-month-free", model as one coupon.
 - **Promotion codes (Stripe-style code-vs-coupon).** We collapse them into one model. The provider abstraction can map at the seam later if needed.

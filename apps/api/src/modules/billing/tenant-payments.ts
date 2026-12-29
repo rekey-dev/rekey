@@ -23,6 +23,7 @@ export const TENANT_PAYMENT_SELECT = {
   currency: true,
   verification: true,
   description: true,
+  metadata: true,
   createdAt: true,
 } satisfies Prisma.PaymentSelect;
 
@@ -42,6 +43,11 @@ export const TENANT_PAYMENT_JSON_SCHEMA = {
     refundedAmount: {
       type: 'integer',
       description: 'Cumulative amount refunded so far, smallest currency unit.',
+    },
+    taxAmount: {
+      type: 'integer',
+      nullable: true,
+      description: 'The tax inside `amount`, smallest currency unit. Null when the provider worked none out.',
     },
     verification: {
       type: 'string',
@@ -86,6 +92,7 @@ export const TENANT_PAYMENT_JSON_SCHEMA = {
     'currency',
     'status',
     'refundedAmount',
+    'taxAmount',
     'verification',
     'provider',
     'refundable',
@@ -125,6 +132,17 @@ export const TENANT_PAYMENT_DETAIL_JSON_SCHEMA = {
 } as const;
 
 /**
+ * The tax a provider said was inside a payment, or null when it worked none out.
+ *
+ * @example
+ * taxAmountOf({ taxAmount: 317 }); // 317
+ */
+export function taxAmountOf(metadata: Prisma.JsonValue): number | null {
+  const tax = (metadata as { taxAmount?: unknown } | null)?.taxAmount;
+  return typeof tax === 'number' && Number.isSafeInteger(tax) && tax >= 0 ? tax : null;
+}
+
+/**
  * Payment rows as the operator API returns them. Two queries whatever the
  * number of rows: the payers' emails and the Application's providers.
  *
@@ -153,6 +171,7 @@ export async function toTenantPayments(applicationId: string, rows: readonly Ten
       currency: row.currency,
       status: row.status,
       refundedAmount: row.refundedAmount,
+      taxAmount: taxAmountOf(row.metadata),
       verification: row.verification === 'VERIFIED' ? 'verified' : 'unverified',
       provider: judged.provider,
       refundable: judged.refundable,

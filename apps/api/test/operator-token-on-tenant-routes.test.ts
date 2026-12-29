@@ -78,6 +78,27 @@ describe('operator personal access tokens on profile and list routes', () => {
     }
   });
 
+  it('a read token reads the email settings and the webhook list, and cannot add a webhook', async () => {
+    const w = await world();
+    const { raw } = await mintPat(w.ownerToken, ['read']);
+    const get = (path: string) =>
+      app.inject({ method: 'GET', url: `/api/v1/tenant/applications/${w.appId}${path}`, headers: { authorization: `Bearer ${raw}` } });
+    const email = await get('/email-config');
+    expect(email.statusCode, email.body).toBe(200);
+    expect(email.json().data).toHaveProperty('transport');
+    const hooks = await get('/webhooks');
+    expect(hooks.statusCode, hooks.body).toBe(200);
+    expect(hooks.json().data).toHaveProperty('httpsRequired');
+    const add = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tenant/applications/${w.appId}/webhooks`,
+      headers: { authorization: `Bearer ${raw}` },
+      payload: { url: 'https://hooks.example.com/x', events: ['*'] },
+    });
+    expect(add.statusCode).toBe(403);
+    expect(add.json().error.code).toBe('OPERATOR_TOKEN_NOT_ACCEPTED');
+  });
+
   it('a session still reaches the same routes', async () => {
     const w = await world();
     expect((await putSchema(w, w.ownerToken)).statusCode).toBe(200);

@@ -345,6 +345,12 @@ Recipient:
   → atomically: marks consumed, creates membership, issues fresh session scoped to the joined workspace.
 ```
 
+### With no email delivery
+
+Inviting works the same on a deployment that cannot send email. The response has `emailSent: false` and the same `token`, and the panel's Team page shows the link for the inviter to pass on. The person invited signs up from that link and lands in the workspace. Their address stays unconfirmed, and on a deployment with no way to confirm one (no email, no sign-in provider, no single sign-on) nothing is refused for that: they can create products, keys and further invitations. Once email is set up, the refusals for unconfirmed operators apply.
+
+A customer inviting a teammate into their team works the same way: `POST /api/v1/users/me/organizations/:id/invitations` returns the `token` with `emailSent: false`, the hosted portal shows the link, and the teammate signs up with the invited address and accepts. A customer on such a product cannot confirm their address, so they cannot add a passkey or two-factor sign-in, and cannot sign in at all while `requireEmailVerification` is on. Set up email delivery, send the confirmation from your own server with a secret key (it still gets `verificationToken`), or confirm the customer from the panel's Customers page.
+
 Properties:
 
 - **Single-use.** Replaying an accepted token returns `INVITATION_NOT_USABLE`.

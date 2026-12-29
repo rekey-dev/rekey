@@ -48,7 +48,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
-import { requireTenantSession } from '../../middleware/tenant-session.js';
+import { requireSessionOrOptedInToken } from '../../middleware/operator-auth.js';
 import { ensureAppAccess } from '../../lib/app-access.js';
 import { emailService } from './email.service.js';
 import { updateSenderIdentity } from './sender-identity.js';
@@ -132,7 +132,7 @@ const TestSendBody = z.object({
 // mutations are 'write' (APP_ADMIN grant or workspace OWNER/ADMIN); config,
 // logs, template reads, and previews are 'read'.
 
-/** Every route here sits behind `requireTenantSession` (plugin `onRequest` hook). */
+/** Every route here needs an operator session; the two that set `operatorToken` also take an access token. */
 const TENANT_SESSION_ERRORS = {
   401:
     'TENANT_SESSION_MISSING: no `Authorization: Bearer <accessToken>` header; or ' +
@@ -192,7 +192,7 @@ const EMAIL_SUPPRESSION = {
 } as const;
 
 export async function tenantEmailRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook('onRequest', requireTenantSession);
+  app.addHook('onRequest', requireSessionOrOptedInToken);
 
   // ---------- Send control: master switch, per-event, suppressions ----------
   //
@@ -555,10 +555,10 @@ export async function tenantEmailRoutes(app: FastifyInstance): Promise<void> {
   app.get(
     '/:id/email-config',
     {
-      config: { access: { scope: 'developer:read' } },
+      config: { access: { scope: 'developer:read' }, operatorToken: true },
       schema: {
         tags: ['Tenant · Email'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: "Get an Application's email config and effective transport",
         description:
           'Requires **read** access to this Application, OWNER/ADMIN, or a MEMBER holding ' +
@@ -1118,7 +1118,7 @@ export async function tenantEmailRoutes(app: FastifyInstance): Promise<void> {
                 },
                 via: {
                   type: 'string',
-                  enum: ['byo_resend', 'byo_smtp', 'default_resend'],
+                  enum: ['byo_resend', 'byo_smtp', 'default_resend', 'default_smtp'],
                   description: 'Present when `kind` is "sent".',
                 },
                 message: {

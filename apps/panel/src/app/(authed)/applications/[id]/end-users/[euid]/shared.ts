@@ -47,6 +47,8 @@ export interface EndUserDetailDto {
     createdAt: string;
     updatedAt: string;
   };
+  /** The authenticator app on the account; null when there is none. `enrolled` false is a setup never finished. */
+  mfa: { enrolled: boolean; enrolledAt: string | null } | null;
   passkeys: Array<{
     id: string;
     credentialId: string;
@@ -287,6 +289,8 @@ export interface LicenceSeat {
   licenseId: string;
   label: string | null;
   machineFingerprint: string;
+  appVersion?: string | null;
+  os?: string | null;
   /** The sign-in device on the same machine, when there is one. */
   deviceId: string | null;
   lastSeenAt: string;

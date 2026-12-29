@@ -9,17 +9,18 @@
  * routes (sign-up, sign-in, mfa-verify, magic-link, passkey-authenticate,
  * refresh, password reset) accept the Application's publishable key via
  * `requirePublishableOrSecretKey`, and `RekeyBrowserClient` in client.ts is
- * exactly that path. These widgets delegate anyway, for two reasons that still
- * hold: your server is where the httpOnly session cookie lives (a token in JS
- * is a token an XSS can read), and the *authenticated* half of `/auth/*`,
- * password change, MFA enrollment, passkey registration, is secret-key-only.
+ * exactly that path. These widgets delegate anyway, because your server is
+ * where the httpOnly session cookie lives: a token in JS is a token an XSS can
+ * read.
  *
  * So, exactly like Clerk's components talk to Clerk's FAPI, they delegate
  * writes to *your* server: you pass a Server Action (or a route URL) and the
  * widget renders the form/buttons around it. Your action runs `@rekey.dev/node`
  * server-side (with the secret) and rotates the session cookie; the provider
  * then reflects the new user on the next load. Reach for `RekeyBrowserClient`
- * instead when you genuinely have no backend.
+ * instead when you genuinely have no backend. The exceptions are in `<SignIn>`:
+ * a passkey, an emailed code, and a sign-in with no `action` run in the
+ * browser, and hand the session to `onSuccess`.
  *
  * Two integration styles, pick per prop:
  *   - `action`: a function (Next.js Server Action) wired to `<form action={…}>`.
@@ -34,9 +35,14 @@
  */
 
 import * as React from 'react';
+import type { AuthResultDto } from '@rekey.dev/shared-types';
+import { Alert, BusyButton, describedBy } from './form-parts.js';
 import { useUser } from './hooks.js';
 import { useOAuthProviders } from './oauth-providers.js';
+import { useSignInFlow, type SignInAction, type SignInFlow } from './sign-in-flow.js';
+import { EmailCodeStep, MfaStep } from './sign-in-steps.js';
 import { Themed, useCx, type AppearanceProp } from './theme.js';
+import { browserSupportsPasskeys } from './webauthn.js';
 
 /** A Next.js Server Action bound to a `<form>`, `(formData) => void | Promise<void>`. */
 export type FormAction = (formData: FormData) => void | Promise<void>;
@@ -142,20 +148,9 @@ function OAuthButtons({ providers }: { providers: OAuthProvider[] }): React.JSX.
   );
 }
 
-/** Inline error/info banner (server flows surface a message via this). */
-function Alert({ kind, children }: { kind: 'error' | 'info'; children: React.ReactNode }): React.JSX.Element | null {
-  const cx = useCx();
-  if (!children) return null;
-  return (
-    <div role={kind === 'error' ? 'alert' : 'status'} className={cx(`rekey-alert rekey-alert-${kind}`, 'alert')}>
-      {children}
-    </div>
-  );
-}
-
 /** Form props spread helper, prefer the Server Action, else POST to the URL. */
-function formProps(action?: FormAction, url?: string): { action: FormAction } | { action: string; method: 'post' } | Record<string, never> {
-  if (action) return { action };
+function formProps(action?: FormAction | SignInAction, url?: string): { action: FormAction } | { action: string; method: 'post' } | Record<string, never> {
+  if (action) return { action: action as FormAction };
   if (url) return { action: url, method: 'post' };
   return {};
 }
@@ -165,10 +160,39 @@ function formProps(action?: FormAction, url?: string): { action: FormAction } | 
 // ---------------------------------------------------------------------------
 
 export interface SignInProps {
-  /** Server Action for email+password sign-in. Reads `email` + `password` from FormData. */
-  action?: FormAction;
-  /** Or a route URL the form POSTs to. */
+  /**
+   * Server Action for email+password sign-in. Reads `email` + `password` from
+   * FormData. With `mfaAction` or `onSuccess` set it may return a
+   * `SignInActionResult`: a two-factor challenge opens the code step, and an
+   * `error` is shown in the card.
+   */
+  action?: SignInAction;
+  /** Or a route URL the form POSTs to. The code step cannot open from a POST; use `action`. */
   actionUrl?: string;
+  /**
+   * Server Action that finishes a sign-in with a two-factor code. Reads
+   * `mfaChallengeToken` + `code` from FormData and sets your session cookie.
+   * Without it the code is checked from the browser and `onSuccess` gets the session.
+   */
+  mfaAction?: SignInAction;
+  /**
+   * Called once when the user is signed in. The argument is the session, with
+   * its tokens, when the browser signed them in (a passkey, an emailed code, or
+   * no `action`): hand it to your server for an httpOnly cookie. It is `null`
+   * when your Server Action did, and holds the cookie already.
+   */
+  onSuccess?: (session: AuthResultDto | null) => void | Promise<void>;
+  /**
+   * Offer "Sign in with a passkey" where the browser supports it. The browser
+   * cannot read whether the Application has passkeys on, so set this when you
+   * have turned them on in the panel. Needs `onSuccess` and the publishable key.
+   */
+  passkey?: boolean;
+  /**
+   * Offer "Email me a code", which mails a 6-digit sign-in code. It works when
+   * the `magic_link` method is on. Needs `onSuccess` and the publishable key.
+   */
+  emailCode?: boolean;
   /** Magic-link Server Action (reads `email`). Renders the magic-link affordance when set. */
   magicLinkAction?: FormAction;
   /** Or a magic-link route URL. */
@@ -202,14 +226,63 @@ export interface SignInProps {
   className?: string;
 }
 
+/** False while server-rendering and on the first client render, so hydration matches. */
+function usePasskeySupport(): boolean {
+  const [supported, setSupported] = React.useState(false);
+  React.useEffect(() => setSupported(browserSupportsPasskeys()), []);
+  return supported;
+}
+
+function useMissingOnSuccessWarning({ passkey, emailCode, onSuccess }: SignInProps): void {
+  const sessionIsDropped = Boolean(passkey || emailCode) && !onSuccess;
+  React.useEffect(() => {
+    if (sessionIsDropped && !isProductionBuild()) {
+      console.warn(
+        '@rekey.dev/react: <SignIn passkey> and <SignIn emailCode> sign the user in from the browser. ' +
+          'Pass onSuccess to receive the session, or it is lost.',
+      );
+    }
+  }, [sessionIsDropped]);
+}
+
 function SignInBody(props: SignInProps): React.JSX.Element {
+  const flow = useSignInFlow(props);
+  useMissingOnSuccessWarning(props);
+  const { step } = flow;
+  if (step.name === 'mfa') return <MfaStep flow={flow} />;
+  if (step.name === 'email-code') return <EmailCodeStep flow={flow} email={step.email} />;
+  return <SignInStart {...props} flow={flow} />;
+}
+
+function SignInStart({ flow, ...props }: SignInProps & { flow: SignInFlow }): React.JSX.Element {
   const cx = useCx();
   const {
-    action, actionUrl, magicLinkAction, magicLinkUrl,
-    signUpUrl, forgotPasswordUrl, error,
-    title = 'Sign in', subtitle,
+    action, actionUrl, mfaAction, onSuccess, magicLinkAction, magicLinkUrl,
+    signUpUrl, forgotPasswordUrl, title = 'Sign in', subtitle,
   } = props;
+  const id = React.useId();
+  const emailField = React.useRef<HTMLInputElement>(null);
   const oauthProviders = useResolvedOAuthProviders(props.oauthProviders, props);
+  const offersPasskey = usePasskeySupport() && props.passkey === true;
+  const handledHere = Boolean(mfaAction || onSuccess) && !actionUrl;
+  const waiting = flow.task !== null;
+  const error = flow.error?.message ?? (waiting ? null : props.error);
+  const wrongCredentials = flow.error?.code === 'INVALID_CREDENTIALS';
+  const fieldState = {
+    'aria-invalid': wrongCredentials || undefined,
+    'aria-describedby': describedBy(wrongCredentials && `${id}-error`),
+  };
+
+  const cameBack = React.useRef(flow.email !== '' || flow.error !== null);
+  React.useEffect(() => {
+    if (cameBack.current) emailField.current?.focus();
+  }, []);
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>): void {
+    e.preventDefault();
+    flow.submitPassword(new FormData(e.currentTarget));
+  }
+
   return (
     <div className={cx('rekey-card', 'card')}>
       <div className={cx('rekey-header', 'header')}>
@@ -217,45 +290,81 @@ function SignInBody(props: SignInProps): React.JSX.Element {
         {subtitle && <p className={cx('rekey-subtitle', 'subtitle')}>{subtitle}</p>}
       </div>
 
-      <Alert kind="error">{error}</Alert>
+      <Alert kind="error" id={`${id}-error`}>{error}</Alert>
 
+      {offersPasskey && (
+        <BusyButton
+          block busy={flow.task === 'passkey'} busyLabel="Waiting for your passkey…"
+          disabled={waiting} onClick={flow.startPasskey}
+        >
+          Sign in with a passkey
+        </BusyButton>
+      )}
       <OAuthButtons providers={oauthProviders} />
-      {oauthProviders.length > 0 && <div className={cx('rekey-divider', 'divider')}>or</div>}
+      {(offersPasskey || oauthProviders.length > 0) && <div className={cx('rekey-divider', 'divider')}>or</div>}
 
-      <form {...formProps(action, actionUrl)} className="rekey-stack">
+      {/* method="post" keeps the password out of the URL if the form is sent before the page has hydrated. */}
+      <form
+        {...(handledHere && !action ? { method: 'post' } : formProps(action, actionUrl))}
+        {...(handledHere && { onSubmit })}
+        className="rekey-stack"
+      >
         <div className="rekey-field">
           <label className={cx('rekey-label', 'label')} htmlFor="rekey-signin-email">Email</label>
           <input
-            id="rekey-signin-email" name="email" type="email" required autoComplete="email"
+            {...fieldState}
+            ref={emailField}
+            id="rekey-signin-email" name="email" type="email" required defaultValue={flow.email}
+            autoComplete={offersPasskey ? 'username webauthn' : 'email'}
             placeholder="you@example.com" className={cx('rekey-input', 'input')}
           />
         </div>
         <div className="rekey-field">
           <label className={cx('rekey-label', 'label')} htmlFor="rekey-signin-password">Password</label>
           <input
+            {...fieldState}
             id="rekey-signin-password" name="password" type="password" required autoComplete="current-password"
             placeholder="Your password" className={cx('rekey-input', 'input')}
           />
         </div>
-        <button type="submit" className={cx('rekey-btn rekey-btn-primary rekey-btn-block', 'buttonPrimary')}>
+        <BusyButton
+          type="submit" variant="primary" block
+          busy={flow.task === 'password'} busyLabel="Signing in…" disabled={waiting}
+        >
           Sign in
-        </button>
+        </BusyButton>
+        {props.emailCode && (
+          <BusyButton
+            block busy={flow.task === 'email-code-start'} busyLabel="Sending…" disabled={waiting}
+            onClick={() => {
+              const field = emailField.current;
+              if (field?.reportValidity()) flow.startEmailCode(field.value.trim());
+            }}
+          >
+            Email me a code
+          </BusyButton>
+        )}
       </form>
 
       {(magicLinkAction || magicLinkUrl) && (
         <>
-          <div className={cx('rekey-divider', 'divider')}>or get a sign-in link by email</div>
-          <form {...formProps(magicLinkAction, magicLinkUrl)} className="rekey-row">
-            <input
-              name="email" type="email" required autoComplete="email" aria-label="Email for a sign-in link"
-              placeholder="you@example.com" className={cx('rekey-input', 'input')}
-            />
-            <button
-              type="submit" className={cx('rekey-btn rekey-btn-secondary', 'buttonSecondary')}
-              style={{ flexShrink: 0 }}
-            >
-              Email me a link
-            </button>
+          <div className={cx('rekey-divider', 'divider')}>or</div>
+          <form {...formProps(magicLinkAction, magicLinkUrl)} className="rekey-field">
+            <label className={cx('rekey-label', 'label')} htmlFor={`${id}-link-email`}>
+              Email for a sign-in link
+            </label>
+            <div className="rekey-row">
+              <input
+                id={`${id}-link-email`} name="email" type="email" required autoComplete="email"
+                placeholder="you@example.com" className={cx('rekey-input', 'input')}
+              />
+              <button
+                type="submit" className={cx('rekey-btn rekey-btn-secondary', 'buttonSecondary')}
+                style={{ flexShrink: 0 }}
+              >
+                Email me a link
+              </button>
+            </div>
           </form>
         </>
       )}
@@ -272,8 +381,14 @@ function SignInBody(props: SignInProps): React.JSX.Element {
 }
 
 /**
- * Drop-in sign-in card: email + password, optional magic-link, optional OAuth.
- * Delegates the actual sign-in to your server (`action` / `actionUrl`).
+ * Drop-in sign-in card: email + password, and optionally a passkey, an emailed
+ * code, a magic link and OAuth. Delegates the password sign-in to your server
+ * (`action` / `actionUrl`), or signs in from the browser with the publishable
+ * key when you pass only `onSuccess`.
+ *
+ * An account with two-factor on needs a second step. Pass `mfaAction` and
+ * return what `signIn()` returned from `action`: the card then asks for the
+ * authenticator or recovery code.
  *
  * OAuth buttons come from `oauthProviders` when you pass it. Otherwise, with
  * `oauthStartUrl` or `oauthStartAction` set, the card shows whichever providers
@@ -293,6 +408,9 @@ function SignInBody(props: SignInProps): React.JSX.Element {
  * // Buttons for every provider enabled on the Application, each starting
  * // `startOAuth` in one Server Action that reads `formData.get("provider")`.
  * <SignIn action={signInAction} oauthStartAction={startOAuthAction} />
+ *
+ * // Two-factor on your server, and a passkey or an emailed code from the browser.
+ * <SignIn action={signInAction} mfaAction={mfaAction} passkey emailCode onSuccess={saveSession} />
  * ```
  */
 export function SignIn(props: SignInProps): React.JSX.Element {
