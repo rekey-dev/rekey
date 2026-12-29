@@ -1,13 +1,14 @@
 import * as React from 'react';
 import Link from '@/components/Link';
 import { redirect } from 'next/navigation';
-import { errorQuery, readErrorFlash, api, PanelApiError } from '@/lib/api';
+import { errorQuery, readErrorFlash, api, getMe, PanelApiError } from '@/lib/api';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { ApiErrorText } from '@/components/api-error';
 import { SavedBanner } from '@/components/SavedBanner';
 import { EmailCredentialsForm } from './EmailCredentialsForm';
+import { sendTestEmail } from './test-email';
 import { Banner } from '@/components/Banner';
 import { dangerButtonClass } from '@/components/Button';
 import { StickyFormFooter } from '@/components/StickyFormFooter';
@@ -101,6 +102,7 @@ async function saveCreds(applicationId: string, formData: FormData): Promise<voi
     }
     throw err;
   }
+  if (formData.get('intent') === 'test') await sendTestEmail(applicationId, true);
   redirect(`/applications/${applicationId}/email?saved=1`);
 }
 
@@ -158,6 +160,13 @@ const ERR: Record<string, string> = {
   EMAIL_REPLY_TO_INVALID: 'Reply-To must be a single email address.',
   EMAIL_SUPPORT_EMAIL_INVALID: 'The support address must be a single email address.',
   smtp_missing: 'SMTP needs host, a valid port (1–65535), username, and password.',
+  EMAIL_TEST_NO_TRANSPORT:
+    'The test email was not sent: this product has no way to send email yet. Add your own sending account below.',
+  EMAIL_NOT_VERIFIED: 'Confirm your own email address first, then send yourself a test.',
+  EMAIL_ADDRESS_SUPPRESSED:
+    'The test email was not sent: your own address is on this product’s Suppressions list. Remove it there if you know it works.',
+  AUTH_EMAIL_RECIPIENT_CAPPED:
+    'The test email was not sent: your address has had its limit of email from this product for now. Try again later.',
   BILLING_CREDENTIALS_INVALID: 'Credentials were rejected. Check the values and try again.',
 };
 
@@ -178,8 +187,9 @@ export default async function EmailPage({
   const { detail: errorDetail, fix: errorFix } = await readErrorFlash(error);
   const saved = typeof sp.saved === 'string';
   const removed = typeof sp.removed === 'string';
+  const testSent = sp.test === 'sent';
 
-  const [config, control, stats] = await Promise.all([
+  const [config, control, stats, me] = await Promise.all([
     api<EmailConfigRow>({
       method: 'GET',
       path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/email-config`,
@@ -192,6 +202,7 @@ export default async function EmailPage({
       method: 'GET',
       path: `/api/v1/tenant/applications/${encodeURIComponent(id)}/email-stats?hours=24`,
     }).catch(() => null),
+    getMe(),
   ]);
 
   const saveCredsBound = saveCreds.bind(null, id);
@@ -200,10 +211,16 @@ export default async function EmailPage({
 
   return (
     <div className="space-y-6">
-      {(saved || removed) && (
+      {(saved || removed || testSent) && (
         <SavedBanner
-          params={['saved', 'removed']}
-          message={saved ? 'Email settings saved.' : 'Your own sending account was removed. Email now goes through the default sender.'}
+          params={['saved', 'removed', 'test']}
+          message={[
+            saved ? 'Email settings saved.' : '',
+            removed ? 'Your own sending account was removed. Email now goes through the default sender.' : '',
+            testSent ? `Test email sent to ${me.user.email}. If it does not arrive, check your spam folder.` : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
         />
       )}
       {error && (
@@ -218,7 +235,7 @@ export default async function EmailPage({
           <div className="flex items-center gap-3">
             <Link
               href={`/applications/${id}/email/logs`}
-              className="text-xs font-medium text-[var(--color-primary)] hover:underline"
+              className="text-xs font-medium text-[var(--color-primary)] underline underline-offset-2"
             >
               View send logs →
             </Link>
@@ -243,6 +260,19 @@ export default async function EmailPage({
           <p className="text-xs font-mono text-[var(--color-muted-fg)]">
             From: {config.effectiveFromAddress}
           </p>
+        )}
+        {config.transport !== 'none' && (
+          <ActionForm action={sendTestEmail.bind(null, id, false)} className="flex flex-wrap items-center gap-3">
+            <SubmitButton
+              className="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:opacity-60"
+              pendingLabel="Sending test…"
+            >
+              Send me a test
+            </SubmitButton>
+            <span className="text-xs text-[var(--color-muted-fg)]">
+              Sends the welcome email with sample details to {me.user.email}, through the saved settings.
+            </span>
+          </ActionForm>
         )}
       </section>
 
@@ -361,7 +391,7 @@ export default async function EmailPage({
             on{' '}
             <Link
               href={`/applications/${id}/email/logs`}
-              className="font-medium text-[var(--color-primary)] hover:underline"
+              className="font-medium text-[var(--color-primary)] underline underline-offset-2"
             >
               Delivery
             </Link>

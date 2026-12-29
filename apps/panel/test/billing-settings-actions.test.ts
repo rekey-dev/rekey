@@ -27,7 +27,7 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
-const { setOnUnavailableCurrency, setReportingCurrency } = await import('@/app/(authed)/applications/[id]/billing/actions');
+const { setGuestCheckout, setOnUnavailableCurrency, setReportingCurrency, setStripeTax } = await import('@/app/(authed)/applications/[id]/billing/actions');
 
 function form(code: string): FormData {
   const data = new FormData();
@@ -53,6 +53,22 @@ describe('setReportingCurrency', () => {
   it.each(['', 'EU', 'EURO', '€'])('sends nothing for %j', async (code) => {
     await expect(setReportingCurrency('app_1', form(code))).rejects.toThrow('error=reportingCurrency');
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('setStripeTax', () => {
+  it.each(['off', 'inclusive'] as const)('patches the billing config with %s', async (stripeTax) => {
+    calls.length = 0;
+    await expect(setStripeTax('app_1', stripeTax)).rejects.toThrow('REDIRECT /applications/app_1/billing/settings?saved=stripeTax');
+    expect(calls[0]).toMatchObject({ method: 'PATCH', body: { stripeTax } });
+  });
+});
+
+describe('setGuestCheckout', () => {
+  it.each([true, false])('patches the billing config with %s', async (guestCheckout) => {
+    calls.length = 0;
+    await expect(setGuestCheckout('app_1', guestCheckout)).rejects.toThrow('REDIRECT /applications/app_1/billing/settings?saved=guestCheckout');
+    expect(calls[0]).toMatchObject({ method: 'PATCH', body: { guestCheckout } });
   });
 });
 

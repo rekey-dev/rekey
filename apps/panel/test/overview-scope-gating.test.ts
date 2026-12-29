@@ -164,6 +164,7 @@ describe('Application Overview', () => {
     const before = await renderOverview();
     expect(text(before)).toContain('Set up your product');
     overrides['/api-keys'] = [{ id: 'k', revokedAt: null }];
+    overrides['/email-config'] = { transport: 'byo_smtp' };
     const after = await renderOverview();
     expect(text(after)).not.toContain('Set up your product');
   });

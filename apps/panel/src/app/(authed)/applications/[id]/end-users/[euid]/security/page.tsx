@@ -22,11 +22,20 @@ import { Banner } from '@/components/Banner';
 import { EmptyState } from '@/components/EmptyState';
 import { ActionForm } from '@/components/ActionForm';
 import { RevealActionForm } from '@/components/RevealActionForm';
+import { Modal } from '@/components/Modal';
+import { Field } from '@/components/Field';
 import { WhileUrlHas } from '@/components/WhileUrlHas';
 import { SubmitButton } from '@/components/SubmitButton';
 import Link from '@/components/Link';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { endImpersonations, impersonate, revokeAllSessions, revokeSession, unlockAccount } from '../actions';
+import {
+  endImpersonations,
+  impersonate,
+  removeTwoFactor,
+  revokeAllSessions,
+  revokeSession,
+  unlockAccount,
+} from '../actions';
 import { SupportFeedback } from '../support-feedback';
 import {
   getEndUserDetail,
@@ -144,6 +153,42 @@ export default async function EndUserSecurityPage({
           </span>
         </div>
       </Card>
+
+      {detail.mfa?.enrolled && (
+        <Card className="space-y-3">
+          <SectionHeader
+            title="Two-step sign-in"
+            description={`On since ${detail.mfa.enrolledAt ? formatDateTime(new Date(detail.mfa.enrolledAt)) : 'an unknown date'}. A customer who lost their authenticator app and their backup codes cannot sign in, and cannot turn it off themselves.`}
+          />
+          <Modal
+            title="Remove two-step sign-in?"
+            trigger="Remove two-step sign-in"
+            triggerClassName="rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)]"
+          >
+            <ActionForm action={removeTwoFactor.bind(null, id, euid)} className="space-y-3">
+              <Banner tone="warning">
+                Be sure who is asking. This is what someone who stole a password would ask for, so the reason below is
+                recorded under your name.
+              </Banner>
+              <Field label="Reason" required hint="Recorded in the activity trail.">
+                <input
+                  type="text"
+                  name="reason"
+                  required
+                  maxLength={280}
+                  placeholder="lost phone, identity verified on call"
+                  className={inputCls}
+                />
+              </Field>
+              <SubmitButton pendingLabel="Removing…">Remove two-step sign-in</SubmitButton>
+            </ActionForm>
+          </Modal>
+          <p className="text-[11px] text-[var(--color-muted-fg)]">
+            Owners and admins only. Removes the authenticator app and its backup codes, so the next sign-in needs no
+            code. Passkeys and open sessions are left alone.
+          </p>
+        </Card>
+      )}
 
       <section className="space-y-3">
         <SectionHeader

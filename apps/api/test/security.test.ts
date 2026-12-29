@@ -586,7 +586,7 @@ describe('Phase-1 security hardening', () => {
     expect(replay.json().data.alreadyLinked).toBe(true);
   });
 
-  it('link refuses unverified emails (account-takeover guard)', async () => {
+  it('a signed-in user can link a provider that does not assert email_verified (Microsoft work accounts)', async () => {
     const b = await bootstrap('link-unver');
     const eu = await app
       .inject({
@@ -625,8 +625,8 @@ describe('Phase-1 security hardening', () => {
       },
       payload: { code: 'mock-code' },
     });
-    expect(res.statusCode).toBe(401);
-    expect(res.json().error.code).toBe('OAUTH_EMAIL_NOT_VERIFIED');
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().data).toMatchObject({ provider: 'google', providerAccountId: 'unver-id', alreadyLinked: false });
   });
 
   it('unlink refuses to leave the account with no sign-in method', async () => {

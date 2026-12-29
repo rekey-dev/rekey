@@ -2,6 +2,7 @@
 
 import { redirect } from 'next/navigation';
 import { api, errorQuery, PanelApiError } from '@/lib/api';
+import { addressLines } from '@/lib/address-lines';
 import { PRIMARY_METHODS } from './methods';
 
 export async function saveAuth(applicationId: string, formData: FormData): Promise<void> {
@@ -43,6 +44,9 @@ export async function saveAuth(applicationId: string, formData: FormData): Promi
   const accountDeletion = (
     deletionRaw === 'server_only' || deletionRaw === 'off' ? deletionRaw : 'self_service'
   ) as 'self_service' | 'server_only' | 'off';
+  const passkeyDomain = String(formData.get('passkeyDomain') ?? '').trim().toLowerCase();
+  const listedPasskeyPages = addressLines(formData, 'passkeyPages');
+  const passkeyPages = listedPasskeyPages.length > 0 ? listedPasskeyPages : [`https://${passkeyDomain}`];
   // Only ever HS256 or RS256, anything else is a crafted form post, and the
   // API would reject it anyway. Falling back to HS256 keeps the default.
   const rawAlg = String(formData.get('tokenAlg') ?? '');
@@ -82,7 +86,9 @@ export async function saveAuth(applicationId: string, formData: FormData): Promi
         deviceBinding,
         deviceRelease,
         deviceOverLimit,
+        websiteOrigins: addressLines(formData, 'websiteOrigins'),
         accountDeletion,
+        webauthn: passkeyDomain === '' ? null : { rpId: passkeyDomain, rpOrigins: passkeyPages },
         tokenAlg,
         redirectUrls,
         appUrl,

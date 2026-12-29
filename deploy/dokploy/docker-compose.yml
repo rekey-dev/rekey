@@ -1,0 +1,134 @@
+# Rekey for Dokploy's template import: the API, the operator panel and the
+# customer portal built from the public repository, with Postgres and Valkey.
+# template.toml beside this file supplies the addresses and the secrets.
+#
+# See docs/deploy-dokploy.md. The hardened route, with a proxy secret and a
+# private network between the apps, is docker-compose.prod.yml (DEPLOY.md).
+
+services:
+  api:
+    expose:
+      - 3030
+    build:
+      context: https://github.com/rekey-dev/rekey.git#${REKEY_VERSION:-main}
+      target: api-runtime
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://rekey:${POSTGRES_PASSWORD}@postgres:5432/rekey?schema=public
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@valkey:6379
+      - JWT_SECRET=${JWT_SECRET}
+      - SUPER_ADMIN_KEY=${SUPER_ADMIN_KEY}
+      - INTERNAL_CALLER_SECRET=${INTERNAL_CALLER_SECRET}
+      # 64 hex characters. Copy it somewhere safe after the first deploy:
+      # provider credentials and signing keys cannot be read back without it.
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      # Set only while ENCRYPTION_KEY is being replaced: docs/secrets-leaked.md.
+      - ENCRYPTION_KEY_PREVIOUS=${ENCRYPTION_KEY_PREVIOUS:-}
+      - API_URL=${API_URL}
+      - PUBLIC_WEBHOOK_BASE_URL=${API_URL}
+      - PANEL_URL=${PANEL_URL}
+      - PUBLIC_PORTAL_URL=${PORTAL_URL}
+      - CORS_ALLOWED_ORIGINS=${PANEL_URL},${PORTAL_URL}
+      # No open sign-up page: the first account is made with the admin key.
+      - OPERATOR_SIGNUP_MODE=${OPERATOR_SIGNUP_MODE:-invite}
+      - WORKSPACE_CREATION=${WORKSPACE_CREATION:-disabled}
+      - OPERATOR_MCP_ENABLED=${OPERATOR_MCP_ENABLED:-true}
+      - RESEND_DEFAULT_API_KEY=${RESEND_DEFAULT_API_KEY:-}
+      - RESEND_DEFAULT_FROM=${RESEND_DEFAULT_FROM:-}
+      # Password resets, team invitations and alerts for the people who run
+      # Rekey. Never used for a product's mail to its customers.
+      - SMTP_DEFAULT_HOST=${SMTP_DEFAULT_HOST:-}
+      - SMTP_DEFAULT_PORT=${SMTP_DEFAULT_PORT:-}
+      - SMTP_DEFAULT_SECURE=${SMTP_DEFAULT_SECURE:-}
+      - SMTP_DEFAULT_USER=${SMTP_DEFAULT_USER:-}
+      - SMTP_DEFAULT_PASSWORD=${SMTP_DEFAULT_PASSWORD:-}
+      - SMTP_DEFAULT_FROM=${SMTP_DEFAULT_FROM:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3030/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  panel:
+    expose:
+      - 3031
+    build:
+      context: https://github.com/rekey-dev/rekey.git#${REKEY_VERSION:-main}
+      target: panel-runtime
+      args:
+        NEXT_PUBLIC_API_URL: ${API_URL}
+        NEXT_PUBLIC_APP_URL: ${PANEL_URL}
+    environment:
+      - NODE_ENV=production
+      - REKEY_URL=http://api:3030
+      - INTERNAL_CALLER_SECRET=${INTERNAL_CALLER_SECRET}
+      - PANEL_URL=${PANEL_URL}
+      - NEXT_PUBLIC_API_URL=${API_URL}
+      - NEXT_PUBLIC_APP_URL=${PANEL_URL}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3031/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  portal:
+    expose:
+      - 3050
+    build:
+      context: https://github.com/rekey-dev/rekey.git#${REKEY_VERSION:-main}
+      target: portal-runtime
+    environment:
+      - NODE_ENV=production
+      - REKEY_URL=http://api:3030
+      - INTERNAL_CALLER_SECRET=${INTERNAL_CALLER_SECRET}
+      - PORTAL_BASE_URL=${PORTAL_URL}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3050/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=rekey
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=rekey
+    volumes:
+      - rekey-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rekey -d rekey"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    command: ["valkey-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    environment:
+      - REDISCLI_AUTH=${REDIS_PASSWORD}
+    volumes:
+      - rekey-valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  rekey-postgres:
+  rekey-valkey:

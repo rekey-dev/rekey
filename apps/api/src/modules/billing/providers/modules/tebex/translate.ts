@@ -194,6 +194,7 @@ export function translateTebexEvent(payload: unknown, ctx: TranslateCtx): Domain
           providerRefundId: tebexRefundId(charge.providerPaymentId),
           refundStatus: 'succeeded',
           chargeback: true,
+          disputeLost: true,
         },
       ];
     }

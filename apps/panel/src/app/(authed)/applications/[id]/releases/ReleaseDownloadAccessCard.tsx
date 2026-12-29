@@ -53,7 +53,7 @@ export function ReleaseDownloadAccessCard({
         <p className="mt-1 text-sm text-[var(--color-muted-fg)]">
           These settings apply to the update feed, the Tauri updater endpoint and download links. Choose the
           options that match how customers use your app. You can turn on more than one.{' '}
-          <a href={GUIDE} target="_blank" rel="noreferrer" className="text-[var(--color-primary)] hover:underline">
+          <a href={GUIDE} target="_blank" rel="noreferrer" className="text-[var(--color-primary)] underline underline-offset-2">
             Compare the options
           </a>
           .

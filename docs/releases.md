@@ -268,7 +268,11 @@ file and why:
 |---|---|
 | `RELEASE_SIGNATURE_INVALID` | A signature is by another key, or does not match the file. |
 | `RELEASE_SIGNATURE_MISSING` | A file has no signature. |
-| `RELEASE_SIGNATURE_UNVERIFIABLE` | Rekey has not read the file: it is registered by address, or its upload check has not passed. |
+| `RELEASE_SIGNATURE_UNVERIFIABLE` | An uploaded file's check has not passed yet. |
+
+A file linked by address is never read by Rekey, so its signature is checked
+against the key only, and it publishes once that passes. Tauri's updater still
+checks the file itself before it installs it.
 
 A file registered to publish when its check passes stays a draft when its
 signature does not verify. The panel shows each file as Verified, Invalid,
@@ -780,6 +784,8 @@ show(`Download ${download.fileName} before ${download.expiresAt ?? 'any time'}.`
 
 ## The electron-updater feed
 
+In an Electron app that checks a licence with `@rekey.dev/node/desktop`, `updateHeaders()` gives the headers this feed and the download need; [electron.md](electron.md) has the wiring.
+
 Point electron-updater's generic provider at `/api/v1/releases/feed`. It asks
 for `{channel}.yml` on Windows, `{channel}-mac.yml` on macOS and
 `{channel}-linux.yml` or `{channel}-linux-{arch}.yml` on Linux, and gets the
@@ -814,6 +820,10 @@ redirect to your storage, so a download that still carries
 download link carries its own token, valid for 15 minutes, and the licence is
 checked again when it is used. Write `authorization` in lowercase: older
 electron-updater versions drop only the lowercase name on a redirect.
+
+Give `setFeedURL` the `https` address: over `http` the first request carries
+the licence key unencrypted. The feed's file links are relative, so downloads
+use the same address.
 
 The machine must have activated the licence first. Reading the feed never
 takes a seat. The feed has no file for Android.
@@ -914,8 +924,8 @@ key of the bundle the app was installed from first, then the plain one.
 The answer is the platforms form of Tauri's JSON, plus `minimumVersion`, the
 floor an install offered this version must meet, as in
 [Mandatory updates](#mandatory-updates). Tauri ignores it; read it from
-`update.rawJson.minimumVersion`. The download links are absolute, on the host
-the app called, and carry a token valid for 15 minutes; a licence is
+`update.rawJson.minimumVersion`. The download links are absolute, on the
+deployment's public `https` address, and carry a token valid for 15 minutes; a licence is
 checked again when one is used. With a licence the machine must have
 activated it first, and checking never takes a seat. A lowered rollout never moves an
 install back: Tauri installs only a version above its own.
@@ -979,8 +989,19 @@ Where an upload goes:
 (`storage.uploads` is `OWN`, `MANAGED` or `null`), with the bytes used and
 the limits. For your own bucket, `host` must be the bucket's own address
 (`my-bucket.s3.eu-west-1.amazonaws.com`, or
-`my-bucket.<account>.r2.cloudflarestorage.com`), and the bucket needs the
-CORS rule below if you upload from the panel.
+`my-bucket.<account>.r2.cloudflarestorage.com`), and the bucket needs a CORS
+rule that lets the panel `PUT` to it if you upload from the panel. Saving the
+bucket adds that rule with the key you give, keeps the rules already there,
+and says in the answer's `uploadCors` whether it worked. When the key may not
+change the bucket, the panel shows the rule to paste under **Where installers
+are stored**.
+
+**Check uploads** in the same place asks the bucket whether it accepts uploads
+from the panel and adds the rule when it is missing, with the stored key, so a
+bucket saved earlier is fixed without entering its keys again. The API call is
+`POST /api/v1/tenant/applications/:id/release-storage/check-uploads`. It
+answers `allowed`, `set`, `refused` (with the bucket's HTTP status),
+`unreachable` or `skipped`.
 
 ### From the panel
 
@@ -1207,6 +1228,19 @@ RELEASE_STORAGE_MAX_APPLICATION_BYTES=10737418240 # 10 GiB per Application
 The endpoint, the bucket and both keys are set together or not at all, and
 the two manifest settings are set together or not at all. A partial set stops
 the API at boot with a message naming what is missing.
+
+Behind a TLS proxy, set `PUBLIC_WEBHOOK_BASE_URL` to the API's public `https`
+address. The Tauri endpoint builds its download links from it, and with only an
+internal `http` address configured they use the address the request arrived
+with, which is `http` behind a proxy and makes updates fail.
+`docker-compose.prod.yml` sets it for you.
+
+The API also adds the CORS rule that lets the panel upload to the installer
+bucket, at boot, when the bucket does not have it. That needs a key that may
+change bucket settings (on R2, an Admin Read & Write token). With a narrower
+key the API logs a warning at boot, and you add the rule yourself: allow `PUT`
+with any header from the panel's address. MinIO takes the rule from
+`MINIO_API_CORS_ALLOW_ORIGIN`, which the compose files set.
 
 ### Two buckets, and why
 

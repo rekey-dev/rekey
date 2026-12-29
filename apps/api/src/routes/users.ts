@@ -1,7 +1,8 @@
 /**
- * GET /api/v1/users?email=   ·   GET /api/v1/users/:id
+ * GET /api/v1/users   ·   GET /api/v1/users?email=   ·   GET /api/v1/users/:id
  *
- * Secret-key-only end-user lookup, for the customer's own backend.
+ * Secret-key-only end-user lookup and list, for the customer's own backend.
+ * The writes on the same users are in users-manage.ts.
  *
  * Without these, a server holding a secret key has no way to find an end-user
  * it does not already have a token for: `/users/me` needs the user's JWT, and
@@ -10,7 +11,8 @@
  * account does this email belong to", or a migration script reconciling
  * records, needs an exact, server-to-server answer.
  *
- * Exact match, one Application, secret key only. The publishable key is
+ * `?email=` is an exact match and answers one user; without it the route is a
+ * page of users. One Application, secret key only. The publishable key is
  * refused by `requireApiKey`: looking up OTHER users is not something a
  * browser-shipped credential may do, and an exact-match lookup is an
  * enumeration oracle in a browser's hands.
@@ -26,7 +28,10 @@ import { RekeyError } from '../lib/error.js';
 import { assertEndUserInApplication } from '../lib/end-users.js';
 import { authService } from '../modules/auth/auth.service.js';
 import { requireApiKey, requireScope } from '../middleware/api-key-auth.js';
-import { ok, errs, ref } from '../lib/openapi.js';
+import { ok, okPage, errs, ref } from '../lib/openapi.js';
+import { PaginationQuery, paged, paginationJsonSchema, parsePagination } from '../lib/pagination.js';
+import { listEndUsersForServer } from '../modules/end-users/server-user-management.service.js';
+import { usersManageRoutes } from './users-manage.js';
 import { SUPPORT_MODE_SCHEMA, supportModeFor } from '../modules/support-cases/support-mode.js';
 
 const USERS_ERRORS = {
@@ -34,6 +39,20 @@ const USERS_ERRORS = {
   403: "IP_NOT_ALLOWED: the caller's IP is outside the key's allowlist; or API_KEY_SCOPE_INSUFFICIENT: the key lacks `auth:read`.",
   404: 'END_USER_NOT_FOUND: no end-user matches in this Application.',
 } as const;
+
+const PAGE_OF_USERS = okPage(ref('EndUser')).properties as { data: Record<string, unknown> };
+
+const ListQuery = z
+  .object({
+    email: z.string().email().max(254).optional(),
+    emailContains: z.string().min(1).max(254).optional(),
+    banned: z.boolean().optional(),
+  })
+  .merge(PaginationQuery)
+  .refine((q) => q.email === undefined || Object.values(q).filter((v) => v !== undefined).length === 1, {
+    path: ['email'],
+    message: '`email` looks up one user and takes no other parameter. Use `emailContains` to filter the list.',
+  });
 
 function notFound(what: string): RekeyError {
   return new RekeyError({
@@ -48,25 +67,41 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireApiKey);
   app.addHook('onRequest', requireScope('auth:read'));
 
+  await app.register(usersManageRoutes);
+
   app.get(
     '/',
     {
       schema: {
         tags: ['Public · Auth'],
-        summary: 'Look up an end-user by exact email (server-side)',
+        summary: 'List end-users, or look one up by exact email (server-side)',
         description:
-          'Exact, case-insensitive match on the address, scoped to the calling Application. ' +
-          'Secret key only. Returns the same shape as GET /users/me.',
+          'Without `email`: a page of the calling Application\'s end-users, newest first, filtered by ' +
+          '`emailContains` and `banned`. Erased end-users are left out. With `email`: the one end-user ' +
+          'with exactly that address, case ignored, or 404; `email` takes no other parameter. Every user ' +
+          'has the shape GET /users/:id returns. Secret key only.',
         security: [{ apiKey: [] }],
         querystring: {
           type: 'object',
-          required: ['email'],
-          properties: { email: { type: 'string', format: 'email', maxLength: 254 } },
+          properties: {
+            email: {
+              type: 'string',
+              format: 'email',
+              maxLength: 254,
+              description: 'Exact address. Answers one end-user instead of a page.',
+            },
+            emailContains: { type: 'string', minLength: 1, maxLength: 254, description: 'Part of the address, case ignored.' },
+            banned: { type: 'boolean', description: 'true: only banned end-users. false: only the rest.' },
+            ...paginationJsonSchema,
+          },
         },
         response: {
-          200: ok(ref('EndUser'), 'The matching end-user.'),
+          200: ok(
+            { oneOf: [PAGE_OF_USERS.data, ref('EndUser')] },
+            'A page of end-users (default page size 50), or the one end-user when `email` is sent.',
+          ),
           ...errs({
-            400: 'VALIDATION_ERROR: `email` is missing or malformed.',
+            400: 'VALIDATION_ERROR: `email` is malformed or sent with another parameter, or a filter, `limit` or `offset` is out of range.',
             410: 'END_USER_ERASED: the account was erased (GDPR); only a tombstone remains.',
             ...USERS_ERRORS,
           }),
@@ -74,7 +109,18 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (req) => {
-      const { email } = z.object({ email: z.string().email().max(254) }).parse(req.query);
+      const { email, emailContains, banned, ...page } = ListQuery.parse(req.query);
+      if (email === undefined) {
+        const { take, skip } = parsePagination(page);
+        const { users, total } = await listEndUsersForServer({
+          applicationId: req.application!.id,
+          emailContains,
+          banned,
+          take,
+          skip,
+        });
+        return { success: true, data: paged(users, total, take, skip) };
+      }
       const row = await prisma.endUser.findUnique({
         where: { applicationId_email: { applicationId: req.application!.id, email: email.toLowerCase() } },
         select: { id: true },

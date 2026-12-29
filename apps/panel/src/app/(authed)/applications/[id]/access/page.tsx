@@ -162,8 +162,8 @@ export default async function AccessPage({
           </p>
           <StateLine
             configured={app.corsOrigins ?? []}
-            emptyLabel="No websites listed, so Rekey accepts the publishable key from anywhere. Add your website so browsers can call Rekey from it."
-            setLabel={(n) => `${n} ${n === 1 ? 'origin' : 'origins'} allowed, so publishable-key calls from any other origin, or with no Origin header, are refused.`}
+            emptyLabel="No websites listed. Desktop and mobile apps can use the publishable key, but a browser on your website cannot: its calls fail with a network error until you add the website here."
+            setLabel={(n) => `${n} ${n === 1 ? 'origin' : 'origins'} allowed, so publishable-key calls from any other website are refused. Desktop and mobile apps, which send no origin, still work.`}
           />
           <textarea
             id="corsOrigins"

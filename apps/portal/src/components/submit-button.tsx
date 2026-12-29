@@ -18,19 +18,22 @@
 
 import type { ReactNode } from 'react';
 import { useFormStatus } from 'react-dom';
-import { Button } from './button';
+import { Button, type ButtonVariant } from './button';
 
 export function SubmitButton({
   children,
   pendingLabel,
   variant = 'primary',
   className = '',
+  formAction,
 }: {
   children: ReactNode;
   /** Shown in place of `children` while the action runs. */
   pendingLabel: string;
-  variant?: 'primary' | 'secondary';
+  variant?: ButtonVariant;
   className?: string;
+  /** Submit the form to this action instead of its own. */
+  formAction?: (formData: FormData) => Promise<void>;
 }): ReactNode {
   const { pending } = useFormStatus();
   return (
@@ -38,6 +41,7 @@ export function SubmitButton({
       type="submit"
       variant={variant}
       className={className}
+      formAction={formAction}
       disabled={pending}
       aria-busy={pending || undefined}
     >

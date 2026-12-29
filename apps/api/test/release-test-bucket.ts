@@ -82,7 +82,8 @@ function startFake(): Promise<Fake> {
   let held: { fragment: string; method: string; released: Promise<void> } | null = null;
   const server = createServer((req, res) => {
     const url = new URL(req.url!, 'http://fake');
-    const key = decodeURIComponent(url.pathname);
+    // A bucket's CORS rules are kept beside its objects, under a key no object has.
+    const key = decodeURIComponent(url.pathname) + (url.searchParams.has('cors') ? '?cors' : '');
     requests.push(`${req.method} ${key}`);
     const chunks: Buffer[] = [];
     req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -91,6 +92,18 @@ function startFake(): Promise<Fake> {
         res.writeHead(status, headers);
         res.end(req.method === 'HEAD' ? undefined : body);
       };
+      if (req.method === 'OPTIONS') {
+        if (held?.method === 'OPTIONS') await held.released;
+        if (refusing?.method === 'OPTIONS') return answer(refusing.status);
+        const rules = [...objects].filter(([k]) => k.endsWith('?cors') && key.startsWith(k.slice(0, -5))).map(([, o]) => o.body.toString());
+        const allowed = rules.join('').includes(`<AllowedOrigin>${req.headers.origin}</AllowedOrigin><AllowedMethod>PUT</AllowedMethod>`);
+        if (!allowed || req.headers['access-control-request-method'] !== 'PUT') return answer(403);
+        return answer(200, '', {
+          'access-control-allow-origin': String(req.headers.origin),
+          'access-control-allow-methods': 'PUT',
+          'access-control-allow-headers': String(req.headers['access-control-request-headers']),
+        });
+      }
       const denied = '<Error><Code>AccessDenied</Code><Message>internal-detail-of-the-store</Message></Error>';
       const presigned = url.searchParams.has('X-Amz-Signature');
       if (presigned ? !(await presignedIsValid(req, url, secrets)) : !req.headers.authorization) return answer(403, denied);

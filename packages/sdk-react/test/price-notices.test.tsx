@@ -23,7 +23,7 @@ const FALLBACK = {
 const USD = { id: 'pp_usd', currency: 'USD', amount: 1900, formatted: '$19.00', isDefault: true, reason: 'fallback' as const, requestedCurrency: 'INR' };
 
 const QUOTE = ValidateCouponResultDtoSchema.parse({
-  coupon: { code: 'LAUNCH50', discountType: 'PERCENT', basisPoints: 5000 },
+  coupon: { code: 'LAUNCH50', discountType: 'PERCENT', basisPoints: 5000, duration: 'once', durationMonths: null },
   plan: { slug: 'pro', name: 'Pro' },
   price: { id: 'pp_inr', currency: 'INR', amount: 149900, formatted: '₹1,499.00', isDefault: false, reason: 'country', requestedCurrency: null },
   priceFallback: null,

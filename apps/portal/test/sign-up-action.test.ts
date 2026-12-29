@@ -44,6 +44,12 @@ vi.mock('@/lib/session', async (importOriginal) => ({
   portalClientFor: async () => client,
 }));
 
+const previews: Array<object | 'unavailable' | null> = [];
+vi.mock('@/lib/organizations', () => ({
+  organizationPath: (slug: string) => `/${slug}/organization`,
+  previewInvitation: async () => previews.shift() ?? null,
+}));
+
 const session = await import('@/lib/session');
 const { signUpAction } = await import('@/lib/sign-up-actions');
 
@@ -77,6 +83,30 @@ const SESSION = {
 beforeEach(() => {
   jar.clear();
   client.signUp.mockReset();
+  previews.length = 0;
+});
+
+describe('a create-account submission holding a team invitation', () => {
+  beforeEach(() => {
+    jar.set('rekey_portal_invitation', { value: 'tok.proof', options: {} });
+  });
+
+  it('sends the token, and lands on the team page once the invitation is spent', async () => {
+    previews.push({ organizationName: 'Platform' }, 'unavailable');
+    client.signUp.mockResolvedValueOnce(SESSION);
+    const to = await submit({ email: 'pat@example.com', password: 'a long password', return: 'invitation' });
+    expect(client.signUp.mock.calls[0]![0]).toMatchObject({ invitationToken: 'tok.proof' });
+    expect(to).toBe('/acme/organization?done=joined');
+    expect(jar.get('rekey_portal_invitation')?.options.maxAge).toBe(0);
+  });
+
+  it('goes back to the invitation when the account made was for another address', async () => {
+    previews.push({ organizationName: 'Platform' }, { organizationName: 'Platform' });
+    client.signUp.mockResolvedValueOnce(SESSION);
+    const to = await submit({ email: 'other@example.com', password: 'a long password', return: 'invitation' });
+    expect(to).toBe('/acme/invitation');
+    expect(jar.get('rekey_portal_invitation')?.value).toBe('tok.proof');
+  });
 });
 
 describe('a create-account submission', () => {

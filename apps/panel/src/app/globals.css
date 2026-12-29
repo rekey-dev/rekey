@@ -31,7 +31,7 @@
 
   --color-fg: #16161b;
   --color-muted-fg: #62626e;
-  --color-faint-fg: #9a9aa6;
+  --color-faint-fg: #6f6f7b;
 
   /* The one light: used behind the signed-out card and on the active nav
      marker, never on content. */
@@ -61,7 +61,7 @@
   --color-border: rgba(255, 255, 255, 0.09);
   --color-fg: #f4f4f6;
   --color-muted-fg: #a6a6b2;
-  --color-faint-fg: #6e6e7a;
+  --color-faint-fg: #8a8a96;
   /* Bright ember fill with an ink label: #08080a on #ff7a3d measures 8.0:1. */
   --color-primary: #ff7a3d;
   --color-primary-hover: #ff9459;

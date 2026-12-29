@@ -71,6 +71,9 @@ export interface OidcDiscoveryInput {
    * URL that answers 403 is worse than advertising nothing.
    */
   registrationEndpoint?: string | undefined;
+  grantTypes: string[];
+  /** Only while RFC 8628 sign-in is switched on. */
+  deviceAuthorizationEndpoint?: string | undefined;
 }
 
 /**
@@ -118,7 +121,10 @@ export function oidcDiscoveryDocument(input: OidcDiscoveryInput): Record<string,
     scopes_supported: input.scopesSupported,
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: input.grantTypes,
+    ...(input.deviceAuthorizationEndpoint !== undefined && {
+      device_authorization_endpoint: input.deviceAuthorizationEndpoint,
+    }),
     // `public`, `sub` is the EndUser id, the same value for every client of
     // this Application. Pairwise would buy nothing: EndUser rows are already
     // per-Application, so two Applications never share a subject identifier.
@@ -134,6 +140,7 @@ export function oidcDiscoveryDocument(input: OidcDiscoveryInput): Record<string,
     request_parameter_supported: false,
     request_uri_parameter_supported: false,
     require_request_uri_registration: false,
+    resource_indicators_supported: true,
   };
 }
 

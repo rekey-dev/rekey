@@ -61,6 +61,8 @@ const STATUSES: Record<string, { tone: Tone; label: string }> = {
   CANCELED: { tone: 'idle', label: 'Cancelled' },
   EXPIRED: { tone: 'idle', label: 'Expired' },
   SUSPENDED: { tone: 'danger', label: 'Suspended' },
+  // Licence
+  REVOKED: { tone: 'danger', label: 'Revoked' },
   // Payment
   SUCCEEDED: { tone: 'success', label: 'Paid' },
   FAILED: { tone: 'danger', label: 'Failed' },

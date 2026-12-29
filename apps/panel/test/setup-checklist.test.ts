@@ -18,6 +18,8 @@ const NOTHING: SetupFacts = {
   hasSucceededPayment: false,
   hasLicenseActivation: false,
   hasRelease: false,
+  emailReady: false,
+  webhookAdded: false,
 };
 const EVERYTHING: SetupFacts = Object.fromEntries(Object.keys(NOTHING).map((k) => [k, true])) as unknown as SetupFacts;
 
@@ -26,17 +28,17 @@ const steps = (template: string | null, facts: SetupFacts) =>
 
 describe('setup checklist', () => {
   it.each([
-    ['desktop', ['payment-provider', 'price', 'release', 'activation', 'portal', 'test-purchase']],
-    ['mobile', ['api-key', 'customer', 'portal']],
-    ['web', ['payment-provider', 'price', 'api-key', 'customer', 'portal', 'test-purchase']],
-    ['blank', ['api-key', 'customer']],
+    ['desktop', ['price', 'activation', 'release', 'email', 'payment-provider', 'portal', 'test-purchase']],
+    ['mobile', ['api-key', 'customer', 'email', 'portal']],
+    ['web', ['api-key', 'customer', 'price', 'webhook', 'email', 'payment-provider', 'test-purchase']],
+    ['blank', ['api-key', 'customer', 'email']],
   ])('gives a %s product its own steps, none done on a new product', (template, keys) => {
     expect(steps(template, NOTHING)).toEqual(keys.map((k) => [k, false]));
   });
 
-  it('keeps every template at six steps or fewer, each ticking when its fact holds', () => {
+  it('keeps every template at seven steps or fewer, each ticking when its fact holds', () => {
     for (const t of PRODUCT_TEMPLATES) {
-      expect(t.steps.length).toBeLessThanOrEqual(6);
+      expect(t.steps.length).toBeLessThanOrEqual(7);
       expect(steps(t.key, EVERYTHING).every(([, done]) => done)).toBe(true);
     }
   });
@@ -47,6 +49,7 @@ describe('setup checklist', () => {
       price: 'priceSet',
       release: 'hasRelease',
       activation: 'hasLicenseActivation',
+      email: 'emailReady',
       portal: 'portalBranded',
       'test-purchase': 'hasSucceededPayment',
     };
@@ -62,16 +65,20 @@ describe('setup checklist', () => {
   });
 
   it('leaves out a step whose state could not be read', () => {
-    expect(steps('blank', { ...NOTHING, apiKeyActive: null })).toEqual([['customer', false]]);
+    expect(steps('blank', { ...NOTHING, apiKeyActive: null })).toEqual([
+      ['customer', false],
+      ['email', false],
+    ]);
   });
 
   it('links each step straight to the screen that does it', () => {
     const hrefs = setupChecklist('app_1', 'desktop', NOTHING).map((s) => s.href);
     expect(hrefs).toEqual([
-      '/applications/app_1/billing/providers',
       '/applications/app_1/plans',
-      '/applications/app_1/releases',
       '/applications/app_1/licenses',
+      '/applications/app_1/releases',
+      '/applications/app_1/email',
+      '/applications/app_1/billing/providers',
       '/applications/app_1/portal',
       '/applications/app_1/portal',
     ]);

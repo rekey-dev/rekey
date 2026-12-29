@@ -85,7 +85,7 @@ export default async function AppDataPage({
             description={`A collection is a named set of documents your app reads and writes, for example "notes" or "preferences". Each document can be up to ${DOCUMENT_MAX_KB} KB.`}
             action={
               settings.enabled ? (
-                <Link href={newHref} className="text-sm font-medium text-[var(--color-primary)] hover:underline">
+                <Link href={newHref} className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2">
                   Create the first collection
                 </Link>
               ) : (
@@ -116,7 +116,7 @@ export default async function AppDataPage({
                   <TD align="right">
                     <Link
                       href={`/applications/${id}/app-data/collections/${c.key}`}
-                      className="text-sm font-medium text-[var(--color-primary)] hover:underline"
+                      className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
                     >
                       Open
                     </Link>

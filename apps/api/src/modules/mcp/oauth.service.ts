@@ -16,18 +16,18 @@
  *   - RFC 9728  protected-resource metadata
  *   - RFC 7591  dynamic client registration (public clients, PKCE)
  *   - RFC 7636  PKCE (S256 only)
+ *   - RFC 8707  resource indicators (mcp-resources.ts)
  *   - OIDC Core 1.0 + Discovery 1.0 (see oidc.service.ts)
  *
  * With BOTH toggles off the whole surface 404s.
  */
 
-import type { Application, EndUser, OrganizationBaseRole } from '@prisma/client';
+import type { Application, EndUser, OrganizationBaseRole, Prisma } from '@prisma/client';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { AuthConfigSchema } from '@rekey.dev/shared-types';
+import { AuthConfigSchema, type McpResource } from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { env } from '../../config/env.js';
-import { issueMcpAccessToken, verifyMcpAccessToken, type McpAccessClaims } from '../../lib/jwt.js';
 import { unanchoredTokenEnded } from '../../lib/session-stamp.js';
 import {
   assertBasisHolds,
@@ -54,6 +54,13 @@ import {
   oidcDiscoveryDocument,
   scopeSet,
 } from './oidc.service.js';
+import { issueGrantAccessToken, verifyForAnyResource, type GrantAccessClaims } from './access-tokens.js';
+import {
+  findOwnMcpResource,
+  grantResourceScopes,
+  namesBoundResource,
+  requestedMcpResource,
+} from './mcp-resources.js';
 
 /** Read access to the end-user's own account through the hosted MCP server. */
 export const MCP_SCOPE = 'mcp:account';
@@ -107,7 +114,7 @@ export function mcpIssuer(slug: string): string {
   return `${publicBase()}/api/v1/mcp/${slug}`;
 }
 
-/** Deployment-wide JWKS. ID Tokens are verified against this and nothing else. */
+/** Deployment-wide JWKS, for ID Tokens and for access tokens of the developer's own MCP servers. */
 function jwksUri(): string {
   return `${publicBase()}/.well-known/jwks.json`;
 }
@@ -217,6 +224,17 @@ export function registrationOpen(application: Application): boolean {
   return AuthConfigSchema.parse(application.authConfig).dynamicClientRegistration;
 }
 
+export function deviceAuthorizationEnabled(application: Pick<Application, 'authConfig'>): boolean {
+  return AuthConfigSchema.parse(application.authConfig).deviceAuthorizationEnabled;
+}
+
+/** The `grant_type` of RFC 8628. */
+export const DEVICE_CODE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+function grantTypes(application: Application): string[] {
+  return ['authorization_code', 'refresh_token', ...(deviceAuthorizationEnabled(application) ? [DEVICE_CODE_GRANT] : [])];
+}
+
 /**
  * Resolve the scopes actually granted from a client's `scope` request.
  *
@@ -258,12 +276,55 @@ export function grantScopes(application: Application, requested: string | undefi
   return granted.join(' ');
 }
 
+/** What an authorization request will be granted, and the MCP server it is for (null: the hosted account tools). */
+export interface ResolvedGrant {
+  scope: string;
+  resource: McpResource | null;
+}
+
+/** The one reading of a request's `scope` and `resource`, shared by the page, its submission and the handoff routes. */
+export function resolveGrant(
+  application: Application,
+  request: { scope?: string | undefined; resource?: unknown },
+): ResolvedGrant | { error: 'invalid_target' | 'invalid_scope' } {
+  const resource = requestedMcpResource(application, mcpIssuer(application.slug), request.resource);
+  if (resource === undefined) return { error: 'invalid_target' };
+  if (resource === null) {
+    const scope = grantScopes(application, request.scope);
+    return scope === '' ? { error: 'invalid_scope' } : { scope, resource };
+  }
+  const scope = grantResourceScopes(resource, supportedScopes(application), request.scope);
+  return scope === null ? { error: 'invalid_scope' } : { scope, resource };
+}
+
+/**
+ * Whether a grant can act for an organization: one that reads the hosted
+ * account tools, or one for an MCP server of the Application's own, which
+ * reads the choice from introspection (`oid`). A plain sign-in cannot.
+ */
+export function canActForOrganization(scope: string, resourceUri: string | null): boolean {
+  return resourceUri !== null || hasScope(scope, MCP_SCOPE);
+}
+
+export function assertNamesBoundResource(application: Application, boundUri: string | null, value: unknown): void {
+  if (!namesBoundResource(boundUri, mcpIssuer(application.slug), value)) {
+    throw new OAuthError('invalid_target', 'The resource is not the one this grant was approved for.');
+  }
+}
+
+export function assertResourceStillListed(application: Application, boundUri: string | null): void {
+  if (boundUri !== null && !findOwnMcpResource(application, boundUri)) {
+    throw new OAuthError('invalid_grant', 'The MCP server this grant is for is no longer accepted by the application.');
+  }
+}
+
 export function authServerMetadata(application: Application): Record<string, unknown> {
   const issuer = mcpIssuer(application.slug);
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
     token_endpoint: `${issuer}/oauth/token`,
+    jwks_uri: jwksUri(),
     // Omitted, not advertised-and-broken, when the operator has closed
     // registration: RFC 8414 makes the member optional precisely so a client
     // can tell "register here" from "do not try".
@@ -273,10 +334,14 @@ export function authServerMetadata(application: Application): Record<string, unk
     introspection_endpoint: `${issuer}/oauth/introspect`,
     scopes_supported: supportedScopes(application),
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: grantTypes(application),
+    ...(deviceAuthorizationEnabled(application) && {
+      device_authorization_endpoint: `${issuer}/oauth/device_authorization`,
+    }),
     // PKCE is mandatory; only S256 is accepted (never `plain`).
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
+    resource_indicators_supported: true,
   };
 }
 
@@ -291,6 +356,10 @@ export function openidConfiguration(application: Application): Record<string, un
     issuer,
     jwksUri: jwksUri(),
     scopesSupported: supportedScopes(application),
+    grantTypes: grantTypes(application),
+    ...(deviceAuthorizationEnabled(application) && {
+      deviceAuthorizationEndpoint: `${issuer}/oauth/device_authorization`,
+    }),
     ...(registrationOpen(application) && {
       registrationEndpoint: `${issuer}/oauth/register`,
     }),
@@ -432,16 +501,16 @@ export async function grantOrganization(
 
 /**
  * The organizations offered at consent: only when the Application has
- * organizations switched on, the grant includes `mcp:account` (the binding
- * means nothing to an OIDC-only sign-in), and only those the user can act for.
+ * organizations switched on, the grant can act for one (see
+ * `canActForOrganization`), and only those the user can act for.
  * Empty means no choice is offered and the grant is personal, as it always was.
  */
 export async function consentOrganizationChoices(
   application: Application,
   endUserId: string,
-  scope: string,
+  grant: ResolvedGrant,
 ): Promise<Array<{ id: string; name: string; role: string }>> {
-  if (!hasScope(scope, MCP_SCOPE)) return [];
+  if (!canActForOrganization(grant.scope, grant.resource?.uri ?? null)) return [];
   if (!AuthConfigSchema.parse(application.authConfig).organizationsEnabled) return [];
   // One membership query and one (cached) role-catalog read, not a lookup per
   // organization: this runs on every authorize POST. The usable-role test is
@@ -484,7 +553,7 @@ function organizationBindingLapsed(): OAuthError {
  */
 async function liveAccessTokenSubject(
   applicationId: string,
-  claims: McpAccessClaims,
+  claims: GrantAccessClaims,
 ): Promise<{ user: EndUser; organization: GrantOrganization | null } | null> {
   const user = await liveGrantSubject(applicationId, claims.sub);
   if (!user || unanchoredTokenEnded(claims, user.sessionsInvalidBefore)) return null;
@@ -494,6 +563,14 @@ async function liveAccessTokenSubject(
   if (!claims.oid) return { user, organization: null };
   const organization = await grantOrganization(applicationId, user.id, claims.oid);
   return organization && { user, organization };
+}
+
+async function bindRefreshToken(
+  id: string,
+  resource: string,
+  client: Prisma.TransactionClient = prisma,
+): Promise<void> {
+  await client.refreshToken.update({ where: { id }, data: { resource } });
 }
 
 export const mcpOAuthService = {
@@ -506,14 +583,14 @@ export const mcpOAuthService = {
    */
   async liveAccessToken(
     applicationId: string,
-    claims: McpAccessClaims,
+    claims: GrantAccessClaims,
   ): Promise<{ user: EndUser; organization: GrantOrganization | null } | null> {
     return liveAccessTokenSubject(applicationId, claims);
   },
 
   /** RFC 7591 dynamic client registration. Public client (PKCE, no secret). */
   async registerClient(
-    applicationId: string,
+    application: Application,
     input: RegisterClientInput,
   ): Promise<Record<string, unknown>> {
     const redirectUris = input.redirectUris.map((u) => u.trim()).filter(Boolean);
@@ -537,7 +614,7 @@ export const mcpOAuthService = {
     }
     const client = await prisma.oAuthClient.create({
       data: {
-        applicationId,
+        applicationId: application.id,
         clientName: input.clientName ?? null,
         redirectUris,
       },
@@ -547,7 +624,7 @@ export const mcpOAuthService = {
       client_id_issued_at: Math.floor(client.createdAt.getTime() / 1000),
       client_name: client.clientName ?? undefined,
       redirect_uris: client.redirectUris,
-      grant_types: ['authorization_code', 'refresh_token'],
+      grant_types: grantTypes(application),
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     };
@@ -582,7 +659,9 @@ export const mcpOAuthService = {
     scope: string;
     nonce?: string | undefined;
     authTime: Date;
-    /** The organization chosen at consent. Only meaningful with `mcp:account`. */
+    /** Canonical URI of the MCP server the user approved, or null for the hosted account tools. */
+    resource: string | null;
+    /** The organization chosen at consent. See `canActForOrganization`. */
     organizationId?: string | null | undefined;
     /**
      * What the code is issued on the strength of: `sessionsInvalidBefore` as
@@ -594,10 +673,10 @@ export const mcpOAuthService = {
      */
     basis: SessionBasis;
   }): Promise<string> {
-    if (args.organizationId && !hasScope(args.scope, MCP_SCOPE)) {
+    if (args.organizationId && !canActForOrganization(args.scope, args.resource)) {
       // Callers only offer the choice for MCP grants; a binding on anything
       // else would be carried into tokens that no tool ever reads.
-      throw new Error('An organization binding requires the mcp:account scope.');
+      throw new Error('An organization binding requires an MCP grant.');
     }
     const raw = randomBytes(32).toString('base64url');
     await prisma.$transaction(async (tx) => {
@@ -614,6 +693,7 @@ export const mcpOAuthService = {
           nonce: args.nonce ?? null,
           authTime: args.authTime,
           organizationId: args.organizationId ?? null,
+          resource: args.resource,
           expiresAt: new Date(Date.now() + AUTH_CODE_TTL_MS),
         },
       });
@@ -628,6 +708,8 @@ export const mcpOAuthService = {
     codeVerifier: string;
     redirectUri: string;
     clientId: string;
+    /** The token request's own `resource`, as sent. */
+    resource?: unknown;
   }): Promise<Record<string, unknown>> {
     const row = await prisma.oAuthAuthCode.findUnique({ where: { codeHash: sha256(args.code) } });
     const invalid = (): never => {
@@ -642,6 +724,8 @@ export const mcpOAuthService = {
     ) {
       invalid();
     }
+    assertNamesBoundResource(args.application, row!.resource, args.resource);
+    assertResourceStillListed(args.application, row!.resource);
     // Read before the code is spent. A claim deletes unspent codes and moves
     // the stamp under the user's row lock, so either the spend below finds
     // nothing, or the tokens are refused when they are written because the
@@ -665,24 +749,55 @@ export const mcpOAuthService = {
     if (!constantTimeEqual(base64urlSha256(args.codeVerifier), row!.codeChallenge)) {
       throw new OAuthError('invalid_grant', 'PKCE verification failed.');
     }
-    // Erasure gate. Codes live 60 seconds, but erasure does not delete them
-    // atomically with the request that redeems them, and a code minted before
-    // an erasure was redeemable after it, yielding an `id_token` about a
-    // person whose data we had just promised to destroy.
-    const user = await requireLiveGrantSubject(args.application.id, row!.endUserId);
-    // The binding was checked at consent, up to 60 seconds ago. Checked again
-    // here so a removal in that window is not carried into a 30-day chain.
-    const organizationId = row!.organizationId;
-    if (organizationId && !(await grantOrganization(args.application.id, user.id, organizationId))) {
-      throw organizationBindingLapsed();
-    }
-    const subject = { ...user, sessionsInvalidBefore: seen?.sessionsInvalidBefore ?? null };
-    return this.issueTokens(args.application, subject, row!.scope, args.clientId, organizationId, {
+    return this.redeemApproval(args.application, args.clientId, {
+      endUserId: row!.endUserId,
+      scope: row!.scope,
+      resource: row!.resource,
+      organizationId: row!.organizationId,
       nonce: row!.nonce ?? undefined,
       // Codes minted before `auth_time` existed have none. The authorize form
       // authenticates the user seconds before the code is redeemed, so the
       // row's own creation time is the authentication time for those.
       authTime: row!.authTime ?? row!.createdAt,
+      sessionsInvalidBefore: seen?.sessionsInvalidBefore ?? null,
+    });
+  },
+
+  /**
+   * Tokens for something the user approved and that has just been spent: an
+   * authorization code or a device code. Who the user is, and whom they may act
+   * for, is checked again here, because the approval was given earlier.
+   */
+  async redeemApproval(
+    application: Application,
+    clientId: string,
+    approved: {
+      endUserId: string;
+      scope: string;
+      resource: string | null;
+      organizationId: string | null;
+      nonce?: string | undefined;
+      authTime: Date;
+      /** The stamp the approval stands on, read before it was spent. */
+      sessionsInvalidBefore: Date | null;
+    },
+  ): Promise<Record<string, unknown>> {
+    // Erasure gate. Codes live 60 seconds, but erasure does not delete them
+    // atomically with the request that redeems them, and a code minted before
+    // an erasure was redeemable after it, yielding an `id_token` about a
+    // person whose data we had just promised to destroy.
+    const user = await requireLiveGrantSubject(application.id, approved.endUserId);
+    // The binding was checked at consent, up to 60 seconds ago (ten minutes for
+    // a device code). Checked again here so a removal in that window is not
+    // carried into a 30-day chain.
+    const { organizationId, scope, resource } = approved;
+    if (organizationId && !(await grantOrganization(application.id, user.id, organizationId))) {
+      throw organizationBindingLapsed();
+    }
+    const subject = { ...user, sessionsInvalidBefore: approved.sessionsInvalidBefore };
+    return this.issueTokens(application, subject, { scope, resource }, clientId, organizationId, {
+      nonce: approved.nonce,
+      authTime: approved.authTime,
     });
   },
 
@@ -692,6 +807,8 @@ export const mcpOAuthService = {
     refreshToken: string;
     clientId: string;
     scope?: string | undefined;
+    /** The token request's own `resource`, as sent. */
+    resource?: unknown;
   }): Promise<Record<string, unknown>> {
     const outcome = await lookupRefreshToken(args.refreshToken);
     if (outcome.kind !== 'ok' || outcome.token.applicationId !== args.application.id) {
@@ -702,6 +819,9 @@ export const mcpOAuthService = {
     if (outcome.token.kind !== 'mcp' || outcome.token.clientId !== args.clientId) {
       throw new OAuthError('invalid_grant', 'Refresh token is not valid for this client.');
     }
+    const resource = outcome.token.resource;
+    assertNamesBoundResource(args.application, resource, args.resource);
+    assertResourceStillListed(args.application, resource);
     // Erasure gate, checked BEFORE the rotation so a refused refresh leaves the
     // chain exactly as it was. Erasure hard-deletes every refresh row for the
     // user, MCP-surface ones included, so this normally cannot fire, but the
@@ -730,12 +850,13 @@ export const mcpOAuthService = {
     // This token names no session, so all that can end it early is its `iat`
     // falling at or before a later stamp. Minted after the rotation commits,
     // a claim could stamp in between and the token would outlive it.
-    const access = issueMcpAccessToken({
+    const access = await issueGrantAccessToken({
+      application: args.application,
+      issuer: mcpIssuer(args.application.slug),
       endUserId: outcome.token.endUserId,
-      applicationId: args.application.id,
-      tokenGeneration: args.application.tokenGeneration,
-      audience: mcpIssuer(args.application.slug),
+      clientId: args.clientId,
       scope,
+      resource,
       organizationId,
     });
     let replacement;
@@ -769,33 +890,40 @@ export const mcpOAuthService = {
   async issueTokens(
     application: Application,
     user: EndUser,
-    scope: string,
+    grant: { scope: string; resource: string | null },
     clientId: string,
     organizationId: string | null,
     oidc?: { nonce?: string | undefined; authTime: Date },
   ): Promise<Record<string, unknown>> {
     const endUserId = user.id;
-    const access = issueMcpAccessToken({
+    const { scope, resource } = grant;
+    const access = await issueGrantAccessToken({
+      application,
+      issuer: mcpIssuer(application.slug),
       endUserId,
-      applicationId: application.id,
-      tokenGeneration: application.tokenGeneration,
-      audience: mcpIssuer(application.slug),
+      clientId,
       scope,
+      resource,
       organizationId,
     });
     // MCP-surface refresh token, bound to the OAuth client. Rejected at the
     // session /auth/refresh endpoint and only redeemable by the same client.
     // The granted scope rides along so the refresh grant can reproduce it
     // exactly instead of assuming.
-    const refresh = await issueRefreshToken(
-      application.id,
-      endUserId,
-      { kind: 'mcp', clientId, scope, grantOrganizationId: organizationId },
-      sessionBasis(
-        user,
-        () => new OAuthError('invalid_grant', 'Authorization code is invalid, expired, or already used.'),
-      ),
-    );
+    const refresh = await prisma.$transaction(async (tx) => {
+      const issued = await issueRefreshToken(
+        application.id,
+        endUserId,
+        { kind: 'mcp', clientId, scope, grantOrganizationId: organizationId },
+        sessionBasis(
+          user,
+          () => new OAuthError('invalid_grant', 'Authorization code is invalid, expired, or already used.'),
+        ),
+        tx,
+      );
+      if (resource !== null) await bindRefreshToken(issued.record.id, resource, tx);
+      return issued;
+    });
     await recordActivitySafely(user, 'mcp');
     const response: Record<string, unknown> = {
       access_token: access.token,
@@ -835,12 +963,7 @@ export const mcpOAuthService = {
     | { ok: true; claims: Record<string, unknown> }
     | { ok: false; reason: 'invalid_token' | 'insufficient_scope' }
   > {
-    const claims: McpAccessClaims | null = verifyMcpAccessToken(
-      token,
-      application.id,
-      application.tokenGeneration,
-      mcpIssuer(application.slug),
-    );
+    const claims = await verifyForAnyResource(application, mcpIssuer(application.slug), token);
     if (!claims) return { ok: false, reason: 'invalid_token' };
     if (!hasScope(claims.scope, OPENID_SCOPE)) return { ok: false, reason: 'insufficient_scope' };
     const live = await liveAccessTokenSubject(application.id, claims);
@@ -852,15 +975,13 @@ export const mcpOAuthService = {
    * RFC 7662 token introspection. Returns the active claims or `{ active:false }`.
    * A token the resource server would refuse (erased user, or issued before a
    * revoke-everything) is reported inactive, so a customer's own MCP server
-   * agrees with ours.
+   * agrees with ours. `aud` says which server the token is for: a resource
+   * server must refuse one that does not name it. `client_id` is present for a
+   * token that names its client: one for a server of the Application's own. A
+   * hosted account token does not carry it.
    */
   async introspect(application: Application, token: string): Promise<Record<string, unknown>> {
-    const claims: McpAccessClaims | null = verifyMcpAccessToken(
-      token,
-      application.id,
-      application.tokenGeneration,
-      mcpIssuer(application.slug),
-    );
+    const claims = await verifyForAnyResource(application, mcpIssuer(application.slug), token);
     if (!claims) return { active: false };
     if (!(await liveAccessTokenSubject(application.id, claims))) return { active: false };
     return {
@@ -873,8 +994,9 @@ export const mcpOAuthService = {
       aud: claims.aud,
       exp: claims.exp,
       iat: claims.iat,
+      iss: mcpIssuer(application.slug),
       token_type: 'Bearer',
-      client_id: undefined,
+      ...('client_id' in claims && { client_id: claims.client_id }),
     };
   },
 };

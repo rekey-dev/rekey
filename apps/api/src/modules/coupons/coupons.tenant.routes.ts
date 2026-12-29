@@ -17,6 +17,7 @@ import {
   CREATE_COUPON_BODY_JSON_SCHEMA,
   CREATE_COUPON_DESCRIPTION,
   UPDATE_COUPON_400,
+  DURATION_409,
   UPDATE_COUPON_409,
   UPDATE_COUPON_BODY_JSON_SCHEMA,
   UPDATE_COUPON_DESCRIPTION,
@@ -153,7 +154,7 @@ export async function couponsTenantRoutes(app: FastifyInstance): Promise<void> {
             400: CREATE_COUPON_400,
             ...BILLING_WRITE_ERRORS,
             404: `${APP_404}.`,
-            409: 'COUPON_CODE_TAKEN: another coupon on this Application already uses that code.',
+            409: `COUPON_CODE_TAKEN: another coupon on this Application already uses that code; or ${DURATION_409}.`,
           }),
         },
       },
@@ -177,6 +178,8 @@ export async function couponsTenantRoutes(app: FastifyInstance): Promise<void> {
           basisPoints: coupon.basisPoints,
           amounts: coupon.amounts,
           currencies: coupon.currencies,
+          duration: coupon.duration,
+          durationMonths: coupon.durationMonths,
         },
       });
       return reply.status(201).send({ success: true, data: coupon });

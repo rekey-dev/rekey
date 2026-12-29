@@ -1,5 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { paymentUpdateLink } from './payment-update-link.js';
+import { resumeCurrentSubscription } from './subscription-resume.js';
+import { planChangeRoutes } from './plan-change/plan-change.routes.js';
 import { billingService } from './billing.service.js';
 import { subscriptionGrantsService } from './grant.service.js';
 import { requireApiKey, requirePublishableOrSecretKey, requireScope } from '../../middleware/api-key-auth.js';
@@ -32,7 +35,6 @@ import {
   CANCEL_REASONS,
   type CheckoutFellBackWarning,
   type CheckoutReadinessCheck,
-  type CheckoutReturnUrlWarning,
   type CheckoutWarning,
 } from '@rekey.dev/shared-types';
 import { getRedis } from '../../lib/redis.js';
@@ -43,6 +45,8 @@ import { ok, okPage, errs, ref } from '../../lib/openapi.js';
 import { PaginationQuery, parsePagination, paged, paginationJsonSchema } from '../../lib/pagination.js';
 import { recordSecurityEvent, requestContext } from '../../lib/security-events.js';
 import { checkReturnUrls } from './checkout-return-url.js';
+import { reportUnregisteredReturnUrls } from './checkout/return-url-report.js';
+import { guestCheckoutRoutes } from './checkout/guest-checkout.routes.js';
 
 /**
  * The auth/gate failure modes shared by every route behind
@@ -141,30 +145,6 @@ function reportEmbeddedFallback(
     message: "The Rekey checkout page could not take this checkout, so `url` is the provider's page.",
     fix: `The Application's operator can see why ("${failed.id}") in Panel → your product → Settings → Billing setup → Checkout page.`,
   };
-}
-
-/**
- * Log an unregistered checkout return URL and leave a security event the
- * panel's Billing page reads, so the operator hears about it before the
- * release that refuses it.
- */
-function reportUnregisteredReturnUrls(req: FastifyRequest, warnings: CheckoutReturnUrlWarning[]): void {
-  const app = req.application!;
-  const origins = [...new Set(warnings.map((w) => w.origin))];
-  const fields = warnings.map((w) => w.field);
-  req.log.warn(
-    { applicationId: app.id, origins, fields, code: 'CHECKOUT_RETURN_URL_UNREGISTERED' },
-    'checkout return URL on an unregistered origin (allowed for now, refused from the next minor)',
-  );
-  void recordSecurityEvent({
-    type: 'app.checkout_return_url_unregistered',
-    actorType: 'end_user',
-    actorId: req.endUser!.id,
-    tenantId: app.tenantId,
-    applicationId: app.id,
-    ...requestContext(req),
-    metadata: { origins, fields },
-  });
 }
 
 /**
@@ -270,6 +250,19 @@ const SubscriptionQuery = z.object({
 const PaymentsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
+});
+
+const PaymentUpdateBody = z
+  .object({
+    subscriptionId: z.string().min(1).max(64).optional(),
+    organizationId: z.string().min(1).optional(),
+    returnUrl: z.string().min(1).max(2048).optional(),
+  })
+  .default({});
+
+const ResumeBody = z.object({
+  organizationId: z.string().min(1).optional(),
+  subscriptionId: z.string().min(1).max(64).optional(),
 });
 
 const CancelBody = z
@@ -927,6 +920,140 @@ export async function billingRoutes(app: FastifyInstance): Promise<void> {
         },
       );
       return { success: true, data: toSelfSubscription(subscription) };
+    },
+  );
+
+  app.post(
+    '/subscription/resume',
+    {
+      onRequest: [requirePublishableOrSecretKey, requireBillingEnabled, requireScope('billing:write'), requireUserSession],
+      config: { idempotency: true },
+      schema: {
+        tags: ['Public · Billing'],
+        summary: 'Withdraw a cancellation scheduled for the end of the period',
+        description:
+          "Clears `cancelAt` on the caller's current subscription, or on the one `subscriptionId` " +
+          'names, so it renews as before, and tells the payment provider the same. A subscription ' +
+          'that is not cancelling is returned unchanged. Use this, not a new checkout, when a ' +
+          'customer changes their mind: a checkout for a plan they still hold is refused with ' +
+          '`BILLING_ALREADY_SUBSCRIBED`. Today Stripe supports it; PayPal and Razorpay end the ' +
+          'agreement when it is cancelled, so those answer 409 `SUBSCRIPTION_RESUME_NOT_AVAILABLE`. ' +
+          'Sends `subscription.resumed`. Requires the user JWT in X-Rekey-User-Token.',
+        security: [{ apiKey: [], userToken: [] }, { publishableKey: [], userToken: [] }],
+        body: {
+          type: 'object',
+          properties: {
+            subscriptionId: { type: 'string', description: 'A subscription of the billing subject. Default: the current one.' },
+            organizationId: { type: 'string', description: "Resume an organization's subscription. Requires OWNER or ADMIN of it." },
+          },
+        },
+        response: {
+          200: ok(ref('SelfSubscription'), 'The subscription, with `cancelAt` null.'),
+          ...errs({
+            400: 'VALIDATION_ERROR: the body failed schema validation.',
+            ...USER_WRITE_GATE_ERRORS,
+            403:
+              USER_WRITE_GATE_ERRORS[403] +
+              ' ORGANIZATION_NOT_MEMBER or ORGANIZATION_ROLE_INSUFFICIENT: `organizationId` was passed ' +
+              'and the caller is not an OWNER or ADMIN of it.',
+            404: "SUBSCRIPTION_NOT_FOUND: the caller has no live subscription, or `subscriptionId` is not one of the billing subject's.",
+            409:
+              'SUBSCRIPTION_RESUME_NOT_AVAILABLE: the provider ended the agreement when it was cancelled, ' +
+              'or the cancellation date has passed; or IDEMPOTENCY_KEY_IN_FLIGHT / IDEMPOTENCY_KEY_REUSED.',
+            502: 'BILLING_PROVIDER_ERROR: the payment provider refused or could not be reached.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = ResumeBody.parse(req.body ?? {});
+      if (body.organizationId) {
+        await organizationsService.requireRole(
+          { application: req.application!, actorEndUserId: req.endUser!.id, organizationId: body.organizationId },
+          ['OWNER', 'ADMIN'],
+        );
+      }
+      const subscription = await resumeCurrentSubscription(
+        req.application!,
+        { ...req.endUser!, passwordHash: null } as never,
+        {
+          ...(body.organizationId && { organizationId: body.organizationId }),
+          ...(body.subscriptionId && { subscriptionId: body.subscriptionId }),
+        },
+      );
+      return { success: true, data: toSelfSubscription(subscription) };
+    },
+  );
+
+  await planChangeRoutes(app, USER_WRITE_GATE_ERRORS);
+  await guestCheckoutRoutes(app, WRITE_GATE_ERRORS);
+
+  app.post(
+    '/subscription/payment-update-link',
+    {
+      onRequest: [requirePublishableOrSecretKey, requireBillingEnabled, requireScope('billing:write'), requireUserSession],
+      schema: {
+        tags: ['Public · Billing'],
+        summary: 'Get a link where the payer replaces the card a subscription charges',
+        description:
+          "Returns the payment provider's own page for updating the payment method of the " +
+          "caller's current subscription, or of the one `subscriptionId` names. Send the payer " +
+          'there; Stripe sends them back to `returnUrl` (default: the hosted portal), and PayPal, ' +
+          'whose page lists all of the payer\'s automatic payments, does not. ' +
+          'This is where a failed-payment email should lead. Stripe and PayPal offer this; a ' +
+          'subscription on another provider answers 409 `PAYMENT_UPDATE_NOT_AVAILABLE`. ' +
+          'Requires the user JWT in X-Rekey-User-Token.',
+        security: [{ apiKey: [], userToken: [] }, { publishableKey: [], userToken: [] }],
+        body: {
+          type: 'object',
+          properties: {
+            subscriptionId: { type: 'string', description: 'A subscription of the billing subject. Default: the current one.' },
+            organizationId: { type: 'string', description: "An organization's subscription. Requires OWNER or ADMIN of it." },
+            returnUrl: {
+              type: 'string',
+              description: 'Where the provider sends the payer afterwards. Must be on a registered origin.',
+            },
+          },
+        },
+        response: {
+          200: ok(
+            {
+              type: 'object',
+              properties: { url: { type: 'string' }, subscriptionId: { type: 'string' } },
+              required: ['url', 'subscriptionId'],
+            },
+            'The page to send the payer to. Short-lived: ask for it when they click, do not store it.',
+          ),
+          ...errs({
+            400:
+              'PAYMENT_UPDATE_RETURN_URL_INVALID: `returnUrl` is not an http(s) URL on a registered origin; or ' +
+              'PAYMENT_UPDATE_RETURN_URL_REQUIRED: no `returnUrl` and no hosted portal to default to; or ' +
+              'VALIDATION_ERROR: the body failed schema validation.',
+            ...USER_WRITE_GATE_ERRORS,
+            403:
+              USER_WRITE_GATE_ERRORS[403] +
+              ' ORGANIZATION_NOT_MEMBER / ORGANIZATION_ROLE_INSUFFICIENT: `organizationId` needs OWNER or ADMIN.',
+            404: 'SUBSCRIPTION_NOT_FOUND: the billing subject has no such live subscription.',
+            409: "PAYMENT_UPDATE_NOT_AVAILABLE: the subscription's provider has no such page.",
+            502: 'BILLING_PROVIDER_ERROR: the payment provider refused or could not be reached.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = PaymentUpdateBody.parse(req.body ?? {});
+      if (body.organizationId) {
+        await organizationsService.requireRole(
+          { application: req.application!, actorEndUserId: req.endUser!.id, organizationId: body.organizationId },
+          ['OWNER', 'ADMIN'],
+        );
+      }
+      const link = await paymentUpdateLink(req.application!, { ...req.endUser!, passwordHash: null } as never, {
+        ...(body.subscriptionId && { subscriptionId: body.subscriptionId }),
+        ...(body.organizationId && { organizationId: body.organizationId }),
+        ...(body.returnUrl && { returnUrl: body.returnUrl }),
+      });
+      return { success: true, data: link };
     },
   );
 

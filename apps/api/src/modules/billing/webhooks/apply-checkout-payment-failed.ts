@@ -80,12 +80,16 @@ export async function applyCheckoutPaymentFailed(ev: CheckoutPaymentFailedEvent,
     });
     for (const session of sessions) await logCheckoutExpired(session.id, 'payment_failed');
   }
+  const guests = await prisma.guestCheckout.updateMany({
+    where: { applicationId: ev.applicationId, providerSessionId: ev.checkoutSessionId, status: 'PENDING' },
+    data: { status: 'EXPIRED' },
+  });
   const held = { applicationId: ev.applicationId, checkoutSessionId: ev.checkoutSessionId, status: 'RESERVED' as const };
   const coupons = await prisma.couponRedemption.deleteMany({ where: held });
   const trials = await prisma.trialRedemption.updateMany({ where: held, data: { status: 'RELEASED' } });
   await cancelProviderSubscription(ev, ctx);
   ctx.log.info(
-    { applicationId: ev.applicationId, sessionId: ev.checkoutSessionId, closed, coupons: coupons.count, trials: trials.count },
+    { applicationId: ev.applicationId, sessionId: ev.checkoutSessionId, closed, guests: guests.count, coupons: coupons.count, trials: trials.count },
     'checkout payment failed after completion: session closed and reservations released',
   );
 }

@@ -81,7 +81,7 @@ export interface LicenseFileClaims {
   kid: string;
   licenseId: string;
   applicationId: string;
-  /** `user:<id>` or `org:<id>`. */
+  /** `user:<id>`, `org:<id>` or `trial:<id>`. */
   subject: string;
   fingerprint: string;
   policy: string;

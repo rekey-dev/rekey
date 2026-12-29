@@ -12,11 +12,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateReleaseBody } from '@/lib/release-form';
+import type { UploadCheck } from '@/lib/release-upload-check';
 import { AddFiles, type StartedUpload, type UploadRequest } from '../src/app/(authed)/applications/[id]/releases/v/[version]/AddFiles';
 
 const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let container: HTMLDivElement;
 let root: Root;
+/** The storage gives the browser nothing: a blocked address and a lost connection look the same. */
+let noAnswer = false;
 let sent: Array<{ method: string; url: string; body: unknown }>;
 
 /** Stands in for the storage: records the request and answers 200. */
@@ -38,6 +41,7 @@ class StorageRequest {
     this.request.body = body;
     sent.push(this.request);
     queueMicrotask(() => {
+      if (noAnswer) return this.onerror?.();
       this.status = 200;
       this.onload?.();
     });
@@ -50,6 +54,7 @@ beforeEach(() => {
   document.body.append(container);
   root = createRoot(container);
   sent = [];
+  noAnswer = false;
   vi.stubGlobal('XMLHttpRequest', StorageRequest);
   // The files table measures itself to show its scroll shadow; jsdom has no ResizeObserver.
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
@@ -101,6 +106,7 @@ function render(over: Partial<Parameters<typeof AddFiles>[0]> = {}) {
     start: vi.fn(async (_: UploadRequest): Promise<StartedUpload> => ISSUED),
     add: vi.fn(async (_: CreateReleaseBody) => ({ ok: true as const })),
     attach: vi.fn(async (_id: string, _signature: string) => ({ ok: true as const })),
+    explainNoAnswer: vi.fn(async (): Promise<UploadCheck | null> => null),
   };
   act(() =>
     root.render(
@@ -119,6 +125,33 @@ function render(over: Partial<Parameters<typeof AddFiles>[0]> = {}) {
 }
 
 describe('adding files to a version', () => {
+  it('asks the storage why an upload got no answer, and shows the rule only for a bucket the operator owns', async () => {
+    noAnswer = true;
+    const answers: Array<[UploadCheck | null | 'offline', string, boolean]> = [
+      [{ storage: 'OWN', uploadCors: 'refused', bucketStatus: 403 }, 'Add the rule below', true],
+      [{ storage: 'MANAGED', uploadCors: 'refused', bucketStatus: 403 }, 'Whoever runs the deployment', false],
+      [{ storage: 'OWN', uploadCors: 'allowed', bucketStatus: null }, 'connection to the storage was lost', false],
+      [{ storage: 'OWN', uploadCors: 'set', bucketStatus: null }, 'Rekey added it', false],
+      [{ storage: 'OWN', uploadCors: 'allowed', bucketStatus: null, panelOrigin: 'https://panel.example.com' }, 'accepts uploads from https://panel.example.com', true],
+      [null, 'gave no answer', false],
+      ['offline', 'gave no answer', false],
+    ];
+    for (const [answer, text, rule] of answers) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      render({
+        explainNoAnswer: async () => {
+          if (answer === 'offline') throw new TypeError('Failed to fetch');
+          return answer;
+        },
+      });
+      await drop(file('MyApp-1.4.0-arm64.dmg'));
+      await upload();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain(text);
+      expect(container.textContent?.includes('The CORS rule your bucket needs'), text).toBe(rule);
+    }
+  });
+
   it('uploads an installer as the platform its name says, with the signature dropped beside it', async () => {
     const calls = render();
     const installer = file('MyApp-1.4.0-arm64.dmg');

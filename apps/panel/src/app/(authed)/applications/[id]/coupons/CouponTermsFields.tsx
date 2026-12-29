@@ -16,11 +16,13 @@ import { CurrencyInput } from '@/components/CurrencyCatalog';
 import { fieldInputCls } from '@/components/Field';
 import { MoreOptions } from '@/components/MoreOptions';
 import {
+  COUPON_DURATION_CHOICES,
   COUPON_FIRST_PAYMENT_NOTE,
   COUPON_NO_CHECKOUT_NOTE,
   currenciesInScope,
   percentToBasisPoints,
   uncoveredCurrencies,
+  type CouponDuration,
   type DiscountType,
   type PlanCurrencies,
 } from '@/lib/coupon-form';
@@ -41,14 +43,25 @@ export interface CouponTermsInitial {
   /** Typed amount per currency, such as { USD: '5', INR: '400' }. */
   amounts: Record<string, string>;
   planSlugs: string[];
+  duration: CouponDuration;
+  /** As typed, empty unless the coupon lasts a number of months. */
+  durationMonths: string;
 }
 
-const EMPTY: CouponTermsInitial = { discountType: 'PERCENT', percent: '', currencies: [], amounts: {}, planSlugs: [] };
+const EMPTY: CouponTermsInitial = {
+  discountType: 'PERCENT',
+  percent: '',
+  currencies: [],
+  amounts: {},
+  planSlugs: [],
+  duration: 'once',
+  durationMonths: '',
+};
 
 const labelCls = 'text-xs font-medium text-[var(--color-fg)]';
 const hintCls = 'block text-xs text-[var(--color-muted-fg)]';
 const quietButton =
-  'cursor-pointer rounded text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
+  'cursor-pointer rounded text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
 function amountNote(raw: string, currency: string): { text: string; bad: boolean } {
   if (raw.trim() === '') return { text: `Empty: refused in ${currency}. ${amountRule(currency) ?? ''}`, bad: false };
@@ -71,10 +84,13 @@ export function CouponTermsFields({
   more,
   moreMustOpen = false,
   hasCheckout = true,
+  canRepeat = false,
   children,
 }: {
   /** False when no checkout Rekey runs for the product can take a coupon. */
   hasCheckout?: boolean;
+  /** Whether a payment provider of the product can take a coupon off later payments too. */
+  canRepeat?: boolean;
   plans: readonly CouponPlanOption[];
   reportingCurrency: string;
   initial?: CouponTermsInitial;
@@ -94,6 +110,8 @@ export function CouponTermsFields({
   const [planSlugs, setPlanSlugs] = React.useState<ReadonlySet<string>>(() => new Set(initial.planSlugs));
   const [limited, setLimited] = React.useState<ReadonlySet<string>>(() => new Set(initial.currencies));
   const [amounts, setAmounts] = React.useState<Record<string, string>>(initial.amounts);
+  const [duration, setDuration] = React.useState<CouponDuration>(initial.duration);
+  const [durationMonths, setDurationMonths] = React.useState(initial.durationMonths);
   const [extras, setExtras] = React.useState<Array<{ currency: string; amount: string }>>([]);
   const ids = React.useId();
   const warningId = `${ids}-coverage`;
@@ -115,6 +133,8 @@ export function CouponTermsFields({
         ];
   const refusedIn = uncoveredCurrencies(covered, inScope);
   const basisPoints = percentToBasisPoints(percent);
+  const offersDuration = type === 'PERCENT' && hasCheckout && (canRepeat || initial.duration !== 'once');
+  const firstPaymentOnly = !offersDuration || duration === 'once';
 
   return (
     <div className="space-y-4">
@@ -273,7 +293,50 @@ export function CouponTermsFields({
               ? 'No plan in scope has a price yet, so there is nothing to compare the coverage with.'
               : 'Covers every currency the plans in scope sell in.'}
       </p>
-      <p className={hintCls}>{hasCheckout ? COUPON_FIRST_PAYMENT_NOTE : COUPON_NO_CHECKOUT_NOTE}</p>
+      {offersDuration && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className={labelCls}>Comes off</span>
+            <select
+              ref={keepSelectDefault(duration)}
+              name="duration"
+              value={duration}
+              onChange={(e) => setDuration(COUPON_DURATION_CHOICES.find((c) => c.value === e.target.value)?.value ?? 'once')}
+              className={fieldInputCls}
+            >
+              {COUPON_DURATION_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {duration === 'repeating' && (
+            <label className="block space-y-1">
+              <span className={labelCls}>
+                Months<span className="ml-0.5 text-[var(--color-primary)]">*</span>
+              </span>
+              <input
+                type="number"
+                name="durationMonths"
+                min={1}
+                max={36}
+                required
+                value={durationMonths}
+                onChange={(e) => setDurationMonths(e.currentTarget.value)}
+                className={fieldInputCls}
+              />
+            </label>
+          )}
+        </div>
+      )}
+      <p className={hintCls}>
+        {!hasCheckout
+          ? COUPON_NO_CHECKOUT_NOTE
+          : firstPaymentOnly
+            ? COUPON_FIRST_PAYMENT_NOTE
+            : 'Works for subscriptions paid through Stripe. Months are counted from the day the subscription starts, a free trial included.'}
+      </p>
       {children}
       <MoreOptions
         form={form}

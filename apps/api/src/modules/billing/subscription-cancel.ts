@@ -14,6 +14,7 @@ import { type BillingProviderName } from './credentials.service.js';
 import { cancelEffect, type CancelReason } from '@rekey.dev/shared-types';
 import { enqueueSubscriptionEvent } from './webhooks/billing-events.js';
 import { kickDeliveries } from '../webhooks/webhook.service.js';
+import { emailCancellation } from './customer-billing-emails.js';
 import { billingService } from './billing.service.js';
 import { logSubscriptionCanceled } from './money-events.js';
 import { isOneTimePlan } from './plan-kind.js';
@@ -161,14 +162,16 @@ export async function cancelCurrentSubscription(
   if (atPeriodEnd) {
     // Stays ACTIVE until the provider terminates it; record the scheduled
     // end so portals can render "cancels on <date>".
-    return prisma.$transaction(async (tx) => {
-      const scheduled = await tx.subscription.update({
+    const scheduled = await prisma.$transaction(async (tx) => {
+      const row = await tx.subscription.update({
         where: { id: sub.id },
         data: { cancelAt: sub.currentPeriodEnd, ...said },
       });
       await logSubscriptionCanceled(tx, sub.id, { atPeriodEnd: true, cause: 'end_user' }, { actor: { type: 'end_user', id: endUser.id } });
-      return scheduled;
+      return row;
     });
+    void emailCancellation(sub.id);
+    return scheduled;
   }
 
   // Cancel + its outbox row in one transaction: the customer's own cancel is
@@ -187,6 +190,7 @@ export async function cancelCurrentSubscription(
     };
   });
   kickDeliveries(deliveryIds);
+  void emailCancellation(updated.id);
   // Self-service cancel while PAST_DUE, close the dunning case (silently).
   const { dunningService } = await import('./dunning.service.js');
   await dunningService.closeForCanceledSubscription(updated.id);
@@ -265,14 +269,16 @@ export async function cancelSubscriptionById(
   }
 
   if (atPeriodEnd) {
-    return prisma.$transaction(async (tx) => {
-      const scheduled = await tx.subscription.update({
+    const scheduled = await prisma.$transaction(async (tx) => {
+      const row = await tx.subscription.update({
         where: { id: sub.id },
         data: { cancelAt: sub.currentPeriodEnd },
       });
       await logSubscriptionCanceled(tx, sub.id, { atPeriodEnd: true, cause: 'operator' }, { actor });
-      return scheduled;
+      return row;
     });
+    void emailCancellation(sub.id);
+    return scheduled;
   }
 
   // Same transactional cancel + announce as cancelCurrentSubscription.
@@ -289,6 +295,7 @@ export async function cancelSubscriptionById(
     };
   });
   kickDeliveries(deliveryIds);
+  void emailCancellation(updated.id);
   const { dunningService } = await import('./dunning.service.js');
   await dunningService.closeForCanceledSubscription(updated.id);
   return updated;

@@ -19,6 +19,9 @@ import {
   setBillingSubject,
   setDunningEnabled,
   setExternalExpiryGrace,
+  setPastDueGrace,
+  setGuestCheckout,
+  setStripeTax,
   setLocalPrices,
   setOnUnavailableCurrency,
   setReportingCurrency,
@@ -66,6 +69,9 @@ export default async function BillingSettingsPage({
   const { localPrices, reportingCurrency, onUnavailableCurrency } = app.billingConfig;
   const canWrite = hasScope(app.access.scopes, 'billing:write');
   const graceDays = app.billingConfig.externalExpiryGraceDays ?? null;
+  const pastDueDays = app.billingConfig.pastDueGraceDays === undefined ? 14 : app.billingConfig.pastDueGraceDays;
+  const stripeTax = app.billingConfig.stripeTax === 'inclusive';
+  const guestCheckout = app.billingConfig.guestCheckout === true;
   const orgsEnabled = app.authConfig.organizationsEnabled === true;
 
   if (!billingEnabled && !orgsEnabled) {
@@ -92,6 +98,30 @@ export default async function BillingSettingsPage({
             graceDays === null
               ? 'Externally billed subscriptions no longer lapse on their own.'
               : `Externally billed subscriptions now lapse ${graceDays} ${graceDays === 1 ? 'day' : 'days'} after their period end.`
+          }
+        />
+      )}
+      {saved === 'guestCheckout' && (
+        <SavedBanner
+          message={
+            guestCheckout
+              ? 'Customers can now buy a one-time licence without an account.'
+              : 'Customers now sign in before they buy. A checkout already open can still be paid.'
+          }
+        />
+      )}
+      {saved === 'stripeTax' && (
+        <SavedBanner message={`Stripe Tax ${stripeTax ? 'turned on' : 'turned off'} for new checkouts.`} />
+      )}
+      {error === 'pastDueGraceDays' && (
+        <Banner tone="error">The number of days is a whole number from 0 to 365, or empty for no limit.</Banner>
+      )}
+      {saved === 'pastDueGrace' && (
+        <SavedBanner
+          message={
+            pastDueDays === null
+              ? 'A customer whose payment fails now keeps access until the payment provider gives up.'
+              : `A customer whose payment fails now keeps access for ${pastDueDays} ${pastDueDays === 1 ? 'day' : 'days'}.`
           }
         />
       )}
@@ -350,6 +380,95 @@ export default async function BillingSettingsPage({
                 pendingLabel="Saving…"
                 className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
               >
+                Save
+              </SubmitButton>
+            )}
+          </ActionForm>
+        </Card>
+      )}
+
+      {billingEnabled && (
+        <Card className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--color-fg)]">Stripe Tax</h2>
+              <Badge tone={stripeTax ? 'success' : 'neutral'} dot>
+                {stripeTax ? 'on' : 'off'}
+              </Badge>
+            </div>
+            <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
+              Stripe works out the tax inside your price; your prices do not change. Requires Stripe Tax to be set up in
+              your Stripe account.
+            </p>
+          </div>
+          {canWrite && (
+            <ActionForm action={setStripeTax.bind(null, id, stripeTax ? 'off' : 'inclusive')} className="shrink-0">
+              <SubmitButton
+                pendingLabel="Saving…"
+                className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+              >
+                {stripeTax ? 'Turn off' : 'Turn on'}
+              </SubmitButton>
+            </ActionForm>
+          )}
+        </Card>
+      )}
+
+      {billingEnabled && (
+        <Card className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[var(--color-fg)]">Buy without an account</h2>
+              <Badge tone={guestCheckout ? 'success' : 'neutral'} dot>
+                {guestCheckout ? 'on' : 'off'}
+              </Badge>
+            </div>
+            <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
+              Put a Buy button for a one-time licence on your website. The customer pays on Stripe&rsquo;s page with no
+              sign-up, and the licence key is emailed to the address they enter there. Works with Stripe only.
+            </p>
+          </div>
+          {canWrite && (
+            <ActionForm action={setGuestCheckout.bind(null, id, !guestCheckout)} className="shrink-0">
+              <SubmitButton
+                pendingLabel="Saving…"
+                className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60"
+              >
+                {guestCheckout ? 'Turn off' : 'Turn on'}
+              </SubmitButton>
+            </ActionForm>
+          )}
+        </Card>
+      )}
+
+      {billingEnabled && (
+        <Card className="space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--color-fg)]">Access after a failed payment</h2>
+            <p className="mt-1 max-w-prose text-sm text-[var(--color-muted-fg)]">
+              When a renewal fails, the customer keeps what they bought for this many days while the
+              payment provider retries the card. After that their access stops, and it comes back the
+              moment a payment goes through. Left empty there is no limit: access lasts until the
+              provider gives up, which some never do. A change applies to payments that fail from now on.
+            </p>
+          </div>
+          <ActionForm key={String(pastDueDays)} action={setPastDueGrace.bind(null, id)} className="flex flex-wrap items-end gap-3">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--color-fg)]">Days of access</span>
+              <input
+                type="number"
+                name="pastDueGraceDays"
+                min={0}
+                max={365}
+                step={1}
+                defaultValue={pastDueDays ?? ''}
+                placeholder="No limit"
+                disabled={!canWrite}
+                className="block w-32 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 font-mono text-sm text-[var(--color-fg)] disabled:opacity-60"
+              />
+            </label>
+            {canWrite && (
+              <SubmitButton pendingLabel="Saving…" className="rounded-md bg-[var(--color-primary)] px-3 py-1.5 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60">
                 Save
               </SubmitButton>
             )}

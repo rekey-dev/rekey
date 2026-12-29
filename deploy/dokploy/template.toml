@@ -1,0 +1,41 @@
+[variables]
+api_host = "${domain}"
+panel_host = "${domain}"
+portal_host = "${domain}"
+postgres_password = "${password:32}"
+redis_password = "${password:32}"
+jwt_secret = "${password:64}"
+super_admin_key = "${password:64}"
+internal_caller_secret = "${password:64}"
+encryption_key = "${hash:64}"
+
+[config]
+
+[[config.domains]]
+serviceName = "api"
+port = 3030
+host = "${api_host}"
+
+[[config.domains]]
+serviceName = "panel"
+port = 3031
+host = "${panel_host}"
+
+[[config.domains]]
+serviceName = "portal"
+port = 3050
+host = "${portal_host}"
+
+[config.env]
+REKEY_VERSION = "main"
+API_URL = "https://${api_host}"
+PANEL_URL = "https://${panel_host}"
+PORTAL_URL = "https://${portal_host}"
+POSTGRES_PASSWORD = "${postgres_password}"
+REDIS_PASSWORD = "${redis_password}"
+JWT_SECRET = "${jwt_secret}"
+SUPER_ADMIN_KEY = "${super_admin_key}"
+INTERNAL_CALLER_SECRET = "${internal_caller_secret}"
+ENCRYPTION_KEY = "${encryption_key}"
+OPERATOR_SIGNUP_MODE = "invite"
+WORKSPACE_CREATION = "disabled"

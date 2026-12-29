@@ -409,6 +409,7 @@ describe('app-authorised session handoff', () => {
       // The GRANTED scopes, not the requested ones: the screen must list what
       // Allow would actually give, and `wat` is not grantable.
       scope: 'openid email',
+      resource: null,
       account: { email: fx.euEmail },
       organizations: [],
     });

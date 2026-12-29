@@ -151,6 +151,28 @@ export async function setOnUnavailableCurrency(applicationId: string, onUnavaila
   await patchConfig(applicationId, { onUnavailableCurrency }, 'settings', 'unavailableCurrency');
 }
 
+/** Whether Stripe works out the tax inside the price at checkouts opened from now on. */
+export async function setStripeTax(applicationId: string, stripeTax: 'off' | 'inclusive'): Promise<void> {
+  await patchConfig(applicationId, { stripeTax }, 'settings', 'stripeTax');
+}
+
+/** Whether a one-time licence can be bought without signing in first. */
+export async function setGuestCheckout(applicationId: string, guestCheckout: boolean): Promise<void> {
+  await patchConfig(applicationId, { guestCheckout }, 'settings', 'guestCheckout');
+}
+
+/**
+ * How long a subscription keeps access after its payment fails. Empty is no
+ * limit.
+ */
+export async function setPastDueGrace(applicationId: string, formData: FormData): Promise<void> {
+  const text = String(formData.get('pastDueGraceDays') ?? '').trim();
+  if (text !== '' && (!/^\d{1,3}$/.test(text) || Number(text) > 365)) {
+    redirect(`${tab(applicationId, 'settings')}?error=pastDueGraceDays`);
+  }
+  await patchConfig(applicationId, { pastDueGraceDays: text === '' ? null : Number(text) }, 'settings', 'pastDueGrace');
+}
+
 /**
  * How long an externally billed subscription keeps access after the period end
  * its billing system last sent. Empty clears it: such a subscription then

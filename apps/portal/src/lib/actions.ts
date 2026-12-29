@@ -43,6 +43,7 @@ import {
   verificationResendFailureShown,
 } from './auth-error-copy';
 import { planReviewPath } from './billing-subject';
+import { planSwitchPath } from './plan-switch';
 import { customerCall } from './customer-call';
 import { completeSignIn, takeSignInDestination } from './complete-sign-in';
 import { devicesSignInPath, devicesPath, isSessionRefusal } from './devices';
@@ -287,6 +288,65 @@ export async function cancelSubscriptionAction(
     throw err;
   }
   redirect(`/${slug}?e=canceled&sub=${encodeURIComponent(subscriptionId)}`);
+}
+
+/** Withdraw a cancellation that has not taken effect yet. Returns the page to show next. */
+export async function resumeSubscriptionAction(
+  slug: string,
+  organizationId: string | null,
+  subscriptionId: string,
+): Promise<string> {
+  const client = await portalClientFor(slug);
+  const access = await getAccessToken();
+  if (!client || !access) return `/${slug}/login?reason=expired`;
+  try {
+    await client.resumeSubscription(access, { subscriptionId, ...(organizationId && { organizationId }) });
+  } catch (err) {
+    if (err instanceof RekeyError) return `/${slug}?error=${encodeURIComponent(err.code)}`;
+    throw err;
+  }
+  return `/${slug}?e=resumed`;
+}
+
+/** Move a subscription to another plan. Returns the page to show next. */
+export async function changePlanAction(
+  slug: string,
+  organizationId: string | null,
+  subscriptionId: string,
+  planSlug: string,
+): Promise<string> {
+  const client = await portalClientFor(slug);
+  const access = await getAccessToken();
+  if (!client || !access) return `/${slug}/login?reason=expired`;
+  try {
+    await client.changeSubscriptionPlan(access, { planSlug, subscriptionId, ...(organizationId && { organizationId }) });
+  } catch (err) {
+    if (err instanceof RekeyError) return `${planSwitchPath(slug, planSlug, subscriptionId)}&error=${encodeURIComponent(err.code)}`;
+    throw err;
+  }
+  return `/${slug}?e=switched`;
+}
+
+/** Send the payer to the provider's page for replacing the card a subscription charges. */
+export async function updatePaymentMethodAction(
+  slug: string,
+  organizationId: string | null,
+  subscriptionId: string,
+): Promise<void> {
+  const client = await portalClientFor(slug);
+  const access = await getAccessToken();
+  if (!client || !access) redirect(`/${slug}/login?reason=expired`);
+  let url: string;
+  try {
+    ({ url } = await client.paymentUpdateLink(access, {
+      subscriptionId,
+      ...(organizationId && { organizationId }),
+    }));
+  } catch (err) {
+    if (err instanceof RekeyError) redirect(`/${slug}?error=${encodeURIComponent(err.code)}`);
+    throw err;
+  }
+  redirect(url);
 }
 
 export async function checkoutAction(

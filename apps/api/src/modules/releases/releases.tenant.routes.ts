@@ -1,7 +1,4 @@
-/**
- * Operator release routes, `/api/v1/tenant/applications/:id/releases` and
- * `/api/v1/tenant/applications/:id/release-storage`.
- */
+/** Operator release routes, `/api/v1/tenant/applications/:id/releases`. */
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -21,10 +18,9 @@ import {
   UpdateReleaseInput,
 } from './release-schemas.js';
 import { RELEASE_SETTINGS_JSON_SCHEMA, RELEASE_SETTINGS_PATCH_JSON_SCHEMA, ReleaseSettingsInput } from './release-download-schemas.js';
-import { RELEASE_STORAGE_BODY_JSON_SCHEMA, RELEASE_STORAGE_JSON_SCHEMA, ReleaseStorageInput } from './release-storage-schemas.js';
 import { globalRateLimitMax } from '../../lib/rate-limit.js';
 import { issueReleaseUpload, uploadsOfReleases } from './release-uploads.js';
-import { releasesService, serializeRelease, type ReleaseStorageSummary } from './releases.service.js';
+import { releasesService, serializeRelease } from './releases.service.js';
 import { addingChangesWhoGetsIt, changesWhoGetsIt, recordReleaseChange, recordReleaseFile, releaseActorOf, refuseTokenPublishing } from './release-publish-guard.js';
 import { prisma } from '../../lib/prisma.js';
 import type { Release } from '@prisma/client';
@@ -50,10 +46,10 @@ function fileChange(before: Release, after: Release) {
   };
 }
 
-const AppParam = z.object({ id: z.string().min(1) });
+export const AppParam = z.object({ id: z.string().min(1) });
 const ReleaseParams = AppParam.extend({ releaseId: z.string().min(1) });
 
-const APP_PARAMS = {
+export const APP_PARAMS = {
   type: 'object',
   properties: { id: { type: 'string', description: 'The Application id.' } },
   required: ['id'],
@@ -64,10 +60,10 @@ const RELEASE_PARAMS = {
   required: ['id', 'releaseId'],
 } as const;
 
-const SESSION_401 =
+export const SESSION_401 =
   'TENANT_SESSION_MISSING: no `Authorization: Bearer` header; or TENANT_SESSION_INVALID: ' +
   'the token is invalid, expired, or the operator account no longer exists.';
-const READ_403 =
+export const READ_403 =
   'TENANT_MEMBERSHIP_REVOKED: the operator is no longer a member of this workspace; or ' +
   'SCOPE_INSUFFICIENT: the membership does not hold the `billing:read` scope.';
 export const WRITE_403 =
@@ -79,15 +75,11 @@ export const PUBLISH_403 =
   `${WRITE_403} Or OPERATOR_SCOPE_INSUFFICIENT: a personal access token moves a release between states, ` +
   'changes a rollout, or changes `minimumVersion` or `entitlementKey` of a published one only with the ' +
   '`releases:publish` scope.';
-const APP_404 = 'APPLICATION_NOT_FOUND: no application with that id in this workspace';
+export const APP_404 = 'APPLICATION_NOT_FOUND: no application with that id in this workspace';
 const RELEASE_404 = `${APP_404}; or RELEASE_NOT_FOUND: no release with that id on this Application.`;
 
-const READ_ACCESS = 'Requires **read** access to this Application.';
-const WRITE_ACCESS = 'Requires **billing-write** access to this Application: OWNER, ADMIN, or an APP_ADMIN or APP_BILLING grant.';
-
-function serializeStorage(storage: ReleaseStorageSummary | null) {
-  return storage && { host: storage.host, region: storage.region, updatedAt: storage.updatedAt.toISOString() };
-}
+export const READ_ACCESS = 'Requires **read** access to this Application.';
+export const WRITE_ACCESS = 'Requires **billing-write** access to this Application: OWNER, ADMIN, or an APP_ADMIN or APP_BILLING grant.';
 
 export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
   // A personal access token reaches only the routes CI needs to publish, list and withdraw.
@@ -417,77 +409,6 @@ export async function tenantReleaseRoutes(app: FastifyInstance): Promise<void> {
       await ensureAppAccess(req, id, 'billing-write');
       const upload = await issueReleaseUpload(id, ReleaseUploadInput.parse(req.body));
       return reply.code(201).send({ success: true, data: { ...upload, expiresAt: upload.expiresAt.toISOString() } });
-    },
-  );
-
-  app.get(
-    '/:id/release-storage',
-    {
-      config: { access: { scope: 'billing:read' } },
-      schema: {
-        tags: ['Tenant · Releases'],
-        security: [{ tenantSession: [] }],
-        summary: 'Get the release storage settings',
-        description: `${READ_ACCESS} The bucket host and region, or \`null\` when none are set. Credentials are never returned.`,
-        params: APP_PARAMS,
-        response: { 200: ok(RELEASE_STORAGE_JSON_SCHEMA, 'The settings, or null.'), ...errs({ 401: SESSION_401, 403: READ_403, 404: `${APP_404}.` }) },
-      },
-    },
-    async (req) => {
-      const { id } = AppParam.parse(req.params);
-      await ensureAppAccess(req, id, 'read');
-      return { success: true, data: serializeStorage(await releasesService.getStorage(id)) };
-    },
-  );
-
-  app.put(
-    '/:id/release-storage',
-    {
-      config: { access: { scope: 'billing:write' } },
-      schema: {
-        tags: ['Tenant · Releases'],
-        security: [{ tenantSession: [] }],
-        summary: 'Set the release storage credentials',
-        description:
-          `${WRITE_ACCESS}\n\nAn S3-compatible key that can read your release bucket. With it, downloads of ` +
-          'artefacts on `host` redirect to a presigned URL valid for five minutes, so the bucket can stay ' +
-          'private. A key that can also write and delete lets operators upload installers to the bucket ' +
-          'through Rekey, which then calls `host` itself: a host that resolves to a private or loopback ' +
-          'address is refused when it is used. The key is stored encrypted and never returned. Replaces ' +
-          'any previous key.',
-        params: APP_PARAMS,
-        body: RELEASE_STORAGE_BODY_JSON_SCHEMA,
-        response: {
-          200: ok(RELEASE_STORAGE_JSON_SCHEMA, 'The settings, without credentials.'),
-          ...errs({ 400: 'VALIDATION_ERROR: a field is invalid.', 401: SESSION_401, 403: WRITE_403, 404: `${APP_404}.` }),
-        },
-      },
-    },
-    async (req) => {
-      const { id } = AppParam.parse(req.params);
-      await ensureAppAccess(req, id, 'billing-write');
-      return { success: true, data: serializeStorage(await releasesService.putStorage(id, ReleaseStorageInput.parse(req.body))) };
-    },
-  );
-
-  app.delete(
-    '/:id/release-storage',
-    {
-      config: { access: { scope: 'billing:write' } },
-      schema: {
-        tags: ['Tenant · Releases'],
-        security: [{ tenantSession: [] }],
-        summary: 'Remove the release storage credentials',
-        description: `${WRITE_ACCESS} Downloads redirect to the stored artefact URLs from then on. Idempotent.`,
-        params: APP_PARAMS,
-        response: { 200: okFlag('Removed.'), ...errs({ 401: SESSION_401, 403: WRITE_403, 404: `${APP_404}.` }) },
-      },
-    },
-    async (req) => {
-      const { id } = AppParam.parse(req.params);
-      await ensureAppAccess(req, id, 'billing-write');
-      await releasesService.deleteStorage(id);
-      return { success: true, data: { ok: true } };
     },
   );
 }

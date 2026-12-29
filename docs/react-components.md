@@ -26,6 +26,10 @@ So every component here is *render + delegate*:
   server as a Next.js Server Action or a form POST. Your server runs
   `@rekey.dev/node` with the secret key and rotates the session cookie.
 
+Two components also call the API from the browser, with the publishable key:
+`<SignIn>` for [a passkey or an emailed code](#passkeys-and-emailed-codes), and
+[`<UserProfile>`](#userprofile), which acts on the signed-in user's own account.
+
 That is why the mutating components take an `action` prop rather than
 credentials. Two integration styles, and every component accepts both:
 
@@ -46,10 +50,13 @@ Wrap the app once, seeded from your server session.
 | Prop | Type | Default | What |
 |---|---|---|---|
 | `apiUrl` | `string` | **required** | Base URL of your Rekey deployment. Not a secret. |
-| `publishableKey` | `string` | — | `rp_pub_…`. Required only for [backendless mode](#backendless-mode). |
+| `publishableKey` | `string` | — | `rp_pub_…`. Required for [backendless mode](#backendless-mode), `<UserProfile>`, and `<SignIn>`'s passkey, emailed-code and fetched OAuth buttons. |
 | `initialUser` | `EndUserDto \| null` | `null` | Pre-fetched user, so the first render needs no fetch. |
 | `accessToken` | `string \| null` | `null` | The end-user's access token. The provider re-fetches when it changes. |
 | `meEndpoint` | `string` | `/api/v1/auth/me` | Override only if you front Rekey with your own passthrough. |
+| `refreshUrl` | `string` | — | Your endpoint that returns a fresh access token. See [Keeping the token fresh](#keeping-the-token-fresh). |
+| `getToken` | `() => Promise<string \| null>` | — | The same as a function. Wins over `refreshUrl`. |
+| `onSignedOut` | `() => void` | — | Called when a refresh finds the session is over. |
 
 ```tsx
 // app/layout.tsx (Server Component)
@@ -75,7 +82,77 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 ```
 
 Pass no `accessToken` and the provider resolves to signed-out without a
-network call. Pass one with no `initialUser` and it fetches on mount.
+network call, unless `refreshUrl` or `getToken` is set. Pass one with no
+`initialUser` and it fetches on mount.
+
+### Keeping the token fresh
+
+An access token lives 15 minutes by default. A page left open longer holds an
+expired one, and its calls fail with `401 USER_TOKEN_INVALID`. The refresh token
+that could replace it is in your server's httpOnly cookie, where the browser
+cannot read it. So give the provider an endpoint of yours that spends it and
+returns only the new access token. On Next.js and Astro one file does it:
+
+```ts
+// app/api/auth/[...rekey]/route.ts
+import { createRekeyAuthHandler } from '@rekey.dev/nextjs/server';
+
+export const { GET, POST } = createRekeyAuthHandler();
+```
+
+Then add `refreshUrl="/api/auth/refresh"` to `<RekeyProvider>`. The same file
+answers provider sign-in, emailed links and sign-out; pass
+`authHandlerPath: '/api/auth'` to `rekeyMiddleware` so those routes are left
+alone. On Astro the file is `src/pages/api/auth/[...rekey].ts` and the import is
+`@rekey.dev/astro`.
+
+On another framework, write a `POST` route that rotates the refresh cookie and
+answers `{ "accessToken": "..." }` with `Cache-Control: no-store`, or a 401 when
+there is no session, and point `refreshUrl` at it.
+
+The provider then:
+
+- asks for a new token a minute before the current one expires;
+- when the API refuses a token as expired, asks once, however many calls failed
+  together, and sends each call one more time. Another 401 goes to your code. A
+  wrong password or a missing step-up is never sent twice;
+- signs the user out and calls `onSignedOut` when the endpoint answers 401 or
+  403, or `accessToken: null`;
+- keeps the user signed in when the endpoint fails some other way (offline, a
+  5xx) and tries again after 30 seconds. A call that needed the new token
+  rejects with `SESSION_REFRESH_FAILED`.
+
+Not using a URL? Pass `getToken`, a function that resolves the token, or `null`
+when signed out. `getToken` and `onSignedOut` are functions, which a server
+component cannot pass, so set them from a client component of yours that renders
+the provider. Leave `accessToken` out and the provider asks
+for its first token on mount; `accessToken={null}` means signed out, and nothing
+is asked.
+
+The retry covers calls made through the provider's `client`. Get it, and a
+current token, from `useRekey()`:
+
+```tsx
+'use client';
+import { useState } from 'react';
+import { useRekey } from '@rekey.dev/react';
+
+export function SignOutOtherDevices() {
+  const { client, getAccessToken } = useRekey();
+  const [ended, setEnded] = useState<number | null>(null);
+
+  async function endOthers() {
+    const token = await getAccessToken();
+    if (!token) return;
+    const { items } = await client.listSessions(token);
+    const others = items.filter((s) => !s.current);
+    for (const s of others) await client.revokeSession(token, s.id);
+    setEnded(others.length);
+  }
+
+  return <button onClick={endOthers}>{ended === null ? 'Sign out other devices' : `Ended ${ended}`}</button>;
+}
+```
 
 ## Hooks
 
@@ -96,8 +173,10 @@ function Profile() {
 }
 ```
 
-`useUser()` → `{ user, signedIn, loading }`. `useRekey()` → `{ refresh }`, a
-manual re-fetch for after a sign-in round-trip your server handled.
+`useUser()` → `{ user, signedIn, loading }`. `useRekey()` →
+`{ refresh, client, getAccessToken }`: a manual re-fetch for after a sign-in
+round-trip your server handled, the provider's `RekeyBrowserClient`, and the
+user's access token (`null` when signed out).
 
 Both throw if called outside `<RekeyProvider>`, with a message that says so.
 
@@ -172,11 +251,16 @@ live on your server regardless.
 
 ### `<SignIn>`
 
-A card with email + password, optional magic-link row, optional OAuth buttons.
+A card with email + password, a two-factor step, and optional passkey, emailed
+code, magic-link and OAuth sign-in.
 
 | Prop | Type | Default | What |
 |---|---|---|---|
-| `action` / `actionUrl` | `FormAction` / `string` | — | Where the password form goes. Reads `email` + `password` from `FormData`. |
+| `action` / `actionUrl` | `SignInAction` / `string` | — | Where the password form goes. Reads `email` + `password` from `FormData`. An action may return a [`SignInActionResult`](#two-factor). |
+| `mfaAction` | `SignInAction` | — | Finishes a sign-in with a two-factor code. Reads `mfaChallengeToken` + `code`. See [Two-factor](#two-factor). |
+| `onSuccess` | `(session: AuthResultDto \| null) => void` | — | Called once when the user is signed in. The session when the browser signed them in, `null` when your action did. |
+| `passkey` | `boolean` | `false` | "Sign in with a passkey", where the browser supports it. Needs `onSuccess`. |
+| `emailCode` | `boolean` | `false` | "Email me a code". Needs `onSuccess`. |
 | `magicLinkAction` / `magicLinkUrl` | `FormAction` / `string` | — | Renders the magic-link row when set. Reads `email`. |
 | `oauthProviders` | `OAuthProvider[]` | `[]` | One button each. `{ provider, label?, startAction?, startUrl? }`; the label defaults to `Continue with <Provider>`. |
 | `oauthStartAction` / `oauthStartUrl` | `FormAction` / `string` | none | With `oauthProviders` left out, renders the providers enabled on the Application, each starting here. The action gets the id as the `provider` field; the URL has `{provider}` replaced. See below. |
@@ -224,23 +308,119 @@ export async function signInAction(formData: FormData) {
 }
 ```
 
-`signIn` can return an MFA challenge rather than a session. The server helper
-returns a `SignInOutcome`, a union discriminated on **`kind`** — branch on that
-before you redirect:
+That is enough while no account has two-factor on. An action given to `<SignIn>`
+without `mfaAction` or `onSuccess` cannot open the code step.
 
-<!-- snippet: no-check a fragment from inside a function body, shown without the function -->
+#### Two-factor
+
+When the account has two-factor on, a sign-in answers with a challenge instead
+of a session. Give the card a second Server Action, `mfaAction`, and return the
+challenge from the first. The card then asks for the 6-digit authenticator code,
+with "Use a recovery code instead" beside it, and posts `mfaChallengeToken` and
+`code` to `mfaAction`:
+
 ```ts
-const outcome = await signIn({ email, password });
-if (outcome.kind === 'mfa_required') {
-  // No cookies were set — `mfaChallengeToken` is not a session.
-  return redirect(`/mfa?challenge=${outcome.mfaChallengeToken}`);
+// app/login/actions.ts
+'use server';
+import { createSession, mfaVerify, signIn } from '@rekey.dev/nextjs/server';
+import { RekeyError } from '@rekey.dev/node';
+import type { SignInActionResult } from '@rekey.dev/react';
+
+function refusal(err: unknown): SignInActionResult {
+  if (err instanceof RekeyError) return { error: { code: err.code, message: err.message } };
+  throw err;
 }
-// outcome.kind === 'session'
+
+export async function signInAction(formData: FormData): Promise<SignInActionResult | void> {
+  try {
+    const outcome = await signIn({
+      email: String(formData.get('email')),
+      password: String(formData.get('password')),
+    });
+    if (outcome.kind === 'mfa_required') {
+      return { kind: 'mfa_required', mfaChallengeToken: outcome.mfaChallengeToken };
+    }
+  } catch (err) {
+    return refusal(err);
+  }
+}
+
+export async function mfaAction(formData: FormData): Promise<SignInActionResult | void> {
+  try {
+    await mfaVerify({
+      mfaChallengeToken: String(formData.get('mfaChallengeToken')),
+      code: String(formData.get('code')),
+    });
+  } catch (err) {
+    return refusal(err);
+  }
+}
+
+// For a passkey or an emailed code, which sign in from the browser.
+export async function saveSession(tokens: { accessToken: string; refreshToken: string }) {
+  await createSession(tokens);
+}
 ```
 
-(The **browser** client's `signIn` is a different shape: it returns
-`SignInOutcomeDto`, which uses a boolean `mfaRequired` field. Don't mix the two.)
-See [auth.md](auth.md).
+```tsx
+// app/login/sign-in-card.tsx
+'use client';
+import { SignIn } from '@rekey.dev/react';
+import type { AuthResultDto } from '@rekey.dev/react';
+import { mfaAction, saveSession, signInAction } from './actions';
+
+export function SignInCard() {
+  async function onSuccess(session: AuthResultDto | null) {
+    if (session) {
+      await saveSession({ accessToken: session.accessToken, refreshToken: session.refreshToken });
+    }
+    window.location.assign('/dashboard');
+  }
+
+  return <SignIn action={signInAction} mfaAction={mfaAction} passkey emailCode onSuccess={onSuccess} />;
+}
+```
+
+- **Return** a refusal, do not throw it. Next.js replaces the message of an error
+  thrown in a Server Action in production, so the card shows "Something went
+  wrong" for one. It needs the `code` too, to tell a wrong code from an expired
+  challenge.
+- A wrong code keeps the step and shows your message. A challenge that is spent
+  or older than 5 minutes goes back to the first form and says so.
+- An action may call `redirect()` instead of returning; `onSuccess` is then not called.
+- The API and the panel call recovery codes *backup codes*.
+- `actionUrl` is a plain form POST, so the card cannot see a challenge in its
+  answer. Use `action`, or show your own code page from that route.
+- Without `mfaAction` the card sends the code from the browser and gives the
+  session to `onSuccess`.
+
+The card handles the result of `action` itself only when `mfaAction` or
+`onSuccess` is set. With neither, `action` is the form's action, as before.
+
+#### Passkeys and emailed codes
+
+`passkey` adds "Sign in with a passkey" in a browser that supports it. Turn
+passkeys on for the Application [in the panel](auth.md#passkeys) first: the
+browser cannot read that setting, so the button is off until you ask for it. A
+passkey counts as both factors, so no code step follows. Closing the browser's
+prompt shows no error.
+
+`emailCode` adds "Email me a code", which mails a 6-digit code to the address in
+the email field and opens a step to enter it. It works whenever the `magic_link`
+method is on. An account with two-factor goes on to that step.
+
+Both run in the browser with the publishable key, so set `publishableKey` on
+`<RekeyProvider>` and pass `onSuccess`: it receives the session, tokens
+included. Send them to your server straight away, as `saveSession` does above,
+so they end up in httpOnly cookies. Do not put them in `localStorage`, where any
+script on the page can read them.
+
+With no server at all, leave `action` out too. The card then signs in with the
+password from the browser and gives `onSuccess` the session.
+
+(The server helper's `signIn` returns a union on **`kind`**. The **browser**
+client's `signIn` returns `SignInOutcomeDto`, which uses a boolean
+`mfaRequired`. An action may return either. See [auth.md](auth.md).)
 
 #### OAuth buttons from the panel
 
@@ -339,6 +519,56 @@ signed out or still loading, so it is safe to drop straight into a header.
 ```
 
 The menu closes on outside click and carries `role="menu"` / `aria-haspopup`.
+
+### `<UserProfile>`
+
+The signed-in user's own account settings, one card per section. Renders nothing
+when signed out.
+
+| Section | What the user can do |
+|---|---|
+| `profile` | See their email address. Change their password with the current one. An account without a password is told so instead. |
+| `two-factor` | Set up an authenticator app from a setup key or an `otpauth://` link, confirm it with a code, save the recovery codes (shown once), and turn it off with a code. Hidden when the Application's policy is `off`; cannot be turned off when it is `required`. |
+| `passkeys` | List, add and remove passkeys. Adding one asks for the password first, or a two-factor code on an account without one. |
+| `sessions` | See each browser and app with when it was last active, sign one out, or sign out all the others. |
+
+| Prop | Type | Default | What |
+|---|---|---|---|
+| `sections` | `UserProfileSection[]` | `['profile', 'two-factor', 'sessions']` | Which sections, in which order. Add `'passkeys'` once they are on for the Application: the browser cannot read that setting. |
+| `signInUrl` | `string` | none | Linked once the user has ended their own session. |
+| `onSessionEnded` | `() => void` | none | Called then too. Clear your session cookie here. |
+| `appearance`, `className` | | | See [Theming](#theming). |
+
+```tsx
+// app/account/account-settings.tsx
+'use client';
+import { UserProfile } from '@rekey.dev/react';
+import { signOutAction } from './actions';
+
+export function AccountSettings() {
+  return (
+    <UserProfile
+      sections={['profile', 'two-factor', 'passkeys', 'sessions']}
+      signInUrl="/login"
+      onSessionEnded={() => void signOutAction()}
+    />
+  );
+}
+```
+
+Unlike the widgets above it takes no Server Actions. These routes accept the
+publishable key with the user's own access token, so `<RekeyProvider>` needs
+`publishableKey` and an access token, and `refreshUrl` if the page stays open
+longer than the token lives.
+
+Changing the password ends every session, this one included, and so does signing
+out of the current session. The component then replaces itself with a message and
+the `signInUrl` link. Keep it outside `<SignedIn>`, which would remove that
+message as soon as the user is signed out.
+
+The setup link is shown as text, not as a QR code: the package has no QR
+renderer. To show one, build the step yourself with `mfaSetup` and
+`confirmMfaSetup` from [the browser client](#backendless-mode).
 
 ### `<SignInButton>` / `<SignUpButton>` / `<SignOutButton>`
 
@@ -978,20 +1208,42 @@ const lic     = await client.verifyLicense({ key, machineFingerprint });
 ```
 
 Available on the browser client: `signUp`, `signIn`, `mfaVerify`,
-`requestMagicLink`, `verifyMagicLink`, `refresh`, `signOut`,
+`requestMagicLink`, `verifyMagicLink`, `startEmailCode`, `verifyEmailCode`,
+`refresh`, `signOut`,
 `startPasskeyAuthentication`, `verifyPasskeyAuthentication`, `getCurrentUser`,
 `getPlans`, `listBillingProviders`, `verifyLicense`, `getSubscription`,
 `getEntitlements`, `getFeature`, `hasFeature`, `listMyLicenses`, `getMe`,
 `getUsageRemaining`, `listMyCreditLedger`, `listPayments`, `listOrganizations`,
 `createCheckout`, `cancelSubscription`, `subscribe`, `getTrialEligibility`,
 `listMyDevices`, `releaseMyDevice`.
+
+Account management, for your own settings page. Every method takes the user's
+access token first, except those marked *signed out*:
+
+| Area | Methods |
+|---|---|
+| Password | `requestPasswordReset`, `resetPassword` (*signed out*), `changePassword`, `setPassword` |
+| Email | `verifyEmail`, `resendVerificationEmail` (*signed out*), `sendVerificationEmail`, `requestEmailChange`, `confirmEmailChange` (either) |
+| Sessions | `listSessions`, `revokeSession`, `signOutEverywhere` |
+| Two-factor | `mfaStatus`, `mfaSetup`, `confirmMfaSetup`, `mfaChallenge`, `replaceBackupCodes`, `disableMfa` |
+| Passkeys | `startPasskeyRegistration`, `verifyPasskeyRegistration`, `listPasskeys`, `deletePasskey` |
+| Organizations | `createOrganization`, `getOrganization`, `updateOrganization`, `leaveOrganization`, `listOrganizationRoles`, `listOrganizationMembers`, `setOrganizationMemberRole`, `removeOrganizationMember` |
+| Invitations | `inviteOrganizationMember`, `listOrganizationInvitations`, `resendOrganizationInvitation`, `revokeOrganizationInvitation`, `previewOrganizationInvitation` (*signed out*), `acceptOrganizationInvitation` |
+
+A stolen access token must not be enough to change how someone signs in, so from
+a browser some of these also need proof. `startPasskeyRegistration` takes the
+`password`, or a two-factor `code`. `disableMfa` takes a `code`, and so does
+`mfaSetup` when two-factor is already on. `changePassword`, `signOutEverywhere`
+and `confirmEmailChange` end every session, this one included: send the user to
+sign in again.
+
 Each plan from `getPlans` carries `checkout.ready`, false when checkout for it
 would be refused, so a pricing page can leave it out.
 
 Restrict where the key works with the Application's CORS origin allowlist
 (Panel → your product → Settings → Allowed origins & IPs); an off-allowlist origin gets
-`403 ORIGIN_NOT_ALLOWED`. Account-management routes still require the secret
-key on a server. See [api-keys.md → Publishable key](api-keys.md).
+`403 ORIGIN_NOT_ALLOWED`. Reads across users and operator routes require the
+secret key on a server. See [api-keys.md → Publishable key](api-keys.md).
 
 ---
 

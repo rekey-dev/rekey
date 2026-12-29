@@ -171,6 +171,40 @@ export async function claimPendingWelcome(
  * just chose; an OAuth link names the identity that did the proving, which is
  * the one identity that stays.
  */
+/**
+ * End every way of signing in to an account whose address nobody has proven,
+ * without calling the address proven. For the moment something of value is
+ * about to be attached to it on the word of a third party (a payment made
+ * with that address): whoever registered first may not own the mailbox, and
+ * the owner gets back in with a password reset, which does prove it.
+ *
+ * Does nothing to a confirmed account, or to one that has already paid.
+ *
+ * @example
+ *   const ended = await endSignInsOfUnprovenAccount(tx, endUserId); // true when it removed them
+ */
+export async function endSignInsOfUnprovenAccount(tx: Prisma.TransactionClient, endUserId: string): Promise<boolean> {
+  await lockEndUserCredentials(tx, endUserId);
+  const paid = await tx.payment.count({
+    where: { endUserId, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] } },
+  });
+  if (paid > 0) return false;
+  const now = new Date();
+  const ended = await tx.endUser.updateMany({
+    where: { id: endUserId, emailVerified: false },
+    data: { passwordHash: null, sessionsInvalidBefore: now },
+  });
+  if (ended.count !== 1) return false;
+  await tx.refreshToken.updateMany({ where: { endUserId, revokedAt: null }, data: { revokedAt: now } });
+  await tx.webAuthnCredential.deleteMany({ where: { endUserId } });
+  await tx.mfaCredential.deleteMany({ where: { endUserId } });
+  await tx.oAuthIdentity.deleteMany({ where: { endUserId } });
+  await tx.passwordResetToken.deleteMany({ where: { endUserId, consumedAt: null } });
+  await tx.emailVerificationToken.deleteMany({ where: { endUserId, consumedAt: null } });
+  await tx.oAuthAuthCode.deleteMany({ where: { endUserId, consumedAt: null } });
+  return true;
+}
+
 export type MailboxProof = (
   | { via: 'magic_link' }
   | { via: 'oauth'; keepIdentityId: string }
@@ -281,7 +315,14 @@ export async function claimUnverifiedAccount(
   // to an organization are left alone, other members rely on those keys.
   // So is an imported key: the old store mailed it to this address, Rekey never
   // showed it to anyone, and replacing it would break the vendor's shipped app.
-  const licences = await tx.license.findMany({
+  // And so are the keys of an account that has paid: the key was mailed to
+  // this address, so its owner has it and may be running the app on it. The
+  // usual case is a buyer who never confirmed and later resets a password.
+  const hasPaid =
+    (await tx.payment.count({
+      where: { endUserId: user.id, status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] } },
+    })) > 0;
+  const licences = hasPaid ? [] : await tx.license.findMany({
     where: {
       endUserId: user.id,
       organizationId: null,
@@ -294,6 +335,7 @@ export async function claimUnverifiedAccount(
   for (const licence of licences) {
     const replacement = generateLicenseKey();
     await tx.licenseActivation.deleteMany({ where: { licenseId: licence.id } });
+    await tx.licenseKeyCopy.deleteMany({ where: { licenseId: licence.id } });
     await tx.license.update({
       where: { id: licence.id },
       data: { keyHash: replacement.hash, keyPrefix: replacement.prefix },

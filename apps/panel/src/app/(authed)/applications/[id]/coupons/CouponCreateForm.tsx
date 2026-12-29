@@ -18,6 +18,7 @@ export function CouponCreateForm({
   plans,
   reportingCurrency,
   hasCheckout,
+  canRepeat,
   error,
   children,
 }: {
@@ -26,6 +27,7 @@ export function CouponCreateForm({
   reportingCurrency: string;
   /** False when the product sells only through the owner's own billing system, where Rekey runs no checkout. */
   hasCheckout: boolean;
+  canRepeat: boolean;
   /** The code of the last refusal, to open More options when it is about a field in there. */
   error?: string | undefined;
   /** The error banner for the last refused save. */
@@ -56,6 +58,7 @@ export function CouponCreateForm({
       <CouponTermsFields
         form="coupon-create"
         hasCheckout={hasCheckout}
+        canRepeat={canRepeat}
         plans={plans}
         reportingCurrency={reportingCurrency}
         more={<CouponCapFields />}

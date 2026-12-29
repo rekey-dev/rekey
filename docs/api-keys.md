@@ -64,7 +64,7 @@ The gate is **route membership, not scope**. A publishable key is accepted only 
 
 ### Origin allowlist
 
-A publishable key is public, so restrict **where** it works. Set the Application's CORS origins (Panel → your product → Settings → Allowed origins & IPs). When non-empty, a publishable request that carries an `Origin` header (a browser sends one on every cross-origin request, which is how another website reaches the API) must match one, or it gets **403 `ORIGIN_NOT_ALLOWED`**; `Origin: null` never matches. A request with no `Origin`, as a desktop or mobile app sends, is allowed: the list limits which websites can use the key, not which programs. Empty = open (still rate-limited). Always set origins for production.
+A publishable key is public, so restrict **where** it works. Set the Application's CORS origins (Panel → your product → Settings → Allowed origins & IPs). When non-empty, a publishable request that carries an `Origin` header (a browser sends one on every cross-origin request, which is how another website reaches the API) must match one, or it gets **403 `ORIGIN_NOT_ALLOWED`**; `Origin: null` never matches. A request with no `Origin`, as a desktop or mobile app sends, is allowed: the list limits which websites can use the key, not which programs. With an empty list the key itself is accepted from any origin (still rate-limited), but a browser on your website still cannot use it: the API answers a cross-origin call with CORS headers only for an origin some Application has listed, so the browser blocks the response and your code sees a network error such as `Failed to fetch`, not a Rekey error. Listing your website is therefore what makes browser calls work at all, and what keeps other websites from using the key. Desktop apps, mobile apps and servers send no `Origin` and work either way. Always set origins for production.
 
 ### Rotation
 
@@ -117,6 +117,7 @@ There is no `mode` in the request body. The `rp_live_` / `rp_test_` prefix follo
   - `email:send`: **elevated**, see below
   - `contacts:read`: **elevated**, see below
   - `data:read`, `data:write`: **elevated**, see below
+  - `users:manage`: **elevated**, see below
 
   A write scope implies its read scope. On the routes a signed-in user calls
   about their own account with a secret key (`/users/me`, its devices,
@@ -130,7 +131,7 @@ There is no `mode` in the request body. The `rp_live_` / `rp_test_` prefix follo
 
 ### Elevated scopes, and why `*` does not include them
 
-An elevated scope is granted only by naming it on the key. `*` does not imply it, and neither does any other scope. Today there are five: `credits:grant`, which lets a key add credits to an end-user or organization with `POST /api/v1/credits/grant`; `email:send`, which lets a key send a published custom email template with `POST /api/v1/email/send` (error codes under "Email: custom templates" in [errors.md](errors.md)); and `contacts:read`, which lets a key read every address on a list with `GET /api/v1/lists/:key/members` (see [lists.md](lists.md)); and `data:read` and `data:write`, which let a key read, or create, replace and delete, every app data document of the Application under `/api/v1/data`, `server_only` collections included (`data:write` implies `data:read`). Minting a key with `contacts:read` needs the `audience:read` operator scope, the one lists themselves need in the panel.
+An elevated scope is granted only by naming it on the key. `*` does not imply it, and neither does any other scope. Today there are six: `credits:grant`, which lets a key add credits to an end-user or organization with `POST /api/v1/credits/grant`; `email:send`, which lets a key send a published custom email template with `POST /api/v1/email/send` (error codes under "Email: custom templates" in [errors.md](errors.md)); and `contacts:read`, which lets a key read every address on a list with `GET /api/v1/lists/:key/members` (see [lists.md](lists.md)); and `data:read` and `data:write`, which let a key read, or create, replace and delete, every app data document of the Application under `/api/v1/data`, `server_only` collections included (`data:write` implies `data:read`); and `users:manage`, which lets a key ban, unban, sign out and delete any end-user under `/api/v1/users/:id` (see [auth.md](auth.md)). Only a workspace OWNER signed in to the panel can mint a key with `users:manage`; an access token cannot. Minting a key with `contacts:read` needs the `audience:read` operator scope, the one lists themselves need in the panel.
 
 `*` is the default for every key minted without a `scopes` array, so it sits on nearly every key in every deployment. If `*` meant "every scope, including ones added later", adding `credits:grant` would have handed the power to mint credits to all of those keys at once, and no operator would have decided that. So `*` means "every standard scope", and an authority that creates value is held only by a key someone minted with it on purpose. The same reasoning is why it is not folded into `billing:write`, which every default key already holds.
 
@@ -198,9 +199,11 @@ That is the whole list. The environment is not a filter: it does not hide rows, 
 
 ### Going live
 
-You don't. The Application does not move — you make a new one.
+There are two ways, and a shipped desktop app usually wants the first.
 
-`environment` is fixed when the Application is created and there is no endpoint that changes it afterwards. Going to production means creating a second Application with `environment: "PRODUCTION"`, storing your live provider credentials on it, and pointing your production deployment at its keys. The development Application keeps working, unchanged, for the next round of work.
+**Promote the Application.** The workspace owner moves a `DEVELOPMENT` or `STAGING` Application to `PRODUCTION` once, in the panel under Settings or with `POST /api/v1/tenant/applications/:id/promote`. The Application keeps its id, its publishable key, its plans and its customers, so an app that already has them compiled in needs no new build. It is one-way: nothing moves an Application back, and a second call answers 409. It uses one of the workspace's production slots and fails with `TENANT_QUOTA_EXCEEDED` when they are all taken. Keys minted before keep their `rp_test_` prefix and keep working; mint an `rp_live_` key and retire the old one when convenient. Store your live payment provider credentials before you take real orders.
+
+**Create a second Application** with `environment: "PRODUCTION"` when you want development and production to stay apart for good:
 
 ```bash
 curl -X POST https://rekey.example.com/api/v1/tenant/applications \
@@ -209,9 +212,7 @@ curl -X POST https://rekey.example.com/api/v1/tenant/applications \
   -d '{"name": "Northwind (production)", "slug": "northwind-prod", "environment": "PRODUCTION"}'
 ```
 
-This is more work than flipping a field, and that is the trade. A mutable environment means every already-stored credential can be invalidated later by the Application changing underneath it — so every transition needs its own guard, and the one nobody writes is the one that ships a PRODUCTION app still holding sandbox keys: live-looking in every UI, charging nothing, discovered at reconciliation. Immutability removes the category.
-
-What it costs you honestly: the new Application starts empty. Plans, coupons, meters, webhook endpoints and end-users do not come with it, and there is **no copy/clone flow yet** — you re-create the catalogue against the production Application. If that becomes the painful part, say so; a guided clone is deliberately not built until someone needs it.
+The new Application starts empty. Plans, coupons, meters, webhook endpoints and end-users do not come with it, and it has its own id and keys.
 
 ### You still need a provider sandbox account
 

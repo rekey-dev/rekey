@@ -97,6 +97,18 @@ describe('clientUserAgent', () => {
   });
 });
 
+describe('a checkout without an account', () => {
+  it('names the visitor whose address the limit counts, and no user', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(ok());
+    const input = { planSlug: 'pro', successUrl: 'https://a.test/ok', cancelUrl: 'https://a.test/no' };
+    await new Rekey({ apiUrl: 'https://api.test', secretKey: 'rp_test_x', fetch: fetchImpl }).with({ clientIp: '203.0.113.9' }).billing.createGuestCheckout(input);
+    expect(String(fetchImpl.mock.calls[0]![0])).toBe('https://api.test/api/v1/billing/checkout/guest');
+    expect(JSON.parse(String((fetchImpl.mock.calls[0]![1] as RequestInit).body))).toEqual(input);
+    expect([...sentHeaders(fetchImpl).values()]).toContain('203.0.113.9');
+    expect(sentHeaders(fetchImpl).has('x-rekey-user-token')).toBe(false);
+  });
+});
+
 describe('visitorCountryHint', () => {
   const client = (fetchImpl: ReturnType<typeof vi.fn>, config: { visitorCountryHint?: string } = {}): Rekey =>
     new Rekey({ apiUrl: 'https://api.test', secretKey: 'rp_test_x', fetch: fetchImpl, ...config });

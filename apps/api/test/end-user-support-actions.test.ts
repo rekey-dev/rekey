@@ -213,6 +213,25 @@ describe('operator support actions on one end-user', () => {
     expect(res.json().error.code).toBe('END_USER_HAS_NO_PASSWORD');
   });
 
+  it('hands an owner the reset link when no email can be sent, and keeps the token out of the audit trail', async () => {
+    const w = await world();
+    const res = await inject({
+      method: 'POST',
+      url: `${base(w)}/send-password-reset`,
+      headers: auth(w),
+      payload: { reason: 'no email set up yet' },
+    });
+    expect(res.statusCode).toBe(200);
+    const data = res.json().data as { emailSent: boolean; resetLink: string | null };
+    // The suite has no email transport, which is the case this exists for.
+    expect(data.emailSent).toBe(false);
+    expect(data.resetLink).toMatch(/^https:\/\/app\.example\.com\/reset\?token=.+/);
+
+    const [audit] = await waitForSecurityEvents({ applicationId: w.applicationId, type: 'end_user.password_reset_sent' });
+    expect(audit?.metadata).toMatchObject({ linkGivenToOperator: true });
+    expect(JSON.stringify(audit?.metadata)).not.toContain(new URL(data.resetLink!).searchParams.get('token')!);
+  });
+
   it('sends a reset for a password user and audits the reason', async () => {
     const w = await world();
     const res = await inject({

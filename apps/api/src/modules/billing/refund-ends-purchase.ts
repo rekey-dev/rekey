@@ -214,6 +214,8 @@ export interface RefundWritten {
   added: boolean;
   /** A chargeback or a reversal rather than a refund. */
   chargeback: boolean;
+  /** The dispute behind the chargeback was lost or accepted, so it is final. */
+  disputeLost?: boolean;
   /** The provider now reports as failed a refund it had reported settled. */
   failedAfterSettling: boolean;
   actor: MoneyActor;
@@ -278,7 +280,7 @@ export async function settleRefundOutcome(
     await record({ reason: 'refund_failed', planSlug: null }, undefined, 'not_restored');
     return [];
   }
-  if (written.chargeback) {
+  if (written.chargeback && !(written.disputeLost && settlesInFull)) {
     if (written.added) await record({ reason: 'dispute', planSlug: null });
     return [];
   }

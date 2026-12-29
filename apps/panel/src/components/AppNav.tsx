@@ -71,16 +71,19 @@ export function AppNav(props: AppNavAccess): React.JSX.Element {
   // (it would animate on every page load). `inline: 'nearest'` scrolls the
   // nearest scroll container only, so the query stays inside the row.
   const subRowRef = React.useRef<HTMLElement | null>(null);
+  const topRowRef = React.useRef<HTMLElement | null>(null);
   React.useEffect(() => {
-    const active = subRowRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    active?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    for (const row of [topRowRef.current, subRowRef.current]) {
+      row?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }, [currentPath]);
 
   return (
     <div className="-mx-6">
       <nav
+        ref={topRowRef}
         aria-label="Product"
-        className={`flex flex-wrap items-center gap-1 px-6 ${
+        className={`flex flex-nowrap items-center gap-1 overflow-x-auto px-6 sm:flex-wrap sm:overflow-visible ${
           !hasSubRow
             ? 'border-b border-[var(--color-border)] pb-2'
             : sideNav

@@ -110,6 +110,12 @@ you would rather dedupe before parsing a body.
 It is inside the signed payload, not only in a header, so a replay cannot present
 a fresh id without breaking `X-Rekey-Signature`.
 
+## Send a test event
+
+Panel → your product → Developers → Webhooks → the endpoint → **Send test event**, or `POST …/webhooks/:endpointId/test`. Rekey sends one event of type `webhook.test` to that endpoint, signed like any other, whatever the endpoint subscribes to. Nothing happened: answer 2xx and ignore it. The attempt and your server's answer show in the endpoint's deliveries.
+
+On a development server (`NODE_ENV=development`) an endpoint may be `http://localhost:…`, so you can receive events on your own machine without a tunnel.
+
 ## Verifying a delivery
 
 `X-Rekey-Signature` is `t=<unix-seconds>,v1=<hex>`, where `v1` is
@@ -174,14 +180,14 @@ leaks the correct prefix a byte at a time.
   refused with `WEBHOOK_ENDPOINT_LIMIT_REACHED`.
 - Any 2xx is success. Everything else — 4xx, 5xx, timeout, connection error —
   is retried. Redirects are **not** followed; a 3xx is a failed attempt.
-- **5 attempts total**, backing off 30s → 2m → 10m → 1h. That is roughly 72
-  minutes of forgiveness from the first attempt, after which the delivery is
+- **6 attempts total**, backing off 30s → 2m → 10m → 1h → 4h. That is roughly 5
+  hours of forgiveness from the first attempt, after which the delivery is
   marked `FAILED` and left for you to inspect and retry by hand from the panel
   or `POST …/deliveries/:deliveryId/retry`.
 - After **5 failed requests in a row** to an endpoint, Rekey stops sending to it
   for 60 seconds. An attempt that comes due in that window is recorded as failed
   without a request (its error starts `Not sent:`) and retried on the schedule
-  above, so the 72 minutes still apply. The first successful delivery after the
+  above, so the 5 hours still apply. The first successful delivery after the
   pause resumes normal sending.
 - Up to 4 KB of your response body is stored against the delivery row, so a
   descriptive error body from your handler shows up in the panel. That is a
@@ -192,6 +198,23 @@ recovery poller and a second API replica cannot double-send the same one.
 Retries still happen, though, and a provider retrying Rekey after a 5xx on our
 side can re-emit. Dedupe on `eventId`; treat "exactly once" as something you
 implement, not something you receive.
+
+## When your endpoint keeps failing
+
+A delivery that fails all six attempts is marked `FAILED` and never sent again
+on its own. Rekey tells you in two places:
+
+- **The product's Overview in the panel** shows a warning with the number of
+  deliveries given up on in the last 24 hours and a link to them.
+- **An email to the workspace owners**, at most one per endpoint per day. It
+  goes out through the server's own mail settings, not the product's, so the
+  server needs `SMTP_DEFAULT_*` or `RESEND_DEFAULT_*`
+  ([deploy-single-server.md](deploy-single-server.md#email-for-the-people-who-run-rekey)).
+
+Fix your server first, then open the endpoint in the panel and press **Retry all
+failed**. A delivery you retry stops counting. Endpoints that
+are switched off, and test events, are never reported. `GET …/webhooks` returns
+the same number per endpoint as `failedLast24h`.
 
 ## Event catalog
 
@@ -331,6 +354,11 @@ timestamps) except `device.limit_reached`, which has no row to describe.
 | `device.blocked` | An operator blocked the device. Sign-in from that fingerprint is refused until it is unblocked; its sessions were revoked. |
 | `device.unblocked` | An operator lifted the block. The device is RELEASED and takes a slot again on its next sign-in, subject to the limit. |
 | `device.limit_reached` | A new device was refused because the end-user is at `max_devices`. `data.devices` lists the active devices filling the cap, so you can prompt the user to release one. |
+| `license.issued` | A licence was issued, by an operator or by a purchase (`data.source`). Payload: `data.license`. The key is never in a webhook. |
+| `license.revoked` | A licence stopped working: revoked by an operator, or its payment was refunded (`data.reason`). |
+| `license.updated` | An operator changed when a licence ends or how many computers it covers. `data.license` is the licence now, `data.changed` names the fields. The key is the same. |
+| `license.batch_issued` | Several licences were issued in one request. `data.batch` (id, label, count) and `data.licenseIds`; no `license.issued` for each. |
+| `license.batch_revoked` | The working licences of a batch were revoked. `data.batch.id` and `data.revoked`. |
 | `license.deactivated` | A machine gave back its license seat: the customer's software called `POST /licenses/deactivate`, the licence holder removed the machine from their account, or an operator released the activation (`data.releasedBy`: `client`, `end_user` or `operator`). `data.license` carries id, endUserId and kind; `data.machineFingerprint` names the machine. |
 
 ### Support mode
@@ -357,11 +385,14 @@ nothing.
 | `subscription.activated` | A Subscription became ACTIVE. |
 | `subscription.canceled` | A Subscription became CANCELED (includes `canceledAt`). When the subscriber gave a reason on cancel, every subscription event carries `data.subscription.cancellation` (`reason`, `feedback`). |
 | `subscription.past_due` | A Subscription became PAST_DUE: a payment failed and the provider is retrying. |
+| `subscription.resumed` | A cancellation scheduled for the end of the period was withdrawn; the Subscription renews as before. |
+| `subscription.plan_changed` | A running Subscription moved to another plan: the customer switched, or its price was changed in the Stripe dashboard to another plan's. `data.subscription` is as it is on the new plan and carries `previousPlanSlug`. `subscription.entitlements_updated` is sent with it. |
 | `subscription.trial_started` | A Subscription entered TRIALING: a checkout that completed on a trial, a billing system reporting a trial, or a provider moving the subscription onto one. Sent alongside `subscription.activated` when the trial is also the activation. `data.subscription.trialEndsAt` is the trial end. A re-dated trial is not a new start. |
 | `subscription.trial_will_end` | A TRIALING Subscription's trial ends within 3 days. A sweep checks every 10 minutes, and sends it once per subscription and trial end date; a trial re-dated after it was sent is announced again for the new date. Not sent for a trial that already converted or ended. |
 | `payment.succeeded` | A Payment was recorded SUCCEEDED. |
 | `payment.failed` | A Payment was recorded FAILED. |
 | `payment.refunded` | A refund was recorded against a payment, whoever started it: the provider, or an operator through Rekey. One event per refund. |
+| `payment.disputed` | The customer's bank opened a dispute against a payment (Stripe). `data.payment` names it; `data.dispute` has `providerDisputeId`, `amount`, `currency`, `reason` and `respondBy`. Access is unchanged. A dispute later lost sends `payment.refunded` with `refund.chargeback: true`. |
 
 Every amount in these payloads is an integer in the minor unit of its
 `currency`. Show one with `formatMoney(amount, currency)`.

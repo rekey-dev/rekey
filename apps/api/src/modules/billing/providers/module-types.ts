@@ -150,6 +150,12 @@ export interface CheckoutCompletedEvent extends DomainEventBase {
    */
   firstPeriod?: boolean;
   /**
+   * The email address the provider collected from the payer. Read only for a
+   * guest checkout, to decide whose purchase it is. The provider asked for it
+   * and did not prove the payer owns it.
+   */
+  payerEmail?: string;
+  /**
    * The charge this completion settled, when the completion payload carries
    * it. Present for ONE-TIME checkouts (Stripe `mode: 'payment'`, where the
    * session reports `payment_intent`, `amount_total` and `payment_status`);
@@ -183,6 +189,8 @@ export interface CheckoutCompletedEvent extends DomainEventBase {
      * whose plans can be mapped to a product (see `ProviderModule.mappedProduct`).
      */
     providerProductIds?: string[];
+    /** The tax inside `amount`, when the provider worked it out. */
+    taxAmount?: number;
   };
 }
 
@@ -261,6 +269,16 @@ interface PaymentEventBase extends DomainEventBase {
 
 export interface PaymentSucceededEvent extends PaymentEventBase {
   type: 'payment.succeeded';
+  /** When the provider sent this, by its clock. A failure sent before it is stale once this is applied. */
+  providerObservedAt?: Date;
+  /** The provider's own page for this charge (invoice or receipt), shown to the payer as their receipt. */
+  receiptUrl?: string;
+  /** What the provider took off this charge, in `currency`'s smallest unit. Absent when it does not say. */
+  discountAmount?: number;
+  /** Rekey's coupon that came off this charge, for a coupon that comes off renewals too. */
+  discountCouponId?: string;
+  /** The tax inside `amount`, when the provider worked it out. */
+  taxAmount?: number;
   /**
    * True when this payment pays for the subscription's FIRST period (Stripe
    * `billing_reason: subscription_create`, Razorpay `paid_count <= 1`). The
@@ -269,6 +287,17 @@ export interface PaymentSucceededEvent extends PaymentEventBase {
    * order).
    */
   firstPeriod: boolean;
+  /**
+   * The charge came from a change to a running subscription (Stripe
+   * `billing_reason: subscription_update`), so the applier reads the plan it is
+   * on now before judging it.
+   */
+  subscriptionChanged?: true;
+  /**
+   * The charge only settles part of a period already provisioned: every line
+   * is a proration. It grants no credits of its own; the plan change did.
+   */
+  prorationOnly?: true;
   /**
    * New period anchor carried on the charge itself (Razorpay `current_end`).
    * `undefined` = leave the column untouched. Written INSIDE the payment
@@ -320,6 +349,13 @@ export interface PaymentRefundedEvent extends PaymentEventBase {
    */
   chargeback?: true;
   /**
+   * With `chargeback`: the provider has decided the dispute against the
+   * seller, so the money is not coming back. A full one ends what the payment
+   * bought, as a full refund does. A reversal that can still be overturned
+   * leaves this unset.
+   */
+  disputeLost?: true;
+  /**
    * Every refund the payload lists against the payment (Stripe's
    * `charge.refunds`). Each is recorded under its own id. When
    * `refundedTotal` is larger than they add up to, the rest is recorded as one
@@ -365,6 +401,8 @@ export interface SubscriptionStatusEvent extends DomainEventBase {
    * module knows the real status and sets it.
    */
   status?: LocalSubscriptionStatus;
+  /** The one provider price the subscription bills, when the payload names it. A price of another plan moves the local row. */
+  providerPriceId?: string;
   currentPeriodEnd?: Date | null;
   /**
    * When the trial ends, for a subscription the provider is running a trial
@@ -473,6 +511,21 @@ export interface SubscriptionGrantedEvent extends DomainEventBase {
   occurredAt?: Date;
 }
 
+/** A dispute (chargeback) was opened against a payment, or the seller lost one. */
+export interface PaymentDisputedEvent {
+  type: 'payment.disputed';
+  providerEventId: string;
+  applicationId: string;
+  providerPaymentId: string;
+  providerDisputeId: string;
+  outcome: 'opened' | 'lost';
+  amount: number | null;
+  currency: string | null;
+  reason: string | null;
+  respondBy: Date | null;
+  raw: unknown;
+}
+
 /**
  * The normalized inbound event set. Modules translate provider payloads
  * into these; core (`webhooks/apply.ts`) owns what happens next. Status
@@ -486,6 +539,7 @@ export type DomainBillingEvent =
   | PaymentSucceededEvent
   | PaymentFailedEvent
   | PaymentRefundedEvent
+  | PaymentDisputedEvent
   | SubscriptionStatusEvent
   | SubscriptionPeriodAdvancedEvent;
 
@@ -617,6 +671,8 @@ export interface ProviderModule {
       oneTime: boolean;
       /** A FIRST-PERIOD-ONLY discount on a recurring subscription. */
       recurring: boolean;
+      /** A percentage off several payments of a subscription, or all of them. Absent means cannot. */
+      multiplePayments?: boolean;
     };
     /**
      * Whether the provider can pay a captured charge back, and on what terms.
@@ -660,6 +716,16 @@ export interface ProviderModule {
       recurring: boolean;
       oneTime: boolean;
     };
+    /**
+     * The provider hosts a one-time checkout page that asks the payer for
+     * their email address, and its `checkout.completed` carries that address
+     * as `payerEmail`. A module that declares it MUST implement
+     * `createGuestCheckout` on its provider.
+     *
+     * OPTIONAL, and absent means **cannot**: a guest checkout is refused with
+     * `BILLING_GUEST_CHECKOUT_UNSUPPORTED`.
+     */
+    guestCheckout?: true;
     /**
      * Every charge is exactly the price Rekey sent: no proration, no discount
      * Rekey did not apply. A charge for any other amount, first payment or

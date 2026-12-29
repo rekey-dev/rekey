@@ -27,31 +27,37 @@ export function portalReturnUrls(application: PortalFacts): string[] {
 }
 
 /**
- * The redirect URI for this sign-in: the provider's configured one, or the
- * portal's landing page when the caller names it. Only an exact portal URL is
- * taken, and only for a provider the operator offers in the portal: until its
- * console lists the portal page, the provider would answer with its own
- * redirect error instead of a sign-in.
+ * The redirect URI for this sign-in: the provider's configured one, or
+ * another the caller names. Taken only on an exact match with the configured
+ * one, one of the provider's additional ones, or the portal's landing page.
+ * The portal page also needs the provider to be offered in the portal: until
+ * its console lists the page, the provider would answer with its own redirect
+ * error instead of a sign-in.
  *
  * @example
- * redirectUriFor(application, { name: 'google', configured: 'https://app.acme.com/cb', offeredInPortal: false }, undefined);
- * // 'https://app.acme.com/cb'
+ * redirectUriFor(
+ *   application,
+ *   { name: 'google', configured: 'https://acme.com/cb', additional: ['http://127.0.0.1:47613/cb'], offeredInPortal: false },
+ *   'http://127.0.0.1:47613/cb',
+ * );
+ * // 'http://127.0.0.1:47613/cb'
  */
 export function redirectUriFor(
   application: PortalFacts,
-  provider: { name: string; configured: string; offeredInPortal: boolean },
+  provider: { name: string; configured: string; additional: readonly string[]; offeredInPortal: boolean },
   requested: string | undefined,
 ): string {
-  if (requested === undefined) return provider.configured;
-  const allowed = portalReturnUrls(application);
-  if (allowed.includes(requested)) {
+  if (requested === undefined || requested === provider.configured) return provider.configured;
+  if (provider.additional.includes(requested)) return requested;
+  const portalPages = portalReturnUrls(application);
+  if (portalPages.includes(requested)) {
     if (provider.offeredInPortal) return requested;
     throw new RekeyError({
       statusCode: 400,
       code: 'OAUTH_PROVIDER_NOT_IN_PORTAL',
       message: `"${provider.name}" is not offered in this Application's hosted portal.`,
       fix:
-        `First add ${allowed.join(' and ')} as an authorized redirect URI in the ${provider.name} developer console. ` +
+        `First add ${portalPages.join(' and ')} as an authorized redirect URI in the ${provider.name} developer console. ` +
         `Then tick "Offer in the hosted portal" on ${provider.name} under Panel → your product → Developers → ` +
         `Sign-in providers, or PUT /api/v1/tenant/applications/:id/oauth-config/${provider.name} with ` +
         "the provider's `clientId`, `clientSecret` and `redirectUri` plus `hostedPortal: true`.",
@@ -60,16 +66,11 @@ export function redirectUriFor(
   throw new RekeyError({
     statusCode: 400,
     code: 'OAUTH_REDIRECT_URI_NOT_ALLOWED',
-    message:
-      allowed.length === 0
-        ? '`redirectUri` may only name the hosted portal, and this Application has no hosted portal.'
-        : `\`redirectUri\` must be this Application's hosted portal sign-in page: ${allowed.join(' or ')}.`,
+    message: `\`redirectUri\` is not one of the redirect URIs allowed for ${provider.name} on this Application.`,
     fix:
-      allowed.length === 0
-        ? 'Leave `redirectUri` out to use the redirect URI configured for this provider, or turn the hosted portal ' +
-          'on for this Application (Panel → your product → Settings → Portal; that page is hidden while billing is off, ' +
-          'so turn billing on first (Settings → Billing setup → Status)) and pass its sign-in page.'
-        : 'Leave `redirectUri` out to use the redirect URI configured for this provider, or pass one of the URLs ' +
-          'this message lists, exactly as written.',
+      `Register it in the ${provider.name} developer console, then add it to "Additional redirect URIs" on ${provider.name} ` +
+      'under Panel → your product → Settings → Sign-in providers, or to `additionalRedirectUris` with PUT ' +
+      `/api/v1/tenant/applications/:id/oauth-config/${provider.name}. It is compared exactly, including any trailing ` +
+      'slash and port. Leave `redirectUri` out to use the one configured for the provider.',
   });
 }

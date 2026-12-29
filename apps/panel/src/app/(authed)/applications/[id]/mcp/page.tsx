@@ -12,6 +12,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { SavedBanner } from '@/components/SavedBanner';
 import { Banner } from '@/components/Banner';
+import { OwnServers } from './OwnServers';
 
 // Fallback only, the public MCP URL is authoritative from the API
 // (`app.mcpUrl`, derived server-side from PUBLIC_WEBHOOK_BASE_URL). The panel's
@@ -228,6 +229,8 @@ export default async function McpPage({
           </Card>
           </section>
 
+          <OwnServers applicationId={id} />
+
           <section className="space-y-3">
             <SectionHeader
               title="Add to a client"
@@ -254,7 +257,7 @@ export default async function McpPage({
                 <code>~/.cursor/mcp.json</code> for Cursor.
               </p>
               <div className="flex items-start gap-2">
-                <pre className="flex-1 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+                <pre tabIndex={0} className="flex-1 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {mcpJson}
                 </pre>
                 <CopyButton value={mcpJson} label="Copy" />
@@ -349,8 +352,8 @@ export default async function McpPage({
               <div>
                 <dt className="font-medium text-[var(--color-fg)]">401 from the MCP endpoint</dt>
                 <dd className="text-[var(--color-muted-fg)]">
-                  The token is missing, expired or signed out, or was issued for another product: each
-                  token is bound to <code>aud = {mcpUrl}</code>. The 401 carries a{' '}
+                  The token is missing, expired or signed out, or was issued for another product or one of
+                  your own MCP servers: each token for this endpoint is bound to <code>aud = {mcpUrl}</code>. The 401 carries a{' '}
                   <code>Bearer resource_metadata=…</code> header that clients use to start sign-in again.
                   If your client ignores it, paste the discovery URL into the{' '}
                   <code>oauth.authServerMetadataUrl</code> field of your mcp.json.
@@ -362,6 +365,13 @@ export default async function McpPage({
                   PKCE is missing: send <code>code_challenge_method=S256</code>. A{' '}
                   <code>response_type</code> other than <code>code</code> answers{' '}
                   <code>unsupported_response_type</code> instead.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-medium text-[var(--color-fg)]"><code>invalid_target</code> on /authorize</dt>
+                <dd className="text-[var(--color-muted-fg)]">
+                  The client asked for an MCP server this product does not list. Add its URL under Your own
+                  MCP servers, exactly as the client sends it, path and trailing slash included.
                 </dd>
               </div>
               <div>

@@ -119,7 +119,7 @@ export default async function ImportsPage({
 
       <p className="text-sm text-[var(--color-muted-fg)]">
         Moving licence keys off Lemon Squeezy?{' '}
-        <Link href={`/applications/${id}/lemon-squeezy-import`} className="text-[var(--color-primary)] hover:underline">
+        <Link href={`/applications/${id}/lemon-squeezy-import`} className="text-[var(--color-primary)] underline">
           Use the Lemon Squeezy import
         </Link>
         .
@@ -209,7 +209,7 @@ export default async function ImportsPage({
                   <TD align="right">
                     <Link
                       href={`/applications/${id}/imports/${r.id}`}
-                      className="text-sm font-medium text-[var(--color-primary)] hover:underline"
+                      className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
                     >
                       {r.status === 'ready' || r.stale ? 'Review →' : 'View →'}
                     </Link>

@@ -68,6 +68,8 @@ export interface ResolvedTemplate {
 const SYSTEM_SCOPED_EVENTS: ReadonlySet<string> = new Set([
   'workspace_invitation',
   'billing_unapplied_payment',
+  'billing_payment_disputed',
+  'webhook_endpoint_failing',
   'operator_account_claimed',
   'operator_email_verification',
   'operator_email_confirmed',
@@ -296,7 +298,7 @@ export async function dispatch(input: DispatchInput): Promise<SendOutcome> {
  * to bind per-tenant template customisation or BYO Resend creds to.
  *
  * Uses the built-in default template for the event and the
- * RESEND_DEFAULT_* transport pool. Returns `no_transport` on self-hosted
+ * RESEND_DEFAULT_* transport pool, or SMTP_DEFAULT_*. Returns `no_transport` on self-hosted
  * deploys that don't configure the env, so callers fall back to the
  * legacy token-return contract.
  */

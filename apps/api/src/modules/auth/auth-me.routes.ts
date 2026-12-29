@@ -21,6 +21,7 @@ import {
   verifyUserAccessTokenAnyAlg,
   peekTokenApplicationId,
   type UserSessionClaims,
+  slotlessSessionOf,
 } from '../../lib/jwt.js';
 import { prisma } from '../../lib/prisma.js';
 import { authService } from './auth.service.js';
@@ -158,7 +159,7 @@ async function verifyTokenOnlySession(req: FastifyRequest): Promise<void> {
 
   req.endUser = endUser;
   req.endUserHasPassword = hasPassword;
-  req.portalSession = claims.typ === 'eu_portal';
+  req.slotlessSession = slotlessSessionOf(claims.typ);
   if (claims.dev) req.deviceId = claims.dev;
   verifiedClaims.set(req, claims);
 }

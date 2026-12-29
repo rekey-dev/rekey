@@ -57,6 +57,18 @@ describe('auth-config saves stay on their own fields', () => {
     expect(body).toMatchObject({ methods: ['password'], passwordMinLength: 12 });
   });
 
+  it('sends every website listed as signing in without a device, and an empty list once all are removed', async () => {
+    const fd = form({ method_password: 'on', deviceBinding: 'required' });
+    fd.append('websiteOrigins', ' https://example.com ');
+    fd.append('websiteOrigins', 'https://www.example.com');
+    fd.append('websiteOrigins', '');
+    await expect(saveAuth('app_1', fd)).rejects.toThrow('NEXT_REDIRECT');
+    expect(calls[0]!.body.websiteOrigins).toEqual(['https://example.com', 'https://www.example.com']);
+
+    await expect(saveAuth('app_1', form({ method_password: 'on' }))).rejects.toThrow('NEXT_REDIRECT');
+    expect(calls[1]!.body.websiteOrigins).toEqual([]);
+  });
+
   it('the OAuth clients form sends exactly the two OpenID Connect fields', async () => {
     await expect(
       saveOidcProvider(

@@ -66,10 +66,11 @@ panel  →  Applications  →  <app>  →  MCP tab  →  Enable MCP
 | OIDC layer — provider metadata, ID Token, identity claims | `apps/api/src/modules/mcp/oidc.service.ts` |
 | MCP JSON-RPC handler — `initialize`, `tools/list`, `tools/call`, `ping` | `apps/api/src/modules/mcp/mcp-server.ts` |
 | Tool definitions (the five read-only account tools) | `apps/api/src/modules/mcp/account-tools.ts` |
+| Which MCP server a token is for (RFC 8707) | `apps/api/src/modules/mcp/mcp-resources.ts`, settings routes in `mcp-resources.routes.ts` |
 | Per-Application gate (`authConfig.mcpEnabled`) | `apps/api/src/modules/mcp/oauth.service.ts` (`resolveMcpApp`) |
 | Panel UI — operator-side toggle + setup card | `apps/panel/src/app/(authed)/applications/[id]/mcp/page.tsx` |
 | Marketing page — public guide | `apps/marketing/src/app/docs/mcp/page.tsx` |
-| Tests | `apps/api/test/mcp.test.ts`, `apps/api/test/mcp-org-binding.test.ts` |
+| Tests | `apps/api/test/mcp.test.ts`, `apps/api/test/mcp-org-binding.test.ts`, `apps/api/test/mcp-token-bound-to-its-server.test.ts` |
 
 ## URL layout
 
@@ -85,15 +86,206 @@ For an Application with slug `<slug>`, given `PUBLIC_WEBHOOK_BASE_URL=https://ap
 | Authorization endpoint | `…/api/v1/mcp/<slug>/oauth/authorize` (GET + POST) |
 | Token endpoint | `…/api/v1/mcp/<slug>/oauth/token` (POST) |
 | Introspection (RFC 7662) | `…/api/v1/mcp/<slug>/oauth/introspect` (POST) |
+| Device authorization (RFC 8628), off by default | `…/api/v1/mcp/<slug>/oauth/device_authorization` (POST), see [Sign in from a CLI or TV](#sign-in-from-a-cli-or-tv) |
 
 The MCP endpoint replies `401` + `WWW-Authenticate: Bearer resource_metadata="<protected-resource-url>"`
 on unauthenticated calls, so any RFC-compliant MCP client auto-discovers the rest of the flow.
 
+### Protect your own MCP server
+
+`protectMcp` from `@rekey.dev/node/mcp` puts Rekey sign-in in front of an MCP
+server you run. In the panel open your product, Developers, MCP. Turn MCP on,
+then add your server under **Your own MCP servers**: its URL exactly as clients
+connect to it, a name customers will recognise, and the scopes your tools use,
+if any. Then wrap your handler:
+
+```ts
+import { protectMcp } from '@rekey.dev/node/mcp';
+
+const mcp = protectMcp({
+  apiUrl: process.env.REKEY_URL!,
+  applicationSlug: 'acme',
+  resource: 'https://mcp.example.com/mcp',
+});
+
+interface RpcRequest {
+  id?: number | string;
+  method: string;
+}
+
+export default {
+  fetch: mcp.fetchHandler(async (request, { userId }) => {
+    if (request.method !== 'POST') return new Response(null, { status: 405 });
+    const { id, method } = (await request.json()) as RpcRequest;
+    if (id === undefined) return new Response(null, { status: 202 });
+    const reply = (result: unknown) => Response.json({ jsonrpc: '2.0', id, result });
+    switch (method) {
+      case 'initialize':
+        return reply({
+          protocolVersion: '2025-06-18',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'acme', version: '1.0.0' },
+        });
+      case 'tools/list':
+        return reply({
+          tools: [{ name: 'whoami', description: 'Who is signed in', inputSchema: { type: 'object' } }],
+        });
+      case 'tools/call':
+        return reply({ content: [{ type: 'text', text: userId }] });
+      default:
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
+    }
+  }),
+};
+```
+
+`fetchHandler` works with any server that takes a Web `Request` and returns a
+`Response`. It serves the protected-resource metadata at `mcp.metadataUrl`
+(here `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`, so
+route that path to it too), answers a missing or bad token with `401` and the
+`WWW-Authenticate` header an MCP client follows to sign in, and gives your
+handler the user. When Rekey cannot be reached it answers `503`, not `401`.
+
+In any other server, call the parts yourself:
+
+```ts
+import { McpTokenError, protectMcp } from '@rekey.dev/node/mcp';
+
+const mcp = protectMcp({
+  apiUrl: process.env.REKEY_URL!,
+  applicationSlug: 'acme',
+  resource: 'https://mcp.example.com/mcp',
+});
+
+export async function authorize(authorization: string | undefined) {
+  try {
+    const { userId, organizationId, scopes } = await mcp.verify(authorization);
+    return { status: 200, userId, organizationId, scopes };
+  } catch (err) {
+    if (!(err instanceof McpTokenError)) throw err;
+    return { status: err.statusCode, headers: { 'WWW-Authenticate': err.challenge } };
+  }
+}
+
+export const metadata = { url: mcp.metadataUrl, body: mcp.protectedResourceMetadata() };
+```
+
+What to know before you rely on it:
+
+- **Tokens are checked on your server.** A token for your server is signed with
+  the key Rekey publishes at `/.well-known/jwks.json`. `verify` checks the
+  signature, `iss`, `aud` and `exp` there and then. It fetches the keys once,
+  keeps them five minutes, and fetches again when a token names a key it does
+  not know. No secret key is needed.
+- **A signature cannot show a revocation.** A token lives one hour. Until then a
+  server that checks it alone accepts it, even after the user signed out
+  everywhere, was erased or banned, or left the organization. To honour those at
+  once, pass `verify: 'introspect'` with your `secretKey`: every request then
+  asks Rekey. A refresh is refused in either mode.
+- **A token belongs to one server.** `verify` accepts only a token whose `aud`
+  is your `resource`. A token for Rekey's hosted account tools, for another of
+  your servers, or from an OpenID Connect sign-in is refused with
+  `MCP_TOKEN_INVALID`, and Rekey's hosted tools refuse yours with `401`.
+- **Your scopes are yours.** List them in the panel and check `scopes` per
+  tool, or pass `requiredScopes` to refuse any token without them. No scope is
+  required by default. `mcp:account` reads the hosted tools and is never granted
+  for your server.
+- **`issuer` is the public address** clients sign in at. When your server
+  reaches Rekey at an internal `apiUrl`, pass the public
+  `https://…/api/v1/mcp/<slug>` as `issuer`. Tokens name the public address, so
+  without it every token is refused.
+
+### How a token is bound to your server
+
+Clients send your server's URL as `resource` (RFC 8707) when they start the
+sign-in; MCP clients read it from the metadata `protectMcp` serves. Rekey
+compares it with the hosted MCP endpoint and the servers you listed:
+
+| `resource` on `/oauth/authorize` | The token is for |
+|---|---|
+| Not sent, or the hosted endpoint `…/api/v1/mcp/<slug>` | Rekey's hosted account tools, as before. `aud` is that endpoint. |
+| A server listed under **Your own MCP servers** | That server. `aud` is its URL. |
+| Anything else, sent twice, or not a valid URL | Nobody. The client gets `invalid_target`. |
+
+**Comparison.** The scheme and host ignore case, a default port is dropped, and
+a bare host is the same with or without its slash. The rest is compared exactly:
+`https://mcp.example.com/mcp` and `https://mcp.example.com/mcp/` are two servers.
+
+**Scopes.** A request can ask for the scopes you listed, plus `openid`, `profile`
+and `email` where the Application offers them. Asking for none grants every
+scope you listed. When none of the scopes asked for can be granted, the client
+gets `invalid_scope`.
+
+**Consent.** The page names the client, then your server and its host ("Claude
+wants to use Acme Notes (mcp.example.com) as you"), lists what your scopes say
+they allow, and says that what the server can do is decided by your product. It
+says nothing about reading the account, because such a token cannot.
+
+**Refreshes.** The server is fixed at consent and carried through every refresh.
+A token request may repeat `resource`; naming another server is refused with
+`invalid_target`, and the code or refresh token is not spent.
+
+**Removing a server** ends its tokens: they introspect as inactive, and a refresh
+answers `invalid_grant`. A server that checks signatures alone accepts the ones
+already issued until they expire. Listing the same URL again makes unexpired ones work
+again. Turning MCP off for the Application does the same for every server.
+
+The list is `authConfig.mcpResources`, read and replaced with
+`GET` / `PUT /api/v1/tenant/applications/:id/mcp-resources`:
+
+```json
+{
+  "resources": [
+    {
+      "uri": "https://mcp.example.com/mcp",
+      "name": "Acme Notes",
+      "description": "Your notes, from any assistant.",
+      "scopes": [{ "name": "notes:read", "description": "Read your notes" }]
+    }
+  ]
+}
+```
+
+At most 10 servers with 10 scopes each. URLs are https, or http on localhost.
+
+### What a token for your server carries
+
+It is a JWT in the RFC 9068 shape, signed `RS256` with the same key as OpenID
+Connect ID Tokens and published at the `jwks_uri` in the discovery document.
+
+| Claim | Value |
+|---|---|
+| Header `alg`, `typ`, `kid` | `RS256`, `at+jwt`, the key's id in the JWKS |
+| `iss` | The Application's authorization server, `…/api/v1/mcp/<slug>`: the `issuer` in discovery |
+| `aud` | Your server's URL, as listed |
+| `sub` | The end-user's id |
+| `client_id` | The OAuth client the user approved |
+| `scope` | The scopes granted, space-separated |
+| `oid` | The organization the connection acts for. Absent for a personal one |
+| `exp`, `iat`, `jti` | One hour after issue, issue time, a unique id |
+| `typ` | `mcp_access` |
+
+Without `protectMcp`, any JWT library can check it. Allow `RS256` only, never
+the algorithm the token names, and require `typ: at+jwt`, `iss` and `aud`. The
+key set is shared by the whole deployment, so a check that skips `iss` accepts
+another product's users.
+
+The token carries no `applicationId`, so a service that verifies end-user
+sessions the way [jwks.md](jwks.md) describes refuses it.
+
+Tokens for the hosted account tools are not like this. Only Rekey reads those:
+they stay `HS256`, carry no `iss` or `client_id`, and cannot be verified
+elsewhere.
+
 ### Introspection from your own MCP server
 
-If you run your own MCP server against Rekey-issued tokens, it calls
-introspection (`rekey.mcp.introspect(token)` in `@rekey.dev/node`) with the
-Application's **secret** key, typically on every tool call. That call counts
+To honour a revocation before the token expires, call introspection
+(`protectMcp({ verify: 'introspect' })`, or `rekey.mcp.introspect(token)` in
+`@rekey.dev/node`) with the Application's **secret** key, typically on every tool
+call. Its answer names the issuer (`iss`) and, for a token of your own server,
+the client (`client_id`). Introspection answers
+for every token of the Application, so refuse one whose `aud` is not your
+server's URL as listed in the panel; `protectMcp` does this for you. That call counts
 against the secret key's own budget, the same one every other secret-key call
 spends: 30000 a minute per key by default (`RATE_LIMIT_API_KEY_MAX`, see
 [rate-limits.md](rate-limits.md)). It is not held to a sign-in limit, and one
@@ -117,9 +309,12 @@ accept a revoked token still being honoured.
 |---|---|
 | `scopes_supported` | `["mcp:account"]` — read the signed-in user's own data. Prefixed with `openid`/`profile` when the Application also has `oidcEnabled`, and `email` on top of that when it has `requireEmailVerification` ([why](oidc-provider.md#why-email-needs-requireemailverification)). |
 | `response_types_supported` | `["code"]` |
-| `grant_types_supported` | `["authorization_code", "refresh_token"]` |
+| `grant_types_supported` | `["authorization_code", "refresh_token"]`, plus `urn:ietf:params:oauth:grant-type:device_code` while [sign-in from a CLI or TV](#sign-in-from-a-cli-or-tv) is on |
 | `code_challenge_methods_supported` | `["S256"]` (PKCE mandatory) |
 | `token_endpoint_auth_method` (per client) | `"none"` (public client; PKCE replaces the secret) |
+
+These are the scopes of the hosted tools. A server of your own has the ones you
+list for it: see [How a token is bound to your server](#how-a-token-is-bound-to-your-server).
 
 The MCP JSON-RPC endpoint requires the `mcp:account` scope on the presented
 token — a token granted only OIDC scopes gets `403 insufficient_scope`.
@@ -139,14 +334,117 @@ discovery documents; existing clients keep working. Leave it open for MCP —
 clients self-register as their first act — and close it once the clients that
 need to exist do, especially on an Application that is also an OpenID Provider.
 
+### Sign in from a CLI or TV
+
+An app that cannot open a browser and receive a redirect (a CLI on a server, a
+TV) shows its user a short code. The user types it on a phone or computer, signs
+in there, sees what is asking and allows or denies it. This is the device
+authorization grant, RFC 8628. The app ends up with the same tokens the browser
+flow gives for the same scopes, refresh token included.
+
+**It is off by default**, per Application. Turn it on under OAuth clients in the
+panel, or:
+
+```bash
+curl -X PATCH "$REKEY_URL/api/v1/tenant/applications/$APP_ID/auth-config" \
+  -H "Authorization: Bearer $OPERATOR_ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "deviceAuthorizationEnabled": true }'
+```
+
+`mcpEnabled` or `oidcEnabled` must be on too. Leave it off unless a client needs
+it: with any device flow, someone can start a sign-in on their own machine and
+talk your customer into typing the code. The page warns about that, but cannot
+prevent it. Like the other switches that open a public sign-in surface, it is
+an operator-console decision: the operator MCP's `update_auth_config` does not
+accept it.
+
+**1. Register the client**, once, and ship its `client_id` in the app.
+Registration requires a redirect URI, which this flow never uses, so give a
+loopback one:
+
+```bash
+export ISSUER="$REKEY_URL/api/v1/mcp/<slug>"
+curl -X POST "$ISSUER/oauth/register" -H "Content-Type: application/json" \
+  -d '{ "client_name": "Acme CLI", "redirect_uris": ["http://127.0.0.1/callback"] }'
+```
+
+**2. Ask for a code.** `scope` and `resource` are optional and are checked as
+the authorization endpoint checks them:
+
+```bash
+curl -X POST "$ISSUER/oauth/device_authorization" \
+  -d client_id="$CLIENT_ID" --data-urlencode "scope=openid mcp:account"
+```
+
+```json
+{
+  "device_code": "…",
+  "user_code": "WDJB-MJHT",
+  "verification_uri": "https://portal.example.com/<slug>/activate",
+  "verification_uri_complete": "https://portal.example.com/<slug>/activate?user_code=WDJB-MJHT",
+  "expires_in": 600,
+  "interval": 5
+}
+```
+
+**3. Show** `user_code` and `verification_uri`. A QR code of
+`verification_uri_complete` saves typing; show the code beside it, because the
+page asks the user to compare the two.
+
+**4. Poll** every `interval` seconds until the answer is not
+`authorization_pending` or `slow_down`:
+
+```bash
+curl -X POST "$ISSUER/oauth/token" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+  -d device_code="$DEVICE_CODE" -d client_id="$CLIENT_ID"
+```
+
+| Answer | Meaning |
+|---|---|
+| `200` with tokens | Allowed. The code is spent: a second request gets `invalid_grant`. |
+| `400 authorization_pending` | Nobody has answered yet. Keep polling. |
+| `400 slow_down` | Under five seconds since the last poll. Wait longer between polls. |
+| `400 access_denied` | The user chose Deny. Stop. |
+| `400 expired_token` | Ten minutes passed. Ask for a new code. |
+| `400 invalid_grant` | The code is unknown, already used or another client's; or, after the user allowed it, their sessions were ended, they were banned, or they left the organization they chose. |
+| `400 unsupported_grant_type` | The switch is off. |
+
+**Where the user goes.** With the hosted portal on, `/<slug>/activate` in the
+portal, with every sign-in method the portal offers. Otherwise a page the API
+renders at `…/oauth/device`, which takes a password (and a two-factor code).
+`hostedAuthorizeUrl` is not used here. To build a page of your own, sign the user
+in, take the code, and call these from your server with a secret key holding
+`auth:write` and the user's token in `X-Rekey-User-Token`:
+
+- `POST …/oauth/device/preview` `{ "user_code" }` answers who is asking, for
+  which scopes and resource, and the organizations the user can act for.
+- `POST …/oauth/device/answer` `{ "user_code", "allow", "organization_id"? }`.
+
+`verification_uri` does not change, so the app must show your page's address
+itself. An impersonated session is refused on both.
+
+**Limits.** Ten wrong codes from one account, or thirty from one address, in 15
+minutes refuse further codes until the window ends (`RATE_LIMITED` on the two
+routes above). An Application with `deviceBinding: 'required'` cannot approve
+codes from the portal or the API's page, whose sessions hold no device; an
+approval needs a session that does, through a page of your own.
+
+**Storage.** Codes live in Redis for their ten minutes and a few more, under a
+hash; neither code is stored. Losing Redis loses the sign-ins in progress and
+nothing else. Each approval is recorded as `user.device_code_approved` in
+the security log. Turning the switch off ends codes already shown, allowed or
+not; devices already signed in stay signed in.
+
 ### Organization binding
 
 A connection can act for one of the end-user's organizations instead of for
 them personally. The choice is made once, at consent, and belongs to the grant.
 
 **When it is offered.** The Application has `authConfig.organizationsEnabled`,
-the grant includes `mcp:account` (an OIDC sign-in alone never asks), and the
-user can act for at least one organization in this Application: a member whose
+the grant includes `mcp:account` or is for an MCP server of your own (an OIDC
+sign-in alone never asks), and the user can act for at least one organization in this Application: a member whose
 role is not disabled. Everyone else sees the consent page exactly as before and
 gets a code in one step.
 
@@ -154,7 +452,7 @@ gets a code in one step.
 required) the page asks "Act for": the personal account, preselected, or one of
 those organizations. The sign-in is carried to this second step by a signed,
 10-minute `mcp_consent` token that pins the client, redirect URI, PKCE
-challenge, granted scope and nonce, so the hidden fields cannot be edited in
+challenge, granted scope, MCP server and nonce, so the hidden fields cannot be edited in
 between. The chosen organization is re-checked against the user's memberships
 on submit; an id edited into the form, or one from another Application, is
 refused and the choice asked again. The token is not single-use, and needs no
@@ -167,8 +465,8 @@ an organization the user can act for (`403 ORGANIZATION_NOT_MEMBER` /
 `ORGANIZATION_ROLE_DISABLED` otherwise), or `null` for personal. Omitted is
 personal too, even when the session has an active organization (`oid`):
 binding an organization is always an explicit choice, so a handoff integration
-written before this cannot start acting for a team without asking. It is a `400 INVALID_GRANT_REQUEST` on a grant without
-`mcp:account` or on an Application without organizations.
+written before this cannot start acting for a team without asking. It is a `400 INVALID_GRANT_REQUEST` on a grant that has
+neither `mcp:account` nor an MCP server of your own, or on an Application without organizations.
 
 A hosted authorize page (`authConfig.hostedAuthorizeUrl`) that uses the
 handoff must show a consent screen before it calls `/grant`: MCP clients
@@ -176,6 +474,9 @@ register themselves, so a page that mints on arrival delivers a signed-in
 user's `mcp:account` grant to whichever client a link names.
 `POST /oauth/authorize/preview` returns what that screen needs (client name,
 confirmed redirect URI, granted scopes, signed-in account) and mints nothing.
+Pass both calls the `resource` your page received. When the answer's `resource`
+is not null, the grant is for a server of your own: name it and its host on the
+screen, and describe its `scopes` instead of the account.
 See [auth.md](auth.md#acting-as-an-openid-connect-provider-for-another-app).
 
 **Where it lives.** The authorization code (`oauth_auth_codes.organization_id`),
@@ -238,8 +539,9 @@ custom HTTP client, hand-rolled curl walkthrough).
 ## Per-app kill switch
 
 Bumping `Application.tokenGeneration` invalidates every MCP access token issued
-for that Application immediately. Clients see `401` + a fresh challenge and
-re-run the OAuth flow.
+for that Application immediately, at the hosted endpoint and in introspection.
+Clients see `401` + a fresh challenge and re-run the OAuth flow. A server of your
+own that checks signatures alone accepts a token until it expires.
 
 ## Tests
 
@@ -260,6 +562,10 @@ consent with a choice, token and refresh claims, each tool in org-billed and
 user-billed Applications, pre-binding grants, and the refusals (not a member,
 another Application, left, role disabled, organization deleted, edited consent
 step, session handoff).
+
+`apps/api/test/sign-in-from-a-cli-or-tv.test.ts`,
+`device-code-answered-in-the-portal.test.ts` and `device-codes-in-redis.test.ts`
+cover the device grant.
 
 ---
 
@@ -446,6 +752,25 @@ Three write tools act on an end-user's devices: `release_device` (gives the
 slot back and revokes the device's sessions), `block_device` (refuses sign-in
 from that fingerprint until unblocked) and `unblock_device`. See
 [devices.md](devices.md).
+
+Three tools get a customer signed in again or out everywhere: `list_end_user_sessions`
+(where they are signed in, without IP addresses), `revoke_end_user_sessions` (ends every
+session) and `unlock_end_user` (clears a sign-in lockout; `unlocked: false` means the
+lockout was not the problem).
+
+`list_license_activations` lists the machines on a license and
+`release_license_activation` frees one seat, for a customer who replaced a computer.
+
+`list_webhook_endpoints` lists an application's endpoints (never their secrets) and
+`retry_webhook_delivery` sends one failed or pending delivery again.
+`send_test_webhook_event` sends a `webhook.test` event to check a receiver. `list_email_logs`
+says what happened to each email Rekey tried to send; filter by `toAddress` to answer
+"did this customer get the link, and if not, why".
+
+Some operator routes have no tool on purpose: anything that deletes for good, moves money
+without a provider behind it, bans a customer, stores a secret for an outside service or
+changes who is in the workspace is done by a person in the panel. The reason for each is
+recorded in `apps/api/src/modules/tenant-mcp/surface-coverage.ts`.
 
 `close_support_case` ends the open support case on an end-user, so its
 capabilities stop being reported. There is deliberately no tool to open or

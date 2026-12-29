@@ -45,6 +45,8 @@ import type {
   ConsumeCreditsRequest,
   ConsumeCreditsResultDto,
   CreateCheckoutRequest,
+  CreateGuestCheckoutRequest,
+  GuestCheckoutResultDto,
   CreditBalanceDto,
   CreditLedgerEntryDto,
   CurrentUserDto,
@@ -56,8 +58,10 @@ import type {
   ForgotPasswordRequest,
   ForgotPasswordResultDto,
   LicenseVerifyResultDto,
+  LicenseRefreshResultDto,
   LicenseDeactivateRequest,
   LicenseDeactivateResultDto,
+  EndUserLicenseKeyDto,
   EndUserLicenseActivationDto,
   DeviceDto,
   EndUserDeviceDto,
@@ -85,6 +89,7 @@ import type {
   SignInRequest,
   DeviceBindingRequest,
   SignUpRequest,
+  PlanChangePreviewDto,
   SelfSubscriptionDto,
   UsageAggregateDto,
   UsageMeterCatalogueEntryDto,
@@ -165,8 +170,11 @@ export type {
   ChangePasswordRequest,
   PlanDto,
   SubscriptionDto,
+  PlanChangePreviewDto,
   SelfSubscriptionDto,
   CreateCheckoutRequest,
+  CreateGuestCheckoutRequest,
+  GuestCheckoutResultDto,
   CheckoutResultDto,
   CheckoutWarning,
   CouponDto,
@@ -211,10 +219,12 @@ export type {
   LicenseDto,
   LicenseStatusType,
   LicenseVerifyResultDto,
+  LicenseRefreshResultDto,
   LicenseActivationDto,
   EndUserLicenseActivationDto,
   LicenseDeactivateRequest,
   LicenseDeactivateResultDto,
+  EndUserLicenseKeyDto,
   DeviceDto,
   // What `devices.listMine()` / `devices.releaseMine()` resolve to (an
   // end-user sees no operator notes and no IP), and the `details` payload on
@@ -313,7 +323,20 @@ export interface RekeyConfig {
    * included) is not sent.
    */
   visitorCountryHint?: string | undefined;
+  /**
+   * The address of the website this server runs, such as `https://example.com`,
+   * sent as `X-Rekey-Website`. On an Application whose `deviceBinding` is
+   * `required`, a website listed in `authConfig.websiteOrigins` signs users in
+   * without a device, and its sessions work only on calls that carry this.
+   *
+   * Set it once for a website's server. If the same server also relays calls
+   * for a desktop or mobile app, leave it off those: they must name a device.
+   */
+  website?: string | undefined;
 }
+
+/** The header {@link RekeyConfig.website} travels in. Believed only from a secret-key caller. */
+export const WEBSITE_HEADER = 'X-Rekey-Website';
 
 /**
  * The header {@link RekeyConfig.clientIp} travels in. The API reads it from a
@@ -413,6 +436,27 @@ export interface RekeyCallOptions {
   clientUserAgent?: string | undefined;
   /** The platform's country for the visitor, as a hint. See {@link RekeyConfig.visitorCountryHint}. */
   visitorCountryHint?: string | undefined;
+  /** The website this call is made for. See {@link RekeyConfig.website}. */
+  website?: string | undefined;
+}
+
+/** Where a provider sign-in returns, when it is not the redirect URI configured for the provider. */
+export interface OAuthStartOptions {
+  /** One of the provider's `additionalRedirectUris`, exactly as listed. */
+  redirectUri?: string;
+  /**
+   * PKCE: the base64url SHA-256 hash of a random `codeVerifier` your app keeps.
+   * Required when `redirectUri` is an `http` address on the user's computer.
+   */
+  codeChallenge?: string;
+}
+
+/** What {@link OAuthStartOptions} started with, repeated when the code is exchanged. */
+export interface OAuthCompleteOptions {
+  /** The same `redirectUri` the flow was started with. */
+  redirectUri?: string;
+  /** PKCE: the verifier whose hash was sent as `codeChallenge`. */
+  codeVerifier?: string;
 }
 
 // RekeyError is the shared class (imported above), re-exported so the public
@@ -421,6 +465,7 @@ export { RekeyError };
 export { ListsClient, type ListMembersOptions, type ListSubscribeOptions } from './lists.js';
 export { ReferralsClient, type ReferralAttributeInput } from './referrals.js';
 export { guessInstaller, isBuildToolFile, readSignatureText, safeFileName, signedFileName, type InstallerGuess } from '@rekey.dev/shared-types';
+export { verifyLicenseFile, type LicenseFile, type LicenseFileCheck, type LicenseFileErrorCode } from './license-file.js';
 export {
   ReleasesClient,
   compareVersions,
@@ -735,6 +780,7 @@ export class Rekey {
     const clientIp = options.clientIp ?? this.config.clientIp;
     const clientUserAgent = options.clientUserAgent ?? this.config.clientUserAgent;
     const visitorCountryHint = options.visitorCountryHint ?? this.config.visitorCountryHint;
+    const website = options.website ?? this.config.website;
     return new Rekey({
       ...this.config,
       timeoutMs: options.timeoutMs ?? this.config.timeoutMs,
@@ -742,6 +788,7 @@ export class Rekey {
       ...(clientIp !== undefined && { clientIp }),
       ...(clientUserAgent !== undefined && { clientUserAgent }),
       ...(visitorCountryHint !== undefined && { visitorCountryHint }),
+      ...(website !== undefined && { website }),
     });
   }
 
@@ -889,17 +936,19 @@ export class Rekey {
     return json as T;
   }
 
-  /** @internal The visitor headers for one call: address, User-Agent and country hint, each when known. */
+  /** @internal The caller headers for one call: visitor address, User-Agent, country hint and website, each when known. */
   private clientIpHeader(options?: RekeyCallOptions): Record<string, string> {
     const ip = normalizeClientIp(options?.clientIp ?? this.config.clientIp);
     const ua = (options?.clientUserAgent ?? this.config.clientUserAgent)?.trim().slice(0, 512);
     const country = normalizeCountryHint(
       options?.visitorCountryHint ?? this.config.visitorCountryHint,
     );
+    const website = (options?.website ?? this.config.website)?.trim();
     return {
       ...(ip ? { [CLIENT_IP_HEADER]: ip } : {}),
       ...(ua ? { [CLIENT_USER_AGENT_HEADER]: ua } : {}),
       ...(country ? { [VISITOR_COUNTRY_HINT_HEADER]: country } : {}),
+      ...(website ? { [WEBSITE_HEADER]: website } : {}),
     };
   }
 
@@ -1107,6 +1156,20 @@ class ApplicationsClient {
   }
 }
 
+function oauthStartFields(options?: OAuthStartOptions): OAuthStartOptions {
+  return {
+    ...(options?.redirectUri !== undefined && { redirectUri: options.redirectUri }),
+    ...(options?.codeChallenge !== undefined && { codeChallenge: options.codeChallenge }),
+  };
+}
+
+function oauthCompleteFields(options?: OAuthCompleteOptions): OAuthCompleteOptions {
+  return {
+    ...(options?.redirectUri !== undefined && { redirectUri: options.redirectUri }),
+    ...(options?.codeVerifier !== undefined && { codeVerifier: options.codeVerifier }),
+  };
+}
+
 class AuthClient {
   constructor(private readonly client: Rekey) {}
 
@@ -1231,6 +1294,42 @@ class AuthClient {
     device?: { fingerprint: string; label?: string };
   }): Promise<SignInOutcomeDto> {
     return this.client.send('POST', '/api/v1/auth/magic-link/verify', input);
+  }
+
+  /**
+   * Email a six-digit sign-in code, for someone who reads their mail on
+   * another device than the one they sign in on. Follows the `magic_link`
+   * method and the sign-up policy, like `requestMagicLink`. The code is never
+   * returned. A secret key learns from `emailSent` whether an email went out:
+   * do not show that to the person, it tells whether the address has an account.
+   *
+   * @example
+   * await rekey.auth.startEmailCode({ email });
+   * const outcome = await rekey.auth.verifyEmailCode({ email, code });
+   *
+   * @throws {RekeyError} `AUTH_EMAIL_RECIPIENT_CAPPED` (429, secret key only)
+   *   when this address has been sent its hourly or daily share of sign-in email.
+   */
+  startEmailCode(input: { email: string }): Promise<{ emailSent: boolean; expiresInSeconds: number }> {
+    return this.client.send('POST', '/api/v1/auth/email-code/start', input);
+  }
+
+  /**
+   * Exchange an emailed code for a session. Returns `SignInOutcome`, branch on
+   * `mfaRequired` before reading `accessToken`. `isNewUser` is true when this
+   * created the account.
+   *
+   * @throws {RekeyError} `SIGN_IN_CODE_INVALID` (401) when the code is wrong,
+   *   used, replaced by a newer one or older than 10 minutes. Five wrong tries
+   *   end a code.
+   */
+  verifyEmailCode(input: {
+    email: string;
+    code: string;
+    /** Bind the session to a device, see docs/devices.md. */
+    device?: { fingerprint: string; label?: string };
+  }): Promise<SignInOutcomeDto> {
+    return this.client.send('POST', '/api/v1/auth/email-code/verify', input);
   }
 
   /**
@@ -1510,9 +1609,9 @@ class AuthClient {
   /**
    * Email the user a six-digit code to their verified address, proving they
    * can read it before `setPassword(...)` (`purpose: 'set_password'`) or
-   * a browser's `DELETE /api/v1/users/me` (`'delete_account'`, only for an
-   * account with no password and no two-factor). The code is never in the
-   * response.
+   * a browser's `DELETE /api/v1/users/me` (`'delete_account'`) or
+   * `POST /api/v1/users/me/email` (`'change_email'`), both only for an account
+   * with no password and no two-factor. The code is never in the response.
    *
    * @example
    *   await rekey.auth.requestEmailCode(accessToken, { purpose: 'set_password' });
@@ -1541,7 +1640,8 @@ class AuthClient {
    * Ask to change the user's email address. Mails a link to `newEmail` and a
    * notice to the current address; the answer is the same whether or not
    * `newEmail` already has an account. Nothing changes until
-   * `confirmEmailChange(...)`.
+   * `confirmEmailChange(...)`. With a secret key no proof is needed; a
+   * publishable-key caller must add `password`, `code` or `emailCode`.
    *
    * @example
    *   await rekey.auth.requestEmailChange(accessToken, {
@@ -1655,7 +1755,7 @@ class AuthClient {
    * Marks `emailVerified: true` on the user record. Cross-Application
    * tokens are refused with `EMAIL_VERIFICATION_TOKEN_WRONG_APPLICATION`.
    */
-  verifyEmail(input: { token: string }): Promise<{ verified: true; endUser: EndUserDto }> {
+  verifyEmail(input: { token: string }): Promise<{ ok: true; endUser: EndUserDto }> {
     return this.client.send('POST', '/api/v1/auth/verify-email', input);
   }
 
@@ -1799,13 +1899,29 @@ class AuthClient {
   /**
    * Get the provider authorization URL to redirect the browser to. Pass an
    * unguessable `state` and verify it on return before calling `completeOAuth`.
+   *
+   * @example
+   * ```ts
+   * const { authorizationUrl } = await rekey.auth.startOAuth('google', state);
+   * ```
+   *
+   * @example A sign-in that returns to a desktop app
+   * ```ts
+   * await rekey.auth.startOAuth('google', state, {
+   *   redirectUri: 'http://127.0.0.1:47613/oauth/callback',
+   *   codeChallenge,
+   * });
+   * ```
    */
-  startOAuth(provider: string, state: string): Promise<{ authorizationUrl: string }> {
-    return this.client.send(
-      'POST',
-      `/api/v1/auth/oauth/${encodeURIComponent(provider)}/start`,
-      { state },
-    );
+  startOAuth(
+    provider: string,
+    state: string,
+    options?: OAuthStartOptions,
+  ): Promise<{ authorizationUrl: string }> {
+    return this.client.send('POST', `/api/v1/auth/oauth/${encodeURIComponent(provider)}/start`, {
+      ...oauthStartFields(options),
+      state,
+    });
   }
 
   /**
@@ -1822,7 +1938,7 @@ class AuthClient {
   completeOAuth(
     provider: string,
     code: string,
-    options?: {
+    options?: OAuthCompleteOptions & {
       /** Bind the session to a device, see docs/devices.md. */
       device?: { fingerprint: string; label?: string };
     },
@@ -1830,7 +1946,7 @@ class AuthClient {
     return this.client.send(
       'POST',
       `/api/v1/auth/oauth/${encodeURIComponent(provider)}/callback`,
-      { code, ...(options?.device && { device: options.device }) },
+      { ...oauthCompleteFields(options), code, ...(options?.device && { device: options.device }) },
     );
   }
 
@@ -1858,11 +1974,12 @@ class AuthClient {
     accessToken: string,
     provider: string,
     state: string,
+    options?: OAuthStartOptions,
   ): Promise<{ authorizationUrl: string }> {
     return this.client.send(
       'POST',
       `/api/v1/auth/oauth/${encodeURIComponent(provider)}/link/start`,
-      { state },
+      { ...oauthStartFields(options), state },
       { 'X-Rekey-User-Token': accessToken },
     );
   }
@@ -1876,11 +1993,12 @@ class AuthClient {
     accessToken: string,
     provider: string,
     code: string,
+    options?: OAuthCompleteOptions,
   ): Promise<{ provider: string; providerAccountId: string; alreadyLinked: boolean }> {
     return this.client.send(
       'POST',
       `/api/v1/auth/oauth/${encodeURIComponent(provider)}/link/complete`,
-      { code },
+      { ...oauthCompleteFields(options), code },
       { 'X-Rekey-User-Token': accessToken },
     );
   }
@@ -2153,6 +2271,24 @@ class OrganizationsClient {
   }
 
   /**
+   * Delete a team the caller owns. Refused with `ORGANIZATION_HAS_PAID_ITEMS`
+   * while it still holds a live plan, a working licence or unspent credits.
+   *
+   * @example
+   * ```ts
+   * await rekey.organizations.delete(accessToken, 'org_123');
+   * ```
+   */
+  delete(accessToken: string, organizationId: string): Promise<{ deleted: boolean }> {
+    return this.client.send(
+      'DELETE',
+      `/api/v1/users/me/organizations/${encodeURIComponent(organizationId)}`,
+      undefined,
+      { 'X-Rekey-User-Token': accessToken },
+    );
+  }
+
+  /**
    * Self-leave. An OWNER cannot leave (payment + benefits are tied to the
    * owner, `ORGANIZATION_OWNER_CANNOT_LEAVE`); transfer ownership via support
    * first, or demote yourself to ADMIN if there is another OWNER.
@@ -2267,6 +2403,22 @@ class LicensesClient {
   }
 
   /**
+   * Get a new licence file for a computer that already holds its place on the
+   * licence, without taking another. Call it before the stored file's
+   * `leaseUntil`. `ok: false` carries a `reason`: `expired`, `revoked` and
+   * `suspended` mean stop; `not_activated` means call `verify` again.
+   *
+   * @example
+   * ```ts
+   * const result = await rekey.licenses.refresh({ key, machineFingerprint });
+   * if (result.ok) saveLicenseFile(result.licenseFile);
+   * ```
+   */
+  refresh(input: { key: string; machineFingerprint: string }): Promise<LicenseRefreshResultDto> {
+    return this.client.send('POST', '/api/v1/licenses/refresh', input);
+  }
+
+  /**
    * Give back the seat this machine holds; call it before a re-image or on
    * uninstall so the next machine can verify. Same deterministic body as
    * `verify`; `released: false` means the machine held no seat.
@@ -2357,6 +2509,24 @@ class LicensesClient {
       undefined,
       { 'X-Rekey-User-Token': accessToken },
     );
+  }
+
+  /**
+   * Get a new key for one of the end-user's licences, from their account.
+   * `key` is the full key, returned this once. A licence bought through
+   * checkout has no key anyone has seen until this is called. The previous key
+   * stops working and its machines must activate again. A licence pooled to an
+   * organization needs its OWNER or ADMIN tier. Needs `billing:write` on a secret key.
+   *
+   * @example
+   * ```ts
+   * const { key } = await rekey.licenses.replaceMyKey(accessToken, licenseId);
+   * ```
+   */
+  replaceMyKey(accessToken: string, licenseId: string): Promise<EndUserLicenseKeyDto> {
+    return this.client.send('POST', `/api/v1/users/me/licenses/${encodeURIComponent(licenseId)}/key`, undefined, {
+      'X-Rekey-User-Token': accessToken,
+    });
   }
 }
 
@@ -2470,9 +2640,10 @@ class DevicesClient {
 }
 
 /**
- * Server-side end-user lookup (secret key only). `/users/me` answers "who is
- * this token"; these answer "who is this id / email" for a backend that holds
- * no token.
+ * Server-side end-user lookup and management (secret key only). `/users/me`
+ * answers "who is this token"; these act on any user of the Application, for a
+ * backend that holds no token. Reads need `auth:read`, edits `auth:write`, and
+ * ban, unban, sign-out and delete the elevated `users:manage`.
  */
 class UsersClient {
   constructor(private readonly client: Rekey) {}
@@ -2485,6 +2656,116 @@ class UsersClient {
   /** By id, scoped to the calling Application. Throws END_USER_NOT_FOUND. */
   get(endUserId: string): Promise<EndUserDto> {
     return this.client.send('GET', `/api/v1/users/${encodeURIComponent(endUserId)}`);
+  }
+
+  /**
+   * A page of the Application's end-users, newest first (50 unless you pass
+   * `limit`, at most 100). `emailContains` matches part of the address, case
+   * ignored; `banned` keeps only banned users, or only the rest. Erased users
+   * are left out.
+   *
+   * @example
+   * ```ts
+   * const { items, page } = await rekey.users.list({ emailContains: '@acme.com', limit: 100 });
+   * if (page.hasMore) await rekey.users.list({ emailContains: '@acme.com', limit: 100, offset: 100 });
+   * ```
+   */
+  list(options: ListUsersOptions = {}): Promise<Paged<EndUserDto>> {
+    const q = new URLSearchParams();
+    if (options.emailContains !== undefined) q.set('emailContains', options.emailContains);
+    if (options.banned !== undefined) q.set('banned', String(options.banned));
+    if (options.limit !== undefined) q.set('limit', String(options.limit));
+    if (options.offset !== undefined) q.set('offset', String(options.offset));
+    const query = q.toString();
+    return this.client.send('GET', `/api/v1/users${query ? `?${query}` : ''}`);
+  }
+
+  /**
+   * Change a user's role, metadata or verified flag. `metadata` replaces the
+   * stored object and `null` clears it. The email and password cannot be
+   * changed here; for profile answers use {@link updateProfile}. Emits
+   * `user.updated` when something changed.
+   *
+   * @example
+   * ```ts
+   * await rekey.users.update(userId, { role: 'editor', metadata: { crmId: 'c_123' } });
+   * ```
+   *
+   * @throws {RekeyError} `END_USER_ROLE_UNKNOWN` (400), `METADATA_TOO_LARGE` (400),
+   *   `END_USER_NOT_FOUND` (404) or `END_USER_ERASED` (410).
+   */
+  update(endUserId: string, patch: UpdateUserInput): Promise<EndUserDto> {
+    return this.client.send('PATCH', `/api/v1/users/${encodeURIComponent(endUserId)}`, patch);
+  }
+
+  /**
+   * Ban a user: every session ends now and sign-in answers `END_USER_BANNED`
+   * until {@link unban}. The licence keys they hold verify as `suspended`.
+   * Subscriptions keep billing. `reason` (1 to 500 characters) is shown to
+   * operators only. Banning a banned user keeps the first ban.
+   *
+   * @example
+   * ```ts
+   * const { sessionsRevoked } = await rekey.users.ban(userId, { reason: 'Chargeback, ticket 4412' });
+   * ```
+   *
+   * @throws {RekeyError} `BAN_REASON_INVALID` (400), `END_USER_NOT_FOUND` (404) or `END_USER_ERASED` (410).
+   */
+  ban(endUserId: string, input: { reason: string }): Promise<BanUserResult> {
+    return this.client.send('POST', `/api/v1/users/${encodeURIComponent(endUserId)}/ban`, input);
+  }
+
+  /**
+   * Lift a ban, whoever placed it. The user signs in again; the sessions the
+   * ban ended stay ended. Idempotent.
+   *
+   * @example
+   * ```ts
+   * const { wasBanned } = await rekey.users.unban(userId);
+   * ```
+   *
+   * @throws {RekeyError} `END_USER_NOT_FOUND` (404) or `END_USER_ERASED` (410).
+   */
+  unban(endUserId: string): Promise<UnbanUserResult> {
+    return this.client.send('POST', `/api/v1/users/${encodeURIComponent(endUserId)}/unban`);
+  }
+
+  /**
+   * Sign a user out everywhere. They can sign in again at once; to stop that,
+   * use {@link ban}. A backend that verifies access tokens offline accepts
+   * them until they expire.
+   *
+   * @example
+   * ```ts
+   * const { revoked } = await rekey.users.revokeSessions(userId);
+   * ```
+   *
+   * @throws {RekeyError} `END_USER_NOT_FOUND` (404).
+   */
+  revokeSessions(endUserId: string): Promise<{ revoked: number }> {
+    return this.client.send('POST', `/api/v1/users/${encodeURIComponent(endUserId)}/sessions/revoke`);
+  }
+
+  /**
+   * Delete a user. Without options this cannot be undone and removes their
+   * payments, subscriptions and licences too. For a data-subject request pass
+   * `{ erasure: true }`: it removes the personal data and keeps the financial
+   * records, anonymised.
+   *
+   * @example
+   * ```ts
+   * const { erasedAt } = await rekey.users.delete(userId, { erasure: true });
+   * ```
+   *
+   * @throws {RekeyError} `END_USER_NOT_FOUND` (404), or `PROVIDER_CANCEL_FAILED` (502) when the
+   *   payment provider will not cancel a live subscription; the user is then kept. An erasure is
+   *   never refused for that.
+   */
+  delete(endUserId: string, options: { erasure: true }): Promise<EraseUserResult>;
+  delete(endUserId: string, options?: { erasure?: false }): Promise<{ removed: true }>;
+  delete(endUserId: string, options: { erasure?: boolean } = {}): Promise<EraseUserResult | { removed: true }> {
+    const query = options.erasure === true ? '?erasure=true' : '';
+    return this.client.send('DELETE', `/api/v1/users/${encodeURIComponent(endUserId)}${query}`);
   }
 
   /**
@@ -2602,6 +2883,41 @@ class UsersClient {
   skipOnboarding(endUserId: string): Promise<ProfileStateDto> {
     return this.client.send('POST', `/api/v1/users/${encodeURIComponent(endUserId)}/onboarding/skip`);
   }
+}
+
+export interface ListUsersOptions extends ListPage {
+  /** Part of the address, case ignored. For one exact address use `getByEmail`. */
+  emailContains?: string;
+  /** `true`: only banned users. `false`: only the rest. */
+  banned?: boolean;
+}
+
+export interface UpdateUserInput {
+  /** A role defined for the Application. */
+  role?: string;
+  /** Replaces the stored object. `null` clears it. */
+  metadata?: Record<string, unknown> | null;
+  emailVerified?: boolean;
+}
+
+export interface BanUserResult {
+  user: EndUserDto;
+  /** True when the user was banned before this call; the first ban is kept. */
+  alreadyBanned: boolean;
+  sessionsRevoked: number;
+}
+
+export interface UnbanUserResult {
+  user: EndUserDto;
+  /** False when there was no ban to lift. */
+  wasBanned: boolean;
+}
+
+export interface EraseUserResult {
+  erased: true;
+  erasedAt: string;
+  /** True when the user had been erased before this call. */
+  alreadyErased: boolean;
 }
 
 export interface ImportUserInput {
@@ -3180,18 +3496,22 @@ export interface VerifyAccessTokenOptions {
 }
 
 const jwksCache = new Map<string, { jwks: JwksDto; fetchedAt: number }>();
+const jwksRefetchedAt = new Map<string, number>();
 
 /** @internal Test hook, drop cached JWKS responses. */
 export function _clearJwksCacheForTests(): void {
   jwksCache.clear();
+  jwksRefetchedAt.clear();
 }
 
 function b64urlJson<T>(segment: string): T {
   return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as T;
 }
 
+type JwksSource = Pick<VerifyAccessTokenOptions, 'jwksUrl' | 'jwks' | 'fetch' | 'cacheTtlMs' | 'timeoutMs' | 'signal'>;
+
 async function loadJwks(
-  options: VerifyAccessTokenOptions,
+  options: JwksSource,
   forceRefetch: boolean,
 ): Promise<JwksDto> {
   if (options.jwks) return options.jwks;
@@ -3244,6 +3564,25 @@ async function loadJwks(
   }
   jwksCache.set(url, { jwks, fetchedAt: Date.now() });
   return jwks;
+}
+
+/**
+ * @internal The key named `kid`, with one refetch when the cached set lacks it
+ * (a key rotated in since). `minRefetchIntervalMs` keeps a caller who sends
+ * made-up `kid`s from turning every request into a fetch.
+ */
+export async function _findJwksKey(
+  kid: string,
+  options: JwksSource & { minRefetchIntervalMs?: number },
+): Promise<JwkRsaPublic | undefined> {
+  const named = (jwks: JwksDto): JwkRsaPublic | undefined => jwks.keys.find((k) => k.kid === kid);
+  const known = named(await loadJwks(options, false));
+  const url = options.jwksUrl;
+  if (known || options.jwks || !url) return known;
+  const sinceRefetch = Date.now() - (jwksRefetchedAt.get(url) ?? 0);
+  if (sinceRefetch < (options.minRefetchIntervalMs ?? 0)) return undefined;
+  jwksRefetchedAt.set(url, Date.now());
+  return named(await loadJwks(options, true));
 }
 
 /**
@@ -3337,14 +3676,7 @@ export async function verifyAccessToken(
     throw invalid('RS256 token is missing the `kid` header.');
   }
 
-  // kid lookup, with one forced refetch on miss (key rotated in since the
-  // cached copy was fetched).
-  let jwks = await loadJwks(options, false);
-  let jwk: JwkRsaPublic | undefined = jwks.keys.find((k) => k.kid === header.kid);
-  if (!jwk && options.jwksUrl && !options.jwks) {
-    jwks = await loadJwks(options, true);
-    jwk = jwks.keys.find((k) => k.kid === header.kid);
-  }
+  const jwk = await _findJwksKey(header.kid, options);
   if (!jwk) {
     throw new RekeyError({
       code: 'TOKEN_KID_UNKNOWN',
@@ -3646,6 +3978,34 @@ class BillingClient {
     return this.client.send('POST', '/api/v1/billing/checkout', input, {
       'X-Rekey-User-Token': accessToken,
     });
+  }
+
+  /**
+   * Start a checkout for a buyer who is not signed in. Sells one-time licence
+   * plans, through Stripe, when the Application has `billingConfig.guestCheckout`
+   * on. Stripe asks the buyer for their email address; once the payment is
+   * confirmed the account with that address is found or created, and the
+   * licence key is emailed there.
+   *
+   * Checkouts are limited per network address. Scope the client to the
+   * visitor's with `clientIp`, or every buyer counts as your server.
+   *
+   * @example
+   * ```ts
+   * const { url } = await rekey.with({ clientIp: req.ip }).billing.createGuestCheckout({
+   *   planSlug: 'pro',
+   *   successUrl: 'https://example.com/thanks',
+   *   cancelUrl: 'https://example.com/pricing',
+   * });
+   * res.redirect(url);
+   * ```
+   *
+   * @throws {RekeyError} `BILLING_GUEST_CHECKOUT_DISABLED` (403),
+   * `BILLING_GUEST_CHECKOUT_PLAN_UNSUPPORTED`, `BILLING_GUEST_CHECKOUT_UNSUPPORTED`,
+   * `COUPON_NOT_FOR_GUESTS`, `CHECKOUT_RATE_LIMITED` (429).
+   */
+  createGuestCheckout(input: CreateGuestCheckoutRequest): Promise<GuestCheckoutResultDto> {
+    return this.client.send('POST', '/api/v1/billing/checkout/guest', input);
   }
 
   /**
@@ -3978,6 +4338,118 @@ class BillingClient {
         ...(input?.subscriptionId && { subscriptionId: input.subscriptionId }),
         ...(input?.reason && { reason: input.reason }),
         ...(input?.feedback && { feedback: input.feedback }),
+      },
+      { 'X-Rekey-User-Token': accessToken },
+    );
+  }
+
+  /**
+   * Withdraw a cancellation scheduled for the end of the period, so the
+   * subscription renews as before. Use this when a customer changes their
+   * mind; a new checkout for a plan they still hold is refused with
+   * `BILLING_ALREADY_SUBSCRIBED`. Rejects with
+   * `SUBSCRIPTION_RESUME_NOT_AVAILABLE` where the provider ended the agreement
+   * at cancellation (PayPal, Razorpay).
+   *
+   * @example
+   * ```ts
+   * const sub = await rekey.billing.resumeSubscription(userAccessToken);
+   * // sub.cancelAt === null
+   * ```
+   */
+  resumeSubscription(
+    accessToken: string,
+    input?: { subscriptionId?: string; organizationId?: string },
+  ): Promise<SelfSubscriptionDto> {
+    return this.client.send(
+      'POST',
+      '/api/v1/billing/subscription/resume',
+      {
+        ...(input?.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input?.organizationId && { organizationId: input.organizationId }),
+      },
+      { 'X-Rekey-User-Token': accessToken },
+    );
+  }
+
+  /**
+   * What moving a subscription to another plan would charge now and at each
+   * renewal, as the payment provider works it out. Changes nothing for the customer.
+   *
+   * @example
+   * ```ts
+   * const preview = await rekey.billing.previewSubscriptionPlanChange(accessToken, { planSlug: 'team' });
+   * // preview.amountDueNow, preview.renewalAmount, preview.renewsAt
+   * ```
+   */
+  previewSubscriptionPlanChange(
+    accessToken: string,
+    input: { planSlug: string; subscriptionId?: string; organizationId?: string },
+  ): Promise<PlanChangePreviewDto> {
+    return this.client.send(
+      'POST',
+      '/api/v1/billing/subscription/change/preview',
+      {
+        planSlug: input.planSlug,
+        ...(input.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input.organizationId && { organizationId: input.organizationId }),
+      },
+      { 'X-Rekey-User-Token': accessToken },
+    );
+  }
+
+  /**
+   * Move a subscription to another plan now: up, down, or between monthly and
+   * yearly. The difference is charged to the saved card, or taken off the
+   * payments that follow. Rejects with `SUBSCRIPTION_CHANGE_PAYMENT_FAILED`,
+   * having changed nothing, when the card is declined, and with
+   * `SUBSCRIPTION_CHANGE_NOT_AVAILABLE` for a provider other than Stripe.
+   *
+   * @example
+   * ```ts
+   * const sub = await rekey.billing.changeSubscriptionPlan(accessToken, { planSlug: 'team' });
+   * ```
+   */
+  changeSubscriptionPlan(
+    accessToken: string,
+    input: { planSlug: string; subscriptionId?: string; organizationId?: string },
+  ): Promise<SelfSubscriptionDto> {
+    return this.client.send(
+      'POST',
+      '/api/v1/billing/subscription/change',
+      {
+        planSlug: input.planSlug,
+        ...(input.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input.organizationId && { organizationId: input.organizationId }),
+      },
+      { 'X-Rekey-User-Token': accessToken },
+    );
+  }
+
+  /**
+   * The payment provider's page where the payer replaces the card a
+   * subscription charges. Link your failed-payment notice here. Stripe
+   * sends the payer back to `returnUrl`, which must be on an origin the
+   * product has registered (default: the hosted portal); PayPal does not. Rejects with
+   * `PAYMENT_UPDATE_NOT_AVAILABLE` for a provider that has no such page.
+   *
+   * @example
+   * ```ts
+   * const { url } = await rekey.billing.paymentUpdateLink(userAccessToken, { returnUrl: 'https://app.acme.com/billing' });
+   * res.redirect(url);
+   * ```
+   */
+  paymentUpdateLink(
+    accessToken: string,
+    input?: { subscriptionId?: string; organizationId?: string; returnUrl?: string },
+  ): Promise<{ url: string; subscriptionId: string }> {
+    return this.client.send(
+      'POST',
+      '/api/v1/billing/subscription/payment-update-link',
+      {
+        ...(input?.subscriptionId && { subscriptionId: input.subscriptionId }),
+        ...(input?.organizationId && { organizationId: input.organizationId }),
+        ...(input?.returnUrl && { returnUrl: input.returnUrl }),
       },
       { 'X-Rekey-User-Token': accessToken },
     );

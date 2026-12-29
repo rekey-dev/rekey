@@ -20,6 +20,7 @@
 
 import { isElevatedApiKeyScope, type ElevatedApiKeyScope } from '@rekey.dev/shared-types';
 import { applicationAccess, scopeDenied, type AccessContext } from '../../lib/access-context.js';
+import { RekeyError } from '../../lib/error.js';
 
 type MintGate = (ctx: AccessContext, applicationId: string) => Promise<void>;
 
@@ -53,6 +54,18 @@ const MINT_GATES: Record<ElevatedApiKeyScope, MintGate> = {
   // which the mint route checks; there is no separate panel gate to match.
   'data:read': async () => undefined,
   'data:write': async () => undefined,
+  // Deleting a user is OWNER-only in the panel, and a key with this scope can
+  // do it to every user, so only the OWNER's session can put it on a key.
+  'users:manage': async (ctx) => {
+    if (ctx.role !== 'OWNER' || ctx.interactive !== true) {
+      throw new RekeyError({
+        statusCode: 403,
+        code: 'API_KEY_SCOPE_NEEDS_OWNER',
+        message: 'Only a workspace owner, signed in to the panel, can create a key with the users:manage scope.',
+        fix: 'Ask a workspace owner to create this key from the panel, or leave users:manage off it.',
+      });
+    }
+  },
 };
 
 export async function assertMayMintScopes(

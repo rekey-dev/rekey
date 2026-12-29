@@ -126,7 +126,7 @@ export const CHECKOUT_WITH_FALLBACK = CheckoutResultDtoSchema.parse({
 });
 
 export const COUPON_QUOTE = ValidateCouponResultDtoSchema.parse({
-  coupon: { code: 'LAUNCH50', discountType: 'PERCENT', basisPoints: 5000 },
+  coupon: { code: 'LAUNCH50', discountType: 'PERCENT', basisPoints: 5000, duration: 'once', durationMonths: null },
   plan: { slug: 'pro', name: 'Pro' },
   price: RESOLVED_INR,
   priceFallback: null,
@@ -139,6 +139,8 @@ export const COUPON_QUOTE = ValidateCouponResultDtoSchema.parse({
 });
 
 const couponBase = {
+  duration: 'once',
+  durationMonths: null,
   id: 'cpn_1',
   applicationId: 'app_1',
   planSlugs: [],
@@ -200,6 +202,7 @@ export const PAYMENTS = PagedSchema(TenantPaymentDtoSchema).parse({
       currency: 'USD',
       status: 'PARTIALLY_REFUNDED',
       refundedAmount: 500,
+      taxAmount: null,
       verification: 'verified',
       provider: 'stripe',
       refundable: true,

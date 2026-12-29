@@ -16,6 +16,8 @@ export interface SetupFacts {
   hasSucceededPayment: boolean | null;
   hasLicenseActivation: boolean | null;
   hasRelease: boolean | null;
+  emailReady: boolean | null;
+  webhookAdded: boolean | null;
 }
 
 /** GET /tenant/applications/:id/setup-progress. */
@@ -34,7 +36,9 @@ export type SetupStepKey =
   | 'portal'
   | 'test-purchase'
   | 'api-key'
-  | 'customer';
+  | 'customer'
+  | 'email'
+  | 'webhook';
 
 interface StepDef {
   label: string;
@@ -53,7 +57,8 @@ const STEPS: Record<SetupStepKey, StepDef> = {
   },
   price: {
     label: 'Set a price',
-    description: 'Create what customers buy, what is included and what it costs, so there is something to sell.',
+    description:
+      'Create what customers buy, what is included and what it costs. You can give a customer the plan by hand to try it, before any payment provider is connected.',
     seg: 'plans',
     fact: 'priceSet',
   },
@@ -65,7 +70,7 @@ const STEPS: Record<SetupStepKey, StepDef> = {
   },
   activation: {
     label: 'Activate a licence from your app',
-    description: 'Add the Rekey client to your app and activate one licence, to prove the two are connected.',
+    description: 'Issue yourself a licence here, then have your app check the key, to prove the two are connected.',
     seg: 'licenses',
     fact: 'hasLicenseActivation',
   },
@@ -86,6 +91,18 @@ const STEPS: Record<SetupStepKey, StepDef> = {
     description: "Your app's server uses it to talk to Rekey.",
     seg: 'api-keys',
     fact: 'apiKeyActive',
+  },
+  email: {
+    label: 'Set up email sending',
+    description: 'So customers get their sign-in links, password resets and receipts. Until then you pass links on by hand.',
+    seg: 'email',
+    fact: 'emailReady',
+  },
+  webhook: {
+    label: 'Hear about changes',
+    description: 'Add a webhook so your app is told when a customer subscribes, cancels or a payment fails.',
+    seg: 'webhooks',
+    fact: 'webhookAdded',
   },
   customer: {
     label: 'Sign up your first customer',
@@ -127,6 +144,10 @@ export function setupFacts(input: {
   providers: BillingCredentialRow[] | null;
   plans: PlanRow[] | null;
   progress: SetupProgress | null;
+  /** Whether some way to send email is set up; null when unread. */
+  emailReady?: boolean | null;
+  /** Whether a webhook endpoint is switched on; null when unread. */
+  webhookAdded?: boolean | null;
 }): SetupFacts {
   const { app, keys, providers, plans, progress } = input;
   const billingOn = app.billingConfig.enabled;
@@ -147,5 +168,7 @@ export function setupFacts(input: {
     hasSucceededPayment: progress?.hasSucceededPayment ?? null,
     hasLicenseActivation: progress?.hasLicenseActivation ?? null,
     hasRelease: progress?.hasRelease ?? null,
+    emailReady: input.emailReady ?? null,
+    webhookAdded: input.webhookAdded ?? null,
   };
 }

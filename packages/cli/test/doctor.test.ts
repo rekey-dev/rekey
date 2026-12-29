@@ -1,6 +1,7 @@
 /**
  * `rekey doctor`: each money check trips on a fixture that should trip it and
- * passes on a clean one, with the exit code that follows.
+ * passes on a clean one, with the exit code that follows. The same for each
+ * check `--production` adds.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -13,6 +14,7 @@ import {
   plan,
   price,
   runCli,
+  servedPublicly,
   startStubServer,
   valid,
   type StubServer,
@@ -502,5 +504,245 @@ describe('rekey doctor', () => {
     const failed = await doctor(operator);
     expect(failed.code).toBe(1);
     expect(failed.named('unpriced-subscriptions')).toMatchObject({ status: 'fail', fix: 'Retry in a minute.' });
+  });
+
+  // ---------- --production ----------
+
+  describe('--production', () => {
+    const READY = 'GET /health/ready';
+    const KEYS = 'GET /.well-known/license-file-keys.json';
+    const WEBHOOKS = `GET ${app('app_1')}/webhooks?limit=100&offset=0`;
+    const EMAIL = `GET ${app('app_1')}/email-config`;
+    const PROVIDERS = `GET ${app('app_1')}/billing-credentials`;
+
+    const ready = (over: Record<string, string> = {}) => ({
+      status: 'ready',
+      db: 'ok',
+      redis: 'ok',
+      version: '4.0.0',
+      commit: 'abc1234',
+      ...over,
+    });
+    const endpoint = (url: string, enabled = true) => ({
+      id: 'we_1',
+      url,
+      events: ['*'],
+      enabled,
+      createdAt: '2026-10-01T09:00:00.000Z',
+    });
+    const webhooks = (endpoints: unknown[], httpsRequired = true) => ({ ...paged(endpoints, 100), httpsRequired });
+
+    function cleanProduct(id: string): void {
+      stub.ok(`GET ${app(id)}/email-config`, {
+        emailConfig: null,
+        hasCustomCredentials: true,
+        transport: 'byo_smtp',
+        provider: 'smtp',
+        effectiveFromAddress: 'hello@example.com',
+      });
+      stub.ok(`GET ${app(id)}/webhooks?limit=100&offset=0`, webhooks([endpoint('https://example.com/hook')]));
+    }
+
+    beforeEach(() => {
+      stub.ok(APPS, paged([{ id: 'app_1', environment: 'PRODUCTION', authConfig: { signupMode: 'public', requireEmailVerification: true } }], 100));
+      stub.bare(READY, 200, ready());
+      stub.bare(KEYS, 200, { keys: [{ kid: 'k1', ed25519: 'a', mlDsa65: 'b' }] });
+      cleanProduct('app_1');
+    });
+
+    const production = (args: string[] = [], env: Record<string, string> = {}) =>
+      doctor({ ...both, ...servedPublicly(stub), ...env }, ['--production', ...args]);
+    const failed = (checks: Check[]) => checks.filter((check) => check.status === 'fail').map((check) => check.name);
+
+    it('a server ready for customers passes every added check, leaves backups skipped, and exits 0', async () => {
+      const { code, checks, named } = await production();
+      expect(code).toBe(0);
+      expect(checks.slice(-10).map((check) => [check.name, check.status, check.applicationId])).toEqual([
+        ['public-url', 'ok', undefined],
+        ['readiness', 'ok', undefined],
+        ['licence-signing-keys', 'ok', undefined],
+        ['email-delivery', 'ok', 'app_1'],
+        ['sign-up-verification', 'ok', 'app_1'],
+        ['provider-live-mode', 'ok', 'app_1'],
+        ['provider-webhooks', 'ok', 'app_1'],
+        ['webhook-https', 'ok', 'app_1'],
+        ['webhook-https-required', 'ok', undefined],
+        ['backups', 'skipped', undefined],
+      ]);
+      expect(checks.slice(0, -1).every((check) => check.status === 'ok')).toBe(true);
+      expect(named('readiness').message).toContain('server version 4.0.0');
+      expect(named('backups').fix).toContain('docs/deploy-single-server.md#backups');
+      expect(stub.requests.every((q) => q.key.startsWith('GET '))).toBe(true);
+    });
+
+    it('checks one product with --app, without listing the others', async () => {
+      stub.ok(`GET ${app('app_2')}`, { id: 'app_2', environment: 'PRODUCTION' });
+      cleanApplication('app_2');
+      cleanProduct('app_2');
+      const { code, named } = await production(['--app', 'app_2']);
+      expect(code).toBe(0);
+      expect(named('email-delivery', 'app_2').status).toBe('ok');
+      expect(stub.requests.some((q) => q.key === APPS || q.key.includes('app_1'))).toBe(false);
+    });
+
+    it.each([
+      ['http://rekey.example.com', 'it is not https'],
+      ['https://localhost:3030', 'localhost is a local or private address'],
+      ['https://api', 'api is a local or private address'],
+      ['https://192.168.1.20', '192.168.1.20 is a local or private address'],
+      ['https://172.31.0.1', '172.31.0.1 is a local or private address'],
+      ['https://[::1]:3030', '[::1] is a local or private address'],
+      ['https://[::ffff:10.0.0.1]', 'is a local or private address'],
+      ['https://[fd00::1]', '[fd00::1] is a local or private address'],
+    ])('public-url fails on %s', async (url, problem) => {
+      const { code, checks, named } = await production([], { REKEY_URL: url, STUB_PUBLIC_URL: url });
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['public-url']);
+      expect(named('public-url').message).toContain(problem);
+      expect(named('public-url').fix).toContain('https://');
+    });
+
+    it('public-url passes on a public address', async () => {
+      const { named } = await production([], { REKEY_URL: 'https://172.32.0.1', STUB_PUBLIC_URL: 'https://172.32.0.1' });
+      expect(named('public-url').status).toBe('ok');
+    });
+
+    it('readiness fails when Redis is down, naming it and the version, and still says what it did not check', async () => {
+      stub.bare(READY, 503, ready({ status: 'not_ready', redis: 'unreachable' }));
+      stub.bare('GET /health', 503, { status: 'degraded', service: 'rekey-api', db: 'ok', redis: 'unreachable' });
+      const { code, named } = await production();
+      expect(code).toBe(1);
+      expect(named('readiness')).toMatchObject({
+        status: 'fail',
+        message: 'The server is not ready: database ok, Redis unreachable, server version 4.0.0',
+        fix: expect.stringContaining('REDIS_URL'),
+      });
+      expect(named('email-delivery').status).toBe('skipped');
+      expect(named('backups').status).toBe('skipped');
+    });
+
+    it('readiness fails when the route does not answer as the Rekey API does', async () => {
+      stub.bare(READY, 404, 'not found');
+      const { code, checks, named } = await production();
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['readiness']);
+      expect(named('readiness').message).toContain('HTTP 404');
+    });
+
+    it.each([
+      [404, { error: 'not found' }],
+      [200, { keys: [] }],
+    ])('licence-signing-keys fails on a %i without keys', async (status, body) => {
+      stub.bare(KEYS, status, body);
+      const { code, checks, named } = await production();
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['licence-signing-keys']);
+      expect(named('licence-signing-keys').message).toContain('/.well-known/license-file-keys.json serves no signing keys');
+      expect(named('licence-signing-keys').fix).toContain('/.well-known/');
+    });
+
+    it('sign-up-verification warns when anyone can sign up without confirming their address', async () => {
+      stub.ok(APPS, paged([{ id: 'app_1', environment: 'PRODUCTION', authConfig: { signupMode: 'public', requireEmailVerification: false } }], 100));
+      const { code, named } = await production();
+      expect(named('sign-up-verification').status).toBe('warn');
+      expect(code).toBe(0);
+    });
+
+    it('email-delivery fails with no transport, saying what the customer does not get', async () => {
+      stub.ok(EMAIL, { emailConfig: null, hasCustomCredentials: false, transport: 'none', provider: 'none', effectiveFromAddress: null });
+      const { code, checks, named } = await production();
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['email-delivery']);
+      expect(named('email-delivery').message).toContain('password resets, email verification and licence key emails never reach the customer');
+      expect(named('email-delivery').fix).toContain('Settings → Email sending');
+    });
+
+    it('provider-live-mode fails on an enabled test-mode provider of a production product only', async () => {
+      const testing = credential({ currencies: ['USD', 'INR'], mode: 'test' });
+      stub.ok(PROVIDERS, [testing]);
+      const live = await production();
+      expect(live.code).toBe(1);
+      expect(failed(live.checks)).toEqual(['provider-live-mode']);
+      expect(live.named('provider-live-mode').message).toBe(
+        'In test mode on a production product, so no real payment is taken: stripe',
+      );
+
+      stub.ok(APPS, paged([{ id: 'app_1', environment: 'STAGING' }], 100));
+      const staging = await production();
+      expect(staging.code).toBe(0);
+      expect(staging.named('provider-live-mode').status).toBe('ok');
+
+      stub.ok(APPS, paged([{ id: 'app_1', environment: 'PRODUCTION' }], 100));
+      stub.ok(PROVIDERS, [STRIPE, credential({ provider: 'paypal', mode: 'test', enabled: false })]);
+      expect((await production()).code).toBe(0);
+    });
+
+    it('provider-webhooks fails on an enabled provider with no webhook, and ignores a disabled one', async () => {
+      stub.ok(PROVIDERS, [
+        credential({ currencies: ['USD', 'INR'], webhookConfigured: false }),
+        credential({ provider: 'paypal', enabled: false, webhookConfigured: false }),
+      ]);
+      const { code, checks, named } = await production();
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['provider-webhooks']);
+      expect(named('provider-webhooks').message).toBe(
+        'Enabled with no webhook configured, so payments would not be recorded: stripe',
+      );
+    });
+
+    it('webhook-https fails on a plain http endpoint the server sends nothing to', async () => {
+      stub.ok(WEBHOOKS, webhooks([endpoint('http://example.com/hook'), endpoint('http://old.example.com', false)]));
+      const { code, checks, named } = await production();
+      expect(code).toBe(1);
+      expect(failed(checks)).toEqual(['webhook-https']);
+      expect(named('webhook-https').message).toBe('This server sends nothing to a plain http webhook endpoint: http://example.com/hook');
+    });
+
+    it('webhook-https and webhook-https-required warn when the server permits plain http', async () => {
+      stub.ok(WEBHOOKS, webhooks([endpoint('http://10.0.0.5/hook')], false));
+      const { code, named } = await production();
+      expect(code).toBe(0);
+      expect(named('webhook-https')).toMatchObject({ status: 'warn', message: expect.stringContaining('http://10.0.0.5/hook') });
+      expect(named('webhook-https-required')).toMatchObject({
+        status: 'warn',
+        message: expect.stringContaining('Either it is not in production mode or it allows private webhook targets'),
+      });
+    });
+
+    it.each([
+      [401, 'TENANT_SESSION_INVALID'],
+      [403, 'OPERATOR_TOKEN_NOT_ACCEPTED'],
+    ])('a server whose routes take only panel sessions (%i %s) leaves those checks skipped, not passed', async (status, code) => {
+      stub.error(EMAIL, status, { code, message: 'no' });
+      stub.error(WEBHOOKS, status, { code, message: 'no' });
+      const run = await production();
+      expect(run.code).toBe(0);
+      expect(run.named('email-delivery')).toMatchObject({
+        status: 'skipped',
+        message: 'not checked: this server does not let an operator token read the email setup',
+        fix: 'Check it yourself in Panel → your product → Settings → Email sending.',
+      });
+      expect(run.named('webhook-https').status).toBe('skipped');
+      expect(run.named('webhook-https-required').status).toBe('skipped');
+    });
+
+    it('skips the product checks without an operator token, and fails when the products cannot be read', async () => {
+      const none = await production([], { REKEY_OPERATOR_TOKEN: '' });
+      expect(none.code).toBe(0);
+      expect(none.named('email-delivery')).toMatchObject({ status: 'skipped', fix: expect.stringContaining('REKEY_OPERATOR_TOKEN') });
+      expect(none.named('readiness').status).toBe('ok');
+
+      stub.error(APPS, 401, { code: 'OPERATOR_TOKEN_INVALID', message: 'no', fix: 'Mint a new token.' });
+      const refused = await production();
+      expect(refused.code).toBe(1);
+      expect(refused.named('products')).toMatchObject({ status: 'fail', fix: 'Mint a new token.' });
+      expect(refused.named('email-delivery').status).toBe('skipped');
+    });
+
+    it('without --production none of these checks or their requests are made', async () => {
+      const { checks } = await doctor(both);
+      expect(checks.map((check) => check.name)).not.toContain('public-url');
+      expect(stub.requests.some((q) => [READY, KEYS, EMAIL, WEBHOOKS].includes(q.key))).toBe(false);
+    });
   });
 });

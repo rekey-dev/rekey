@@ -32,6 +32,7 @@ import {
   logPaymentNotApplied,
   logPaymentRecorded,
   logSubscriptionActivated,
+  type GuestNotAppliedReason,
   type LoggedPayment,
   type Origin,
 } from '../money-events.js';
@@ -39,6 +40,8 @@ import type { PaymentSucceededEvent } from '../providers/module-types.js';
 import { enqueuePaymentEvent, enqueueSubscriptionEvent } from './billing-events.js';
 import { accrueCommission } from '../../referrals/commission-ledger.js';
 import { isolatedFromMoneyPath } from '../../referrals/isolated.js';
+import { followProviderPlan } from '../plan-change/follow-provider-plan.js';
+import { handOverPlanChange } from '../plan-change/move-subscription.js';
 import { judgeCharge, type ChargeVerdict, type JudgedPrice } from './charge-check.js';
 import {
   clearedOnReactivation,
@@ -49,6 +52,7 @@ import {
   reopensForNewPurchase,
   safeAmount,
   type ApplyContext,
+  recordObservation,
 } from './apply-shared.js';
 
 /**
@@ -87,7 +91,7 @@ export function originOf(ev: { providerEventId: string }, ctx: ApplyContext, sub
 /** What names a charge, whichever event reported it. */
 export type ChargeIdentity = Pick<
   PaymentSucceededEvent,
-  'applicationId' | 'providerEventId' | 'providerPaymentId' | 'providerSubscriptionId' | 'description'
+  'applicationId' | 'providerEventId' | 'providerPaymentId' | 'providerSubscriptionId' | 'description' | 'receiptUrl' | 'discountCouponId' | 'taxAmount'
 >;
 
 /** What the payment row says about the charge. */
@@ -146,6 +150,17 @@ export async function writeSucceededPayment(
     });
     if (won.count !== 1) return null;
   }
+  const facts = {
+    ...(isHttpsUrl(ev.receiptUrl) && { receiptUrl: ev.receiptUrl }),
+    ...(ev.taxAmount !== undefined && { taxAmount: ev.taxAmount }),
+    ...(ev.discountCouponId !== undefined && columns.verification === 'VERIFIED' && { couponId: ev.discountCouponId }),
+  };
+  if (Object.keys(facts).length > 0) {
+    await tx.$executeRaw`UPDATE payments
+         SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
+           || ${JSON.stringify(facts)}::jsonb
+       WHERE application_id = ${ev.applicationId} AND provider_payment_id = ${ev.providerPaymentId}`;
+  }
   return tx.payment.findFirstOrThrow({ where: key, select: LOGGED_PAYMENT });
 }
 
@@ -162,12 +177,15 @@ export async function recordUnappliedCharge(
   ctx: ApplyContext,
   charge: { amount: number; currency: string },
   why: {
-    reason: 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan' | 'no_subscription';
+    reason: 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan' | 'no_subscription' | GuestNotAppliedReason;
     expected: JudgedPrice | null;
     named: Subscription | null;
+    /** Who paid, when that is known and the charge names no subscription of theirs. */
+    endUserId?: string | null;
   },
 ): Promise<void> {
   const origin = originOf(ev, ctx, why.named);
+  const endUserId = why.named?.endUserId ?? why.endUserId ?? null;
   const committed = await prisma.$transaction(async (tx) => {
     const payment = await writeSucceededPayment(
       tx,
@@ -179,7 +197,7 @@ export async function recordUnappliedCharge(
         unitAmount: null,
         discountAmount: 0,
         subscriptionId: null,
-        endUserId: why.named?.endUserId ?? null,
+        endUserId,
       },
       origin.provider ?? null,
     );
@@ -199,7 +217,7 @@ export async function recordUnappliedCharge(
     {
       paymentId: committed.payment.id,
       applicationId: ev.applicationId,
-      endUserId: why.named?.endUserId ?? null,
+      endUserId,
       provider: ctx.provider ?? why.named?.provider ?? 'unknown',
       amount: charge.amount,
       currency: charge.currency,
@@ -257,6 +275,8 @@ async function mirrorVerifiedPayment(
     ...(activates && (status === 'PENDING' || reopens) ? clearedOnReactivation : {}),
   };
   if (Object.keys(subData).length > 0) await tx.subscription.update({ where: { id: sub.id }, data: subData });
+  // A failure or `past_due` the provider sent before this payment is now stale.
+  if (ev.providerObservedAt !== undefined) await recordObservation(tx, sub.id, ev.providerObservedAt);
   // The one-time checkout this payment went live on is spent: left open, a
   // later approval naming it would count as a purchase not yet applied. A
   // recurring checkout is left to its own completion, which prices the row.
@@ -302,7 +322,13 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
   }
 
   const where = localSubscriptionWhere(ev.applicationId, ev.providerSubscriptionId, ev.checkoutSessionId);
-  const matched = where ? await findOwnedSubscription(where, ctx) : null;
+  let matched = where ? await findOwnedSubscription(where, ctx) : null;
+  if (matched && ev.subscriptionChanged) {
+    // The provider charges for a plan change before Rekey has committed it.
+    const live = await followProviderPlan(matched, { providerEventId: ev.providerEventId }, ctx);
+    if (live?.currentPeriodEnd) ev = { ...ev, currentPeriodEnd: live.currentPeriodEnd };
+    matched = await prisma.subscription.findUniqueOrThrow({ where: { id: matched.id } });
+  }
   if (!matched && ev.deferUntilLinked) {
     // Thrown before anything is written, so the receipt stays unprocessed and
     // the provider's redelivery, after the checkout links the subscription,
@@ -343,13 +369,19 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
     return;
   }
 
-  const origin = originOf(ev, ctx, matched);
+  const judged = matched;
+  const origin = originOf(ev, ctx, judged);
+  // An invoice for a plan this subscription has since left pays for that plan:
+  // its period and its credits, not the current plan's.
+  const earlier = verdict.earlierPlan;
+  const applied = earlier === null ? ev : withoutPeriod(ev);
   const committed = await prisma.$transaction(async (tx) => {
     // Locked before the payment is written, and read again under the lock: a
     // concurrent renewal or a refund that ended the last purchase since the
     // read above must be seen here.
     const current = await lockedSubscription(tx, matched.id);
     if (current === null) throw new Error(`subscription ${matched.id} was deleted while its payment ${ev.providerPaymentId} was applied; retry later.`);
+    if (current.planId !== judged.planId) throw new Error(`subscription ${judged.id} changed plan while its payment ${ev.providerPaymentId} was applied; retry later.`);
     const payment = await writeSucceededPayment(
       tx,
       ev,
@@ -359,14 +391,14 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
         verification: 'VERIFIED',
         planPriceId: verdict.price?.planPriceId ?? null,
         unitAmount: verdict.price?.amount ?? null,
-        discountAmount: verdict.discountAmount,
+        discountAmount: ev.discountAmount ?? verdict.discountAmount,
         subscriptionId: matched.id,
         endUserId: matched.endUserId,
       },
       origin.provider ?? null,
     );
     if (payment === null) return null;
-    return { payment, deliveryIds: await mirrorVerifiedPayment(tx, payment, current, ev, verdict, origin) };
+    return { payment, deliveryIds: await mirrorVerifiedPayment(tx, payment, current, applied, verdict, origin) };
   });
   let recorded: { id: string } | null = committed?.payment ?? null;
   if (committed === null) {
@@ -404,7 +436,18 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
   // payment provisions the period checkout already did, so it anchors on
   // 'initial'; a one-off plan collides on the purchase instead.
   const fresh = await prisma.subscription.findUnique({ where: { id: matched.id } });
-  if (fresh) {
+  if (ev.subscriptionChanged) await handOverPlanChange(matched.id, ctx.log);
+  if (fresh && earlier !== null) {
+    if (ev.prorationOnly) return;
+    await entitlementsService.provision({
+      subscription: { ...fresh, ...earlier },
+      log: ctx.log,
+      firstPeriod: ev.firstPeriod,
+      creditsOnly: true,
+      ...(ev.currentPeriodEnd !== undefined && { periodRef: ev.currentPeriodEnd.toISOString() }),
+      ...(recorded !== null && { paymentId: recorded.id }),
+    });
+  } else if (fresh && !ev.prorationOnly) {
     await entitlementsService.provision({
       subscription: fresh,
       log: ctx.log,
@@ -414,4 +457,13 @@ export async function applyPaymentSucceeded(ev: PaymentSucceededEvent, ctx: Appl
       ...(recorded !== null && { paymentId: recorded.id }),
     });
   }
+}
+
+function withoutPeriod(ev: PaymentSucceededEvent): PaymentSucceededEvent {
+  const { currentPeriodEnd: _earlierPlans, ...rest } = ev;
+  return rest;
+}
+
+function isHttpsUrl(value: string | undefined): value is string {
+  return typeof value === 'string' && value.length <= 2048 && value.startsWith('https://') && URL.canParse(value);
 }

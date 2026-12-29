@@ -21,6 +21,7 @@ import {
 import { readStorageLimit, UPLOAD_REFUSAL } from '@/lib/release-overview';
 import { readRollout, readVersionAdvanced, readVersionNotes, versionApiPath, versionHref } from '@/lib/release-versions';
 import { readSignatureText } from '@/lib/release-file-detect';
+import { writeUploadCheck, type UploadCheck } from '@/lib/release-upload-check';
 import type { StartedUpload, UploadRequest } from './v/[version]/AddFiles';
 
 /** The version a detail page is about. */
@@ -227,8 +228,37 @@ export async function saveReleaseStorage(applicationId: string, formData: FormDa
   const back = setupPage(applicationId);
   const read = readStorage(formData);
   if (!read.ok) redirect(withFlags(back, { storageError: read.code, storage: '1' }));
-  await send(back, () => api({ method: 'PUT', path: `${appPath(applicationId)}/release-storage`, body: read.body }), { storage: '1' });
-  redirect(withFlags(back, { storageSaved: '1' }));
+  let uploadCors = 'skipped';
+  await send(
+    back,
+    async () => {
+      const saved = await api<{ uploadCors?: string }>({ method: 'PUT', path: `${appPath(applicationId)}/release-storage`, body: read.body });
+      uploadCors = saved.uploadCors ?? 'skipped';
+    },
+    { storage: '1' },
+  );
+  redirect(withFlags(back, { storageSaved: uploadCors === 'set' || uploadCors === 'allowed' ? 'cors' : '1' }));
+}
+
+function checkUploads(applicationId: string): Promise<UploadCheck> {
+  return api<UploadCheck>({ method: 'POST', path: `${appPath(applicationId)}/release-storage/check-uploads` });
+}
+
+export async function checkReleaseStorage(applicationId: string): Promise<void> {
+  const back = setupPage(applicationId);
+  let result = '';
+  await send(back, async () => void (result = writeUploadCheck(await checkUploads(applicationId))), {});
+  redirect(withFlags(back, { uploadCheck: result }));
+}
+
+/** Ask why an upload got no answer. Null when that could not be found out either. */
+export async function explainNoAnswer(applicationId: string): Promise<UploadCheck | null> {
+  try {
+    return await checkUploads(applicationId);
+  } catch (err) {
+    if (err instanceof PanelApiError) return null;
+    throw err;
+  }
 }
 
 export async function saveStorageLimit(applicationId: string, formData: FormData): Promise<void> {

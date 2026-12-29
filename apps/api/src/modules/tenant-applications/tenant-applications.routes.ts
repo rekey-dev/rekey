@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { applicationsService } from '../applications/applications.service.js';
+import { buildTokenUrl, defaultAuthLinkPage } from '../../lib/app-url.js';
 import { portalDomainRecord, verifyPortalDomain } from '../applications/portal-domain.js';
 import {
   APPLICATION_LIST_SORTS,
@@ -35,7 +36,6 @@ import { PLAN_PRICE_JSON_SCHEMA, PlanPriceBody, assertNoRemovedPlanFields } from
 import { PLAN_LOCAL_PRICES, PLAN_LOCAL_PRICES_DESCRIPTION, PlanLocalPricesBody } from '../plans/local-prices.js';
 import { couponsTenantRoutes } from '../coupons/coupons.tenant.routes.js';
 import { referralsTenantRoutes } from '../referrals/referrals.tenant.routes.js';
-import { rejectReferralsHeldForReview } from '../referrals/referral-programs.service.js';
 import {
   billingCredentialsService,
   type BillingProviderName,
@@ -57,7 +57,10 @@ import { billingStatsService } from '../billing/stats.service.js';
 import { subscriptionOwnPrice } from '../billing/subscription-price.js';
 import { unappliedPaymentsService } from '../billing/unapplied-payments.service.js';
 import { oauthService } from '../oauth/oauth.service.js';
+import { assertAppleConfig } from '../oauth/providers/apple.js';
 import { licensesService } from '../licenses/licenses.service.js';
+import { subscriptionEndedAmong } from '../licenses/licence-ends-with-subscription.js';
+import { emailLicenceKey } from '../licenses/licence-ready-email.js';
 import { usageService } from '../usage/usage.service.js';
 import { creditsService } from '../credits/credits.service.js';
 import { logCreditsGranted } from '../billing/money-events.js';
@@ -66,7 +69,7 @@ import { PaginationQuery, parsePagination, paged, paginationJsonSchema } from '.
 import { TENANT_PAYMENT_JSON_SCHEMA, TENANT_PAYMENT_SELECT, toTenantPayments } from '../billing/tenant-payments.js';
 import { listApiRequests } from '../../lib/request-log.js';
 import type { LicenseKind } from '@prisma/client';
-import { isSupportGrantRole, AppEnvironmentSchema, AuthConfigSchema, BillingConfigSchema, BillingProviderSchema, GrantCreditsRequestSchema, ProductTemplateSchema, ONBOARDING_STATUSES, SIGNUP_DOMAIN_LIST_MAX, SUPPORT_CREDIT_GRANT_MAX, SignupRestrictionsSchema } from '@rekey.dev/shared-types';
+import { isSupportGrantRole, AppEnvironmentSchema, AuthConfigSchema, BillingConfigSchema, BillingProviderSchema, GrantCreditsRequestSchema, ProductTemplateSchema, ONBOARDING_STATUSES, SIGNUP_DOMAIN_LIST_MAX, SUPPORT_CREDIT_GRANT_MAX, SignupRestrictionsSchema, OAUTH_ADDITIONAL_REDIRECT_URIS_MAX, OAuthRedirectUriSchema, WEBSITE_ORIGINS_MAX, WebsiteOriginSchema } from '@rekey.dev/shared-types';
 import { RekeyError } from '../../lib/error.js';
 import { refuseUnsafePortalBranding } from '../../lib/branding.js';
 import { isPlainHttp, plainHttpRefused, urlNotHttps } from '../../lib/ssrf-guard.js';
@@ -76,6 +79,7 @@ import { assertEndUserQuota } from '../../lib/tenant-limits.js';
 import { entitlementOverridesService } from '../billing/entitlement-overrides.service.js';
 import { reconcileSeatsForSubscription } from '../billing/seat-reconciler.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
+import { mfaService } from '../mfa/mfa.service.js';
 import { enqueueUserUpdated, userSnapshot } from '../auth/user-lifecycle.js';
 import { applicationRolesService } from '../application-roles/application-roles.service.js';
 import { organizationRolesService } from '../organization-roles/organization-roles.service.js';
@@ -92,6 +96,7 @@ import {
   supportApplicationPayload,
   type AppAccess,
 } from '../../lib/app-access.js';
+import { PasskeySettingsSchema } from '../../lib/passkey-settings.js';
 import {
   accessContextFromRequest,
   effectiveApplicationScopes,
@@ -100,12 +105,13 @@ import {
 import { recordSecurityEvent, requestContext, withActorEmails } from '../../lib/security-events.js';
 import { refreshCorsOrigins } from '../../lib/cors-origins.js';
 import { mcpIssuer } from '../mcp/oauth.service.js';
+import { mcpResourceSettingsRoutes } from '../mcp/mcp-resources.routes.js';
 import { portalBaseOrigin } from '../../lib/portal-origins.js';
 import { eraseEndUser } from './end-user-erasure.service.js';
-import { lockEndUser, withoutBanReason } from '../end-user-bans/end-user-bans.service.js';
+import { withoutBanReason } from '../end-user-bans/end-user-bans.service.js';
 import { operatorActorOf } from '../end-user-bans/end-user-bans.routes.js';
-import { closeOpenCaseIn, operatorSupportActor } from '../support-cases/support-case-writes.js';
-import { lockDevices } from '../devices/devices.service.js';
+import { operatorSupportActor } from '../support-cases/support-case-writes.js';
+import { deleteEndUserRows } from '../end-users/delete-end-user.js';
 import { billingService } from '../billing/billing.service.js';
 import { subscriptionGrantsService } from '../billing/grant.service.js';
 import { isApplyStale, subscriptionImportService } from '../billing/import.service.js';
@@ -131,7 +137,7 @@ import { END_USER_LIST_SELECT, endUserListRow } from '../end-users/list-rows.js'
 import { listDunningCases } from '../billing/dunning-cases.js';
 import { mayReadRawIps, operatorIpProjection } from '../../lib/ip-mask.js';
 import { END_USER_LIST_FILTER_JSON_SCHEMA, EndUserListFilterQuery, endUserListWhere } from '../end-users/list-filters.js';
-import { billingEventsForExport, eraseEndUserFromBillingLog } from '../billing-log/index.js';
+import { billingEventsForExport } from '../billing-log/index.js';
 import { authEmailCappedError } from '../email/auth-email-caps.js';
 import { assertOperatorVerifiedForCredential } from '../tenant-auth/operator-claim.js';
 
@@ -419,6 +425,12 @@ export const AUTH_CONFIG_PATCH_BODY_JSON_SCHEMA = {
         'parties are registered: open registration on a public IdP lets anyone put a ' +
         "password prompt on this deployment's issuer origin.",
     },
+    deviceAuthorizationEnabled: {
+      type: 'boolean',
+      description:
+        'Let a CLI, a TV or any app that cannot open a browser sign a user in with a code ' +
+        'typed on another device (RFC 8628). Default false. Needs mcpEnabled or oidcEnabled.',
+    },
     tokenAlg: {
       type: 'string',
       enum: ['HS256', 'RS256'],
@@ -456,6 +468,17 @@ export const AUTH_CONFIG_PATCH_BODY_JSON_SCHEMA = {
         'by when each device was first seen, the next time any of the end-user\'s devices ' +
         'signs in or refreshes. See docs/devices.md.',
     },
+    websiteOrigins: {
+      type: 'array',
+      maxItems: WEBSITE_ORIGINS_MAX,
+      items: { type: 'string', maxLength: 300 },
+      description:
+        'Websites whose own server may sign users in without a device while deviceBinding is `required`. ' +
+        'The server calls with the secret key and names its site in `X-Rekey-Website`. The session holds no ' +
+        'device slot and works only from that kind of request. Each entry is scheme, host and optional port, ' +
+        'https unless it is localhost. Empty (default): no website is exempt. Replaces the whole list. ' +
+        'See docs/devices.md.',
+    },
     accountDeletion: {
       type: 'string',
       enum: ['self_service', 'server_only', 'off'],
@@ -464,6 +487,21 @@ export const AUTH_CONFIG_PATCH_BODY_JSON_SCHEMA = {
         'from a browser (with a password or MFA code) or your backend with a secret key. ' +
         '`server_only`: only a secret key, so your backend confirms in its own way. `off`: refused ' +
         'for every key (ACCOUNT_SELF_DELETION_DISABLED); only an operator erasure removes an account.',
+    },
+    webauthn: {
+      type: 'object',
+      nullable: true,
+      description:
+        'Turns passkey sign-in on for end-users. `rpId` is the domain passkeys belong to, such as ' +
+        '`example.com`; `rpOrigins` lists the pages that may use them, each on that domain or a ' +
+        'subdomain of it and https unless it is localhost. `null` turns passkeys off; ones already ' +
+        'registered stay stored and work again when the same `rpId` is set.',
+      properties: {
+        rpId: { type: 'string', minLength: 1, maxLength: 253 },
+        rpOrigins: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', maxLength: 300 } },
+        rpName: { type: 'string', minLength: 1, maxLength: 120 },
+      },
+      required: ['rpId', 'rpOrigins'],
     },
   },
 } as const;
@@ -515,11 +553,14 @@ export const AUTH_CONFIG_PATCH_BODY = z
     mcpEnabled: z.boolean().optional(),
     oidcEnabled: z.boolean().optional(),
     dynamicClientRegistration: z.boolean().optional(),
+    deviceAuthorizationEnabled: z.boolean().optional(),
     tokenAlg: z.enum(['HS256', 'RS256']).optional(),
     deviceBinding: z.enum(['optional', 'required']).optional(),
     deviceRelease: z.enum(['self_service', 'server_only']).optional(),
     deviceOverLimit: z.enum(['keep', 'release_oldest', 'release_newest']).optional(),
+    websiteOrigins: z.array(WebsiteOriginSchema).max(WEBSITE_ORIGINS_MAX).optional(),
     accountDeletion: z.enum(['self_service', 'server_only', 'off']).optional(),
+    webauthn: PasskeySettingsSchema.nullable().optional(),
   })
   .strict();
 
@@ -728,6 +769,8 @@ const CreatePlanBody = z.object({
   licenseKind: z.enum(['PERPETUAL', 'TIMED', 'SEATS']).optional(),
   licenseSeatsAllowed: positiveBoundedInt().optional(),
   licenseDurationDays: positiveBoundedInt().optional(),
+  licenseUpdateDays: positiveBoundedInt().optional(),
+  licenseTrialDays: z.number().int().min(1).max(365).optional(),
   meterSlug: z.string().min(1).max(40).optional(),
   creditsAmount: positiveBoundedInt().optional(),
   // Free trial length. Bounded at a year: a "trial" longer than that is a free
@@ -766,6 +809,10 @@ const UpdatePlanBody = z
     trialDays: z.number().int().min(0).max(365).optional(),
     // Null takes the plan out of the ranking.
     priority: z.number().int().min(0).max(1_000_000).nullable().optional(),
+    // Null goes back to every release.
+    licenseUpdateDays: positiveBoundedInt().nullable().optional(),
+    // Null withdraws the offer. Trials already started run to their end.
+    licenseTrialDays: z.number().int().min(1).max(365).nullable().optional(),
     localPrices: PlanLocalPricesBody.optional(),
     requiresPlan: z.string().min(1).max(40).nullable().optional(),
     metadata: z.record(z.unknown()).optional(),
@@ -823,6 +870,7 @@ async function requireOrganizationsEnabled(applicationId: string): Promise<void>
 
 export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('onRequest', requireSessionOrOptedInToken);
+  await mcpResourceSettingsRoutes(app);
 
   // ---------- Applications ----------
 
@@ -1766,7 +1814,9 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           ...(body.tokenAlg !== undefined && { tokenAlg: body.tokenAlg }),
           ...(body.deviceRelease !== undefined && { deviceRelease: body.deviceRelease }),
           ...(body.deviceOverLimit !== undefined && { deviceOverLimit: body.deviceOverLimit }),
+          ...(body.websiteOrigins !== undefined && { websiteOrigins: body.websiteOrigins }),
           ...(body.accountDeletion !== undefined && { accountDeletion: body.accountDeletion }),
+          ...(body.webauthn !== undefined && { passkeyDomain: body.webauthn?.rpId ?? null }),
         },
       });
       return { success: true, data: { authConfig: updated.authConfig } };
@@ -1839,6 +1889,32 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                 'a value, never to replace one. A SUBSCRIPTION or USAGE plan suppresses it ' +
                 'entirely.',
             },
+            pastDueGraceDays: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 365,
+              nullable: true,
+              description:
+                'Days a subscription keeps granting access after its payment fails (default 14). The ' +
+                'subscription stays PAST_DUE, and a payment that arrives later restores access at once. ' +
+                '`null` is no limit. Applied as a subscription goes past due; setting `null` also lifts ' +
+                'the limit from those already past due.',
+            },
+            stripeTax: {
+              type: 'string',
+              enum: ['off', 'inclusive'],
+              description:
+                'Whether Stripe works out the tax inside the price (default `off`). `inclusive` turns Stripe Tax ' +
+                'on for checkouts opened from then on: the buyer pays the listed price, and each payment records ' +
+                'the tax in it. Requires Stripe Tax to be set up in the Stripe account. Other providers ignore it.',
+            },
+            guestCheckout: {
+              type: 'boolean',
+              description:
+                'Whether one-time licence plans can be bought without signing in, through ' +
+                '`POST /api/v1/billing/checkout/guest` (default `false`). The account is found or created from the ' +
+                'address the payment provider reports once the payment is confirmed.',
+            },
             externalExpiryGraceDays: {
               type: 'integer',
               minimum: 0,
@@ -1892,6 +1968,9 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           onUnavailableCurrency: z.enum(['fallback', 'refuse']).optional(),
           defaultPlanSlug: z.string().min(1).nullable().optional(),
           externalExpiryGraceDays: z.number().int().min(0).max(365).nullable().optional(),
+          pastDueGraceDays: z.number().int().min(0).max(365).nullable().optional(),
+          stripeTax: z.enum(['off', 'inclusive']).optional(),
+          guestCheckout: z.boolean().optional(),
         })
         .strict()
         .parse(req.body ?? {});
@@ -1944,6 +2023,12 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
       // the row when an activation arrives, so without this the rows already
       // carrying one would go on expiring until each was activated again,
       // which is not what an operator switching it off mid-incident expects.
+      if (body.pastDueGraceDays === null) {
+        await prisma.subscription.updateMany({
+          where: { applicationId: id, pastDueAccessEndsAt: { not: null } },
+          data: { pastDueAccessEndsAt: null },
+        });
+      }
       if (body.externalExpiryGraceDays === null) {
         await prisma.subscription.updateMany({
           where: { applicationId: id, accessEndsAt: { not: null } },
@@ -2199,6 +2284,20 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             licenseKind: { type: 'string', enum: ['PERPETUAL', 'TIMED', 'SEATS'] },
             licenseSeatsAllowed: { type: 'integer', minimum: 1, maximum: 2147483647 },
             licenseDurationDays: { type: 'integer', minimum: 1, maximum: 2147483647 },
+            licenseUpdateDays: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 2147483647,
+              description:
+                'PERPETUAL and SEATS licence plans: how many days of new releases a purchase includes. The key keeps working after that on the releases it already covers. Leave out for every release.',
+            },
+            licenseTrialDays: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 365,
+              description:
+                'LICENSE plans only: how many days one machine may run the app free, with no account and no card (PLAN_LICENSE_TRIAL_NOT_APPLICABLE otherwise). The app starts it with POST /api/v1/licenses/trial. Leave out for no such trial.',
+            },
             meterSlug: { type: 'string', minLength: 1, maxLength: 40 },
             creditsAmount: { type: 'integer', minimum: 1, maximum: 2147483647 },
             trialDays: {
@@ -2265,6 +2364,8 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         ...(body.licenseKind !== undefined && { licenseKind: body.licenseKind }),
         ...(body.licenseSeatsAllowed !== undefined && { licenseSeatsAllowed: body.licenseSeatsAllowed }),
         ...(body.licenseDurationDays !== undefined && { licenseDurationDays: body.licenseDurationDays }),
+        ...(body.licenseUpdateDays !== undefined && { licenseUpdateDays: body.licenseUpdateDays }),
+        ...(body.licenseTrialDays !== undefined && { licenseTrialDays: body.licenseTrialDays }),
         ...(body.meterSlug !== undefined && { meterSlug: body.meterSlug }),
         ...(body.creditsAmount !== undefined && { creditsAmount: body.creditsAmount }),
         ...(body.trialDays !== undefined && { trialDays: body.trialDays }),
@@ -2361,6 +2462,22 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                 'alongside. Two plans cannot share a number (PLAN_PRIORITY_TAKEN). Null takes the plan out of the ' +
                 'ranking. SUBSCRIPTION and USAGE plans only (PLAN_PRIORITY_NOT_APPLICABLE).',
             },
+            licenseUpdateDays: {
+              type: 'integer',
+              nullable: true,
+              minimum: 1,
+              maximum: 2147483647,
+              description:
+                'Days of new releases a purchase includes, for PERPETUAL and SEATS licence plans (PLAN_UPDATE_WINDOW_NOT_APPLICABLE otherwise). Null means every release. Applies to licences issued from now on.',
+            },
+            licenseTrialDays: {
+              type: 'integer',
+              nullable: true,
+              minimum: 1,
+              maximum: 365,
+              description:
+                'LICENSE plans only: how many days one machine may run the app free, with no account (PLAN_LICENSE_TRIAL_NOT_APPLICABLE otherwise). Null stops new trials; those already started run to their end.',
+            },
             localPrices: { type: 'string', enum: [...PLAN_LOCAL_PRICES], description: PLAN_LOCAL_PRICES_DESCRIPTION },
             requiresPlan: REQUIRES_PLAN_JSON_SCHEMA,
             metadata: { type: 'object', additionalProperties: true },
@@ -2406,6 +2523,8 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         // was then discarded one line later. 0 clears the trial.
         ...(body.trialDays !== undefined && { trialDays: body.trialDays }),
         ...(body.priority !== undefined && { priority: body.priority }),
+        ...(body.licenseUpdateDays !== undefined && { licenseUpdateDays: body.licenseUpdateDays }),
+        ...(body.licenseTrialDays !== undefined && { licenseTrialDays: body.licenseTrialDays }),
         ...(body.localPrices !== undefined && { localPrices: body.localPrices }),
         ...(body.requiresPlan !== undefined && { requiresPlan: body.requiresPlan }),
         ...(body.metadata !== undefined && { metadata: body.metadata }),
@@ -3856,9 +3975,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         description:
           'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
           '`APP_ADMIN` grant on it.\n\n' +
-          'clientSecret is encrypted at rest. Public bits (clientId, redirectUri, scopes, issuerUrl) live in `oauthConfig`. ' +
-          'Built-in providers: google, github, microsoft, discord, gitlab, slack, oidc. ' +
-          'For `oidc`, also pass `issuerUrl` (e.g. https://login.example.com), endpoints are auto-discovered.',
+          'clientSecret is encrypted at rest, and an edit may leave it out to keep the stored one. Public bits (clientId, redirectUri, scopes, issuerUrl) live in `oauthConfig`. ' +
+          'Built-in providers: google, github, microsoft, discord, gitlab, slack, apple, oidc. ' +
+          'For `oidc`, also pass `issuerUrl` (e.g. https://login.example.com), endpoints are auto-discovered. ' +
+          'For `apple`, `clientId` is the Services ID and `clientSecret` the contents of the .p8 key, with `teamId` and `keyId`.',
         params: {
           type: 'object',
           properties: { id: { type: 'string' }, provider: { type: 'string' } },
@@ -3866,13 +3986,37 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         },
         body: {
           type: 'object',
-          required: ['clientId', 'clientSecret', 'redirectUri'],
+          required: ['clientId', 'redirectUri'],
           properties: {
             clientId: { type: 'string', minLength: 1, maxLength: 256 },
-            clientSecret: { type: 'string', minLength: 1, maxLength: 1024 },
+            clientSecret: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 1024,
+              description:
+                'Required when the provider is first set up, and when `clientId`, `issuerUrl`, `teamId` or `keyId` changes. ' +
+                'For `apple`, the whole .p8 private key file. Omitted ' +
+                'otherwise keeps the stored secret.',
+            },
             redirectUri: { type: 'string', format: 'uri' },
+            additionalRedirectUris: {
+              type: 'array',
+              maxItems: OAUTH_ADDITIONAL_REDIRECT_URIS_MAX,
+              items: { type: 'string', minLength: 1, maxLength: 2048 },
+              description:
+                'Other redirect URIs your apps may name as `redirectUri` when they start a sign-in or an account ' +
+                'link, such as a desktop app next to a website. `https` only, except `http` on 127.0.0.1, [::1] or ' +
+                'localhost. Compared exactly; register each in the provider console too. Omitted keeps what is ' +
+                'stored; an empty list leaves only `redirectUri`.',
+            },
             scopes: { type: 'array', items: { type: 'string' } },
             issuerUrl: { type: 'string', format: 'uri' },
+            teamId: { type: 'string', pattern: '^[A-Z0-9]{10}$', description: '`apple` only, and required there: the Team ID.' },
+            keyId: {
+              type: 'string',
+              pattern: '^[A-Z0-9]{10}$',
+              description: '`apple` only, and required there: the Key ID of the private key in `clientSecret`.',
+            },
             hostedPortal: {
               type: 'boolean',
               default: false,
@@ -3908,12 +4052,13 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             {
               type: 'object',
               properties: {
-                provider: { type: 'string', enum: ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'oidc'] },
+                provider: { type: 'string', enum: ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'apple', 'oidc'] },
                 configured: { type: 'boolean', enum: [true] },
+                additionalRedirectUris: { type: 'array', items: { type: 'string' } },
                 hostedPortal: { type: 'boolean' },
                 trustIssuerEmails: { type: 'boolean', description: '`oidc` only.' },
               },
-              required: ['provider', 'configured', 'hostedPortal'],
+              required: ['provider', 'configured', 'additionalRedirectUris', 'hostedPortal'],
             },
             'Confirmation, clientSecret is never echoed back.',
           ),
@@ -3921,7 +4066,9 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             400:
               'VALIDATION_ERROR: `provider` unsupported, or a field failed schema validation; or ' +
               'URL_NOT_HTTPS: `issuerUrl` is plain http and the deployment runs in production ' +
-              'without `WEBHOOK_ALLOW_PRIVATE_TARGETS=true`.',
+              'without `WEBHOOK_ALLOW_PRIVATE_TARGETS=true`; or OAUTH_CLIENT_SECRET_REQUIRED: `clientSecret` is missing ' +
+              'on a first setup, or with a changed `clientId`, `issuerUrl`, `teamId` or `keyId`; or ' +
+              'OAUTH_APPLE_CONFIG_INVALID: `teamId` or `keyId` is missing, or `clientSecret` is not a P-256 private key.',
             ...APP_WRITE_ERRORS,
           }),
         },
@@ -3929,7 +4076,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
     },
     async (req) => {
       await assertOperatorVerifiedForCredential(req.tenantUser!.id, 'configure a sign-in provider');
-      const SUPPORTED = ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'oidc'] as const;
+      const SUPPORTED = ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'apple', 'oidc'] as const;
       const { id, provider } = z
         .object({ id: z.string().min(1), provider: z.enum(SUPPORTED) })
         .parse(req.params);
@@ -3937,15 +4084,25 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
       const body = z
         .object({
           clientId: z.string().min(1).max(256),
-          clientSecret: z.string().min(1).max(1024),
+          clientSecret: z.string().min(1).max(1024).optional(),
           redirectUri: z.string().url(),
+          additionalRedirectUris: z.array(OAuthRedirectUriSchema).max(OAUTH_ADDITIONAL_REDIRECT_URIS_MAX).optional(),
           scopes: z.array(z.string()).optional(),
           issuerUrl: z.string().url().optional(),
+          teamId: z.string().max(10).optional(),
+          keyId: z.string().max(10).optional(),
           hostedPortal: z.boolean().optional(),
           tokenExchangeAudiences: z.array(z.string().min(1).max(256)).max(20).optional(),
           trustIssuerEmails: z.boolean().optional(),
         })
         .parse(req.body);
+      if (provider === 'apple') {
+        assertAppleConfig({
+          ...(body.teamId !== undefined && { teamId: body.teamId }),
+          ...(body.keyId !== undefined && { keyId: body.keyId }),
+          ...(body.clientSecret !== undefined && { privateKey: body.clientSecret }),
+        });
+      }
       // OIDC requires an issuerUrl; everything else ignores it.
       if (provider === 'oidc' && !body.issuerUrl) {
         throw new Error('OIDC provider requires `issuerUrl`.');
@@ -3963,11 +4120,13 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           redirectUri: body.redirectUri,
           ...(body.scopes !== undefined && { scopes: body.scopes }),
           ...(body.issuerUrl !== undefined && { issuerUrl: body.issuerUrl }),
+          ...(provider === 'apple' && { teamId: body.teamId!, keyId: body.keyId! }),
         },
+        ...(body.additionalRedirectUris !== undefined && { additionalRedirectUris: body.additionalRedirectUris }),
         ...(body.hostedPortal !== undefined && { hostedPortal: body.hostedPortal }),
         ...(body.tokenExchangeAudiences !== undefined && { tokenExchangeAudiences: body.tokenExchangeAudiences }),
         ...(body.trustIssuerEmails !== undefined && { trustIssuerEmails: body.trustIssuerEmails }),
-        clientSecret: body.clientSecret,
+        ...(body.clientSecret !== undefined && { clientSecret: body.clientSecret }),
       });
       // Which issuer is trusted to vouch for addresses decides who can claim an
       // account, so who set it and when is kept.
@@ -3980,6 +4139,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         ...requestContext(req),
         metadata: {
           oauthProvider: provider,
+          redirectUris: [body.redirectUri, ...saved.additionalRedirectUris],
           ...(provider === 'oidc' && { issuerUrl: body.issuerUrl, trustIssuerEmails: saved.trustIssuerEmails }),
         },
       });
@@ -3988,6 +4148,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         data: {
           provider,
           configured: true,
+          additionalRedirectUris: saved.additionalRedirectUris,
           hostedPortal: saved.hostedPortal,
           ...(provider === 'oidc' && { trustIssuerEmails: saved.trustIssuerEmails }),
         },
@@ -4016,7 +4177,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             {
               type: 'object',
               properties: {
-                provider: { type: 'string', enum: ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'oidc'] },
+                provider: { type: 'string', enum: ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'apple', 'oidc'] },
                 configured: { type: 'boolean', enum: [false] },
               },
               required: ['provider', 'configured'],
@@ -4031,7 +4192,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
       },
     },
     async (req) => {
-      const SUPPORTED = ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'oidc'] as const;
+      const SUPPORTED = ['google', 'github', 'microsoft', 'discord', 'gitlab', 'slack', 'apple', 'oidc'] as const;
       const { id, provider } = z
         .object({ id: z.string().min(1), provider: z.enum(SUPPORTED) })
         .parse(req.params);
@@ -4046,10 +4207,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
   app.get(
     '/:id/end-users',
     {
-      config: { access: { scope: 'end-users:read' } },
+      config: { access: { scope: 'end-users:read' }, operatorToken: true },
       schema: {
         tags: ['Tenant · End-users'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'List recent end-users (for license issuance pickers etc.)',
         description:
           'Requires **read** access to this Application, OWNER/ADMIN, or a MEMBER holding ' +
@@ -4071,7 +4232,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             banned: { type: 'boolean' },
             subscriptionStatus: {
               type: 'string',
-              enum: ['PENDING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'],
+              enum: ['PENDING', 'ACTIVE', 'TRIALING', 'PAST_DUE', 'CANCELED', 'EXPIRED'],
             },
             sort: { type: 'string', enum: ['createdAt', 'email', 'lastSignedInAt', 'lastActiveOn'] },
             order: { type: 'string', enum: ['asc', 'desc'] },
@@ -4136,7 +4297,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           emailVerified: z.boolean().optional(),
           banned: z.boolean().optional(),
           subscriptionStatus: z
-            .enum(['PENDING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'])
+            .enum(['PENDING', 'ACTIVE', 'TRIALING', 'PAST_DUE', 'CANCELED', 'EXPIRED'])
             .optional(),
           sort: z.enum(['createdAt', 'email', 'lastSignedInAt', 'lastActiveOn']).optional(),
           order: z.enum(['asc', 'desc']).optional(),
@@ -4211,10 +4372,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
     '/:id/end-users',
     {
       // Generic Idempotency-Key header support (scoped to the workspace).
-      config: { access: { scope: 'end-users:write' }, idempotency: true },
+      config: { access: { scope: 'end-users:write' }, idempotency: true, operatorToken: true },
       schema: {
         tags: ['Tenant · End-users'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'Create an end-user manually (operator-driven)',
         description:
           'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
@@ -4388,6 +4549,16 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                     'updatedAt', 'failedSignInAttempts', 'lockedUntil',
                   ],
                 },
+                mfa: {
+                  type: 'object',
+                  nullable: true,
+                  description: 'The authenticator app on the account, null when there is none. `enrolled` false is a setup never finished.',
+                  properties: {
+                    enrolled: { type: 'boolean' },
+                    enrolledAt: { type: 'string', format: 'date-time', nullable: true },
+                  },
+                  required: ['enrolled', 'enrolledAt'],
+                },
                 passkeys: {
                   type: 'array',
                   // Bounded by construction, an end-user registers a handful of authenticators.
@@ -4473,12 +4644,13 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           fix: 'List end-users to confirm the id.',
         });
       }
-      const [passkeys, recentImpersonations, lockState] = await Promise.all([
+      const [passkeys, mfaCredential, recentImpersonations, lockState] = await Promise.all([
         prisma.webAuthnCredential.findMany({
           where: { endUserId: eu.id },
           select: { id: true, credentialId: true, deviceName: true, lastUsedAt: true, createdAt: true },
           orderBy: { createdAt: 'desc' },
         }),
+        prisma.mfaCredential.findUnique({ where: { endUserId: eu.id }, select: { enrolledAt: true } }),
         prisma.impersonationAudit.findMany({
           where: { endUserId: eu.id },
           orderBy: { startedAt: 'desc' },
@@ -4503,6 +4675,9 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           // read `undefined` and rendered "none" for every account, locked or
           // not. They are real now, sourced from the limiter.
           endUser: { ...eu, createdVia: eu.createdVia ?? 'unknown', ...lockState },
+          mfa: mfaCredential
+            ? { enrolled: mfaCredential.enrolledAt !== null, enrolledAt: mfaCredential.enrolledAt?.toISOString() ?? null }
+            : null,
           passkeys: passkeys.map((p) => ({
             ...p,
             lastUsedAt: p.lastUsedAt?.toISOString() ?? null,
@@ -4545,7 +4720,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                     type: 'object',
                     properties: {
                       id: { type: 'string' },
-                      status: { type: 'string', enum: ['PENDING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'] },
+                      status: { type: 'string', enum: ['PENDING', 'ACTIVE', 'TRIALING', 'PAST_DUE', 'CANCELED', 'EXPIRED'] },
                       provider: { type: 'string' },
                       providerSubId: { type: 'string', nullable: true },
                       currentPeriodEnd: { type: 'string', format: 'date-time', nullable: true },
@@ -4760,7 +4935,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         description:
           'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
           '`APP_ADMIN` grant on it.\n\n' +
-          'Email is immutable (it\'s the natural key per-Application). To change a password use the ' +
+          'The email is not changed here: use POST /:id/end-users/:euid/email. To change a password use the ' +
           'password-reset flow. Pass `metadata: null` to clear; pass an object to overwrite, partial ' +
           'merges aren\'t supported because Json columns can\'t deep-merge atomically.',
         params: {
@@ -5107,41 +5282,11 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         });
       }
 
-      // `user.deleted` commits with the delete (see below).
-      let rejectedReferrals: Array<{ id: string; partnerId: string }> = [];
-      const deliveryIds = await prisma.$transaction(async (tx) => {
-        // Support cases outlive the row (they have no foreign key to it), so
-        // an open one would stay open with nobody able to end it, and would
-        // pin its capability names in the catalogue. Closed as erasure closes
-        // it, under the end-user lock a case is opened under, and the
-        // operators' free text about this person (reason and notes) goes with
-        // the account.
-        await lockEndUser(tx, params.id, params.euid);
-        // Before the case lock, as a release or block takes them, so the
-        // cascade onto this user's devices cannot deadlock with one.
-        await lockDevices(tx, params.id, params.euid);
-        const supportDeliveryIds = await closeOpenCaseIn(tx, {
-          applicationId: params.id,
-          endUserId: params.euid,
-          cause: 'erased',
-          actor: operatorSupportActor(operatorActorOf(req)),
-        });
-        await tx.supportCase.updateMany({
-          where: { applicationId: params.id, endUserId: params.euid, reason: { not: null } },
-          data: { reason: null },
-        });
-        await tx.supportCaseNote.deleteMany({ where: { applicationId: params.id, endUserId: params.euid } });
-        // The billing log has no foreign key to the end user, so its rows
-        // outlive this delete and would keep where the buyer was.
-        await eraseEndUserFromBillingLog(tx, { applicationId: params.id, endUserId: params.euid });
-        rejectedReferrals = await rejectReferralsHeldForReview(tx, params.id, params.euid, req.tenantUser!.id);
-        await tx.endUser.delete({ where: { id: params.euid } });
-        const deletedDeliveryIds = await enqueueEvent(tx, {
-          applicationId: params.id,
-          type: 'user.deleted',
-          data: { user: { id: params.euid } },
-        });
-        return [...supportDeliveryIds, ...deletedDeliveryIds];
+      const { deliveryIds, rejectedReferrals } = await deleteEndUserRows({
+        applicationId: params.id,
+        endUserId: params.euid,
+        supportActor: operatorSupportActor(operatorActorOf(req)),
+        reviewerId: req.tenantUser!.id,
       });
 
       // Audit the operator mutation (durable: a deletion is a sensitive action).
@@ -5747,6 +5892,83 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
   );
 
   app.post(
+    '/:id/end-users/:euid/mfa/remove',
+    {
+      // No support action: taking a second factor off an account on someone's
+      // say-so is the classic way a help desk is talked into a takeover, so it
+      // stays with owners and admins.
+      config: { access: { floor: true }, rateLimit: authRateLimit(10) },
+      preHandler: requireTenantRole(['OWNER', 'ADMIN']),
+      schema: {
+        tags: ['Tenant · End-users'],
+        security: [{ tenantSession: [] }],
+        summary: "Remove an end-user's two-factor authenticator",
+        description:
+          'Requires the **OWNER or ADMIN** workspace role.\n\n' +
+          'For a customer who lost their authenticator and their backup codes: nothing they hold ' +
+          'can get them past the two-factor challenge, and nothing they can do themselves removes ' +
+          'it. Deletes the authenticator and its backup codes, so their next sign-in asks for the ' +
+          'password or link only; where the Application requires two-factor, that sign-in sets up a ' +
+          'new one. Fires `mfa.disabled` and records the `reason` in the security log. Passkeys and ' +
+          'sessions are left alone. Confirm who is asking before you do this.',
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string' }, euid: { type: 'string' } },
+          required: ['id', 'euid'],
+        },
+        body: {
+          type: 'object',
+          required: ['reason'],
+          properties: {
+            reason: { type: 'string', minLength: 1, maxLength: 280, description: 'Why, for the audit trail.' },
+          },
+        },
+        response: {
+          200: ok(
+            {
+              type: 'object',
+              properties: {
+                removed: { type: 'boolean', description: 'False when the account had no authenticator.' },
+              },
+              required: ['removed'],
+            },
+            'Whether an authenticator was removed.',
+          ),
+          ...errs({
+            400: 'VALIDATION_ERROR: `reason` is missing or too long.',
+            401: APP_READ_ERRORS[401],
+            403: APP_READ_ERRORS[403] + ' Or TENANT_ROLE_INSUFFICIENT: this route requires the OWNER or ADMIN workspace role (no grant unlocks it).',
+            404: 'END_USER_NOT_FOUND: no end-user with that id in this Application.',
+            410: 'END_USER_ERASED: that end-user is a tombstone.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const params = z.object({ id: z.string().min(1), euid: z.string().min(1) }).parse(req.params);
+      const body = z.object({ reason: z.string().trim().min(1).max(280) }).parse(req.body);
+      await ensureAppAccess(req, params.id, 'write');
+      const endUser = await assertEndUser(params.id, params.euid);
+      assertNotErased(endUser);
+      const application = await prisma.application.findUniqueOrThrow({ where: { id: params.id } });
+      const removed = (await prisma.mfaCredential.count({ where: { endUserId: endUser.id } })) > 0;
+      if (removed) {
+        await mfaService.disable({ endUserId: endUser.id, application });
+        void recordSecurityEvent({
+          type: 'end_user.mfa_removed_by_operator',
+          actorType: 'operator',
+          actorId: req.tenantUser!.id,
+          tenantId: req.tenantId!,
+          applicationId: params.id,
+          ...requestContext(req),
+          metadata: { endUserId: endUser.id, reason: body.reason },
+        });
+      }
+      return { success: true, data: { removed } };
+    },
+  );
+
+  app.post(
     '/:id/end-users/:euid/send-verification',
     {
       bodyLimit: CREDENTIAL_BODY_LIMIT,
@@ -5854,8 +6076,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         description:
           'Requires **write** access to this Application.\n\n' +
           'Takes the same path the end-user\'s own "forgot password" request takes, so the token ' +
-          'lifetime and the link are identical. The raw token is never returned to the operator: ' +
-          'the reset must reach the person, not the person who pressed the button.\n\n' +
+          'lifetime and the link are identical. While the email can be sent, the link is never ' +
+          'returned to the operator: the reset must reach the person, not the person who pressed the ' +
+          'button. When no email can be sent (no working delivery), an OWNER or ADMIN gets the link ' +
+          'in `resetLink` to hand over themselves, and the security event records that they did.\n\n' +
           '**The recipient cannot tell this apart from an attacker who reached your panel.** That ' +
           'is why `reason` is audited and why this is rate-limited; the mail itself does not yet ' +
           'say it was support-initiated, which is tracked as an email-template change.\n\n' +
@@ -5882,10 +6106,19 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           200: ok(
             {
               type: 'object',
-              properties: { emailSent: { type: 'boolean' } },
-              required: ['emailSent'],
+              properties: {
+                emailSent: { type: 'boolean' },
+                resetLink: {
+                  type: 'string',
+                  nullable: true,
+                  description:
+                    'Set only when the email could not be sent and the caller is an OWNER or ADMIN: the reset ' +
+                    'link itself, to pass to the customer another way. Null whenever the email went out.',
+                },
+              },
+              required: ['emailSent', 'resetLink'],
             },
-            'Whether the mail reached the transport.',
+            'Whether the mail reached the transport, and the link when it did not.',
           ),
           ...errs({
             ...APP_WRITE_ERRORS,
@@ -5926,6 +6159,15 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         authKind: 'secret',
       });
 
+      // With no way to send email the customer would be stranded, and the
+      // operator can already act as them through impersonation, so the link
+      // tells an owner or admin nothing they could not reach.
+      const mayHoldLink = req.tenantRole === 'OWNER' || req.tenantRole === 'ADMIN';
+      const resetLink =
+        !result.emailSent && result.resetToken && mayHoldLink
+          ? buildTokenUrl(defaultAuthLinkPage(application, 'reset'), '', result.resetToken) || null
+          : null;
+
       void recordSecurityEvent({
         type: 'end_user.password_reset_sent',
         actorType: 'operator',
@@ -5933,9 +6175,9 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         tenantId: req.tenantId!,
         applicationId: params.id,
         ...requestContext(req),
-        metadata: { endUserId: params.euid, emailSent: result.emailSent, reason: body.reason },
+        metadata: { endUserId: params.euid, emailSent: result.emailSent, reason: body.reason, linkGivenToOperator: resetLink !== null },
       });
-      return { success: true, data: { emailSent: result.emailSent } };
+      return { success: true, data: { emailSent: result.emailSent, resetLink } };
     },
   );
 
@@ -6151,11 +6393,11 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
   app.post(
     '/:id/end-users/:euid/subscriptions',
     {
-      config: { access: { scope: 'billing:write' }, idempotency: true },
+      config: { access: { scope: 'billing:write' }, idempotency: true, operatorToken: true },
       preHandler: requireTenantRole(['OWNER', 'ADMIN']),
       schema: {
         tags: ['Tenant · Billing'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'Grant an end-user a subscription (no payment provider)',
         description:
           'Requires the **OWNER or ADMIN** workspace role AND **billing-write** access to this ' +
@@ -6643,6 +6885,8 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                 id: true,
                 machineFingerprint: true,
                 label: true,
+                appVersion: true,
+                os: true,
                 deviceId: true,
                 firstSeenAt: true,
                 lastSeenAt: true,
@@ -7040,6 +7284,15 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         impApp.tokenGeneration,
         audit.id,
       );
+      void recordSecurityEvent({
+        type: 'end_user.impersonation_started',
+        actorType: 'operator',
+        actorId: req.tenantUser!.id,
+        tenantId: req.tenantId!,
+        applicationId: params.id,
+        ...requestContext(req),
+        metadata: { endUserId: endUser.id, impersonationId: audit.id, reason: body.reason ?? null },
+      });
       return {
         success: true,
         data: {
@@ -7115,6 +7368,17 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         where: { applicationId: params.id, endUserId: endUser.id, endedAt: null },
         data: { endedAt: new Date() },
       });
+      if (result.count > 0) {
+        void recordSecurityEvent({
+          type: 'end_user.impersonation_ended',
+          actorType: 'operator',
+          actorId: req.tenantUser!.id,
+          tenantId: req.tenantId!,
+          applicationId: params.id,
+          ...requestContext(req),
+          metadata: { endUserId: endUser.id, ended: result.count },
+        });
+      }
       return { success: true, data: { ended: result.count } };
     },
   );
@@ -8258,10 +8522,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
   app.get(
     '/:id/licenses',
     {
-      config: { supportAction: 'licenses.release-activation', access: { scope: 'billing:read' } },
+      config: { supportAction: 'licenses.release-activation', access: { scope: 'billing:read' }, operatorToken: true },
       schema: {
         tags: ['Tenant · Licenses'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'List licenses for an Application',
         description:
           'Requires **read** access to this Application, OWNER/ADMIN, or a MEMBER holding ' +
@@ -8271,10 +8535,16 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           properties: {
             ...paginationJsonSchema,
             endUserId: { type: 'string', maxLength: 64, description: 'Only the licenses this end-user holds.' },
+            batchId: { type: 'string', maxLength: 64, description: 'Only the licenses issued together in this batch.' },
+            search: {
+              type: 'string',
+              maxLength: 254,
+              description: "Find licenses by the holder's email (any part of it), the start of a key, a whole key, or a batch label.",
+            },
           },
         },
         response: {
-          200: okPage(ref('License'), 'A page of licenses, newest first.'),
+          200: okPage(ref('License'), 'A page of licenses, newest first. Each carries `computersInUse`, how many machines hold a seat on it now, and `holderEmail`.'),
           ...errs({ 400: 'VALIDATION_ERROR: `limit` or `offset` is out of range.', ...APP_READ_ERRORS }),
         },
       },
@@ -8282,7 +8552,11 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
     async (req) => {
       const { id } = AppParam.parse(req.params);
       const access = await ensureAppAccess(req, id, 'read');
-      const query = PaginationQuery.extend({ endUserId: z.string().min(1).max(64).optional() }).parse(req.query);
+      const query = PaginationQuery.extend({
+        endUserId: z.string().min(1).max(64).optional(),
+        batchId: z.string().min(1).max(64).optional(),
+        search: z.string().trim().min(1).max(254).optional(),
+      }).parse(req.query);
       // A support level without billing read is here for one customer's
       // machines, so it names the customer; the whole list stays a billing read.
       if (access.support && !access.scopes.has('billing:read') && query.endUserId === undefined) {
@@ -8299,10 +8573,27 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           take,
           skip,
           ...(query.endUserId ? { endUserId: query.endUserId } : {}),
+          ...(query.batchId ? { batchId: query.batchId } : {}),
+          ...(query.search ? { search: query.search } : {}),
         }),
-        licensesService.countForApplication(id, query.endUserId),
+        licensesService.countForApplication(id, { endUserId: query.endUserId, batchId: query.batchId, search: query.search }),
       ]);
-      return { success: true, data: paged(items, total, take, skip) };
+      const [inUse, ended, holders] = await Promise.all([
+        licensesService.computersInUse(items.map((l) => l.id)),
+        subscriptionEndedAmong(items.map((l) => l.id)),
+        prisma.endUser.findMany({
+          where: { id: { in: [...new Set(items.map((l) => l.endUserId))] } },
+          select: { id: true, email: true },
+        }),
+      ]);
+      const emailOf = new Map(holders.map((h) => [h.id, h.email]));
+      const withUse = items.map((l) => ({
+        ...l,
+        computersInUse: inUse.get(l.id) ?? 0,
+        holderEmail: emailOf.get(l.endUserId) ?? null,
+        ...(ended.has(l.id) && { subscriptionEnded: true }),
+      }));
+      return { success: true, data: paged(withUse, total, take, skip) };
     },
   );
 
@@ -8311,10 +8602,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
     {
       // Generic Idempotency-Key header support (scoped to the workspace), a
       // retried issue would otherwise mint a second license key nobody saw.
-      config: { access: { scope: 'billing:write' }, idempotency: true },
+      config: { access: { scope: 'billing:write' }, idempotency: true, operatorToken: true },
       schema: {
         tags: ['Tenant · Licenses'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'Issue a license to an end-user',
         description:
           'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
@@ -8330,8 +8621,18 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
             kind: { type: 'string', enum: ['PERPETUAL', 'TIMED', 'SEATS'] },
             planId: { type: 'string' },
             expiresAt: { type: 'string', format: 'date-time' },
+            updatesUntil: {
+              type: 'string',
+              format: 'date-time',
+              description: 'The last release date this licence may install. Leave out for every release.',
+            },
             seatsAllowed: { type: 'integer', minimum: 1, maximum: 2147483647 },
             metadata: { type: 'object', additionalProperties: true },
+            emailKey: {
+              type: 'boolean',
+              description:
+                'Email the key to the customer with the `license_ready` email. `data.email` says whether it went.',
+            },
           },
         },
         response: {
@@ -8341,6 +8642,12 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
               properties: {
                 license: ref('License'),
                 rawKey: { type: 'string', description: 'Shown exactly once, store it now.' },
+                email: {
+                  type: 'string',
+                  enum: ['sent', 'no_email_delivery', 'not_sent'],
+                  description:
+                    'Present when `emailKey` was sent. `no_email_delivery`: this deployment has no way to send email. `not_sent`: the address is suppressed, the email is switched off, or sending failed. Pass the key on yourself in both cases.',
+                },
                 warning: { type: 'string' },
               },
               required: ['license', 'rawKey', 'warning'],
@@ -8378,8 +8685,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           kind: z.enum(['PERPETUAL', 'TIMED', 'SEATS']),
           planId: z.string().optional(),
           expiresAt: z.string().datetime().optional(),
+          updatesUntil: z.string().datetime().optional(),
           seatsAllowed: positiveBoundedInt().optional(),
           metadata: z.record(z.unknown()).optional(),
+          emailKey: z.boolean().optional(),
         })
         .parse(req.body);
       if (body.metadata !== undefined) assertMetadataWithinLimit(body.metadata);
@@ -8400,6 +8709,19 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
           fix: 'Verify the user id and that they signed up under this Application.',
         });
       }
+      let planName: string | undefined;
+      if (body.planId !== undefined) {
+        const plan = await prisma.plan.findUnique({ where: { id: body.planId }, select: { applicationId: true, name: true } });
+        planName = plan?.name;
+        if (!plan || plan.applicationId !== id) {
+          throw new RekeyError({
+            statusCode: 404,
+            code: 'PLAN_NOT_FOUND',
+            message: `Plan "${body.planId}" not found in this Application.`,
+            fix: 'List plans with GET /api/v1/tenant/applications/:id/plans and send one of their ids, or leave `planId` out.',
+          });
+        }
+      }
       const application = await applicationsService.get(id, { tenantId: req.tenantId! });
       const result = await licensesService.issue({
         application,
@@ -8407,14 +8729,21 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
         kind: body.kind as LicenseKind,
         planId: body.planId,
         expiresAt: body.expiresAt ? new Date(body.expiresAt) : undefined,
+        updatesUntil: body.updatesUntil ? new Date(body.updatesUntil) : undefined,
         seatsAllowed: body.seatsAllowed,
         metadata: body.metadata,
       });
+      const email = body.emailKey
+        ? await emailLicenceKey(application, endUser.email, { planName: planName ?? application.name, licenseKey: result.rawKey }).catch(
+            () => 'not_sent' as const,
+          )
+        : undefined;
       return reply.status(201).send({
         success: true,
         data: {
           license: result.license,
           rawKey: result.rawKey,
+          ...(email !== undefined && { email }),
           warning:
             'Store this rawKey now. It is shown exactly once and cannot be recovered. The customer\'s software validates against POST /api/v1/licenses/verify.',
         },
@@ -8425,10 +8754,10 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
   app.delete(
     '/:id/licenses/:licenseId',
     {
-      config: { access: { scope: 'billing:write' } },
+      config: { access: { scope: 'billing:write' }, operatorToken: true },
       schema: {
         tags: ['Tenant · Licenses'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'Revoke a license',
         description:
           'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
@@ -8454,6 +8783,89 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
       await ensureAppAccess(req, id, 'write');
       const revoked = await licensesService.revoke(id, licenseId);
       return { success: true, data: revoked };
+    },
+  );
+
+  app.patch(
+    '/:id/licenses/:licenseId',
+    {
+      config: { access: { scope: 'billing:write' }, operatorToken: true },
+      schema: {
+        tags: ['Tenant · Licenses'],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
+        summary: 'Change when a license ends, how many computers it covers, or how long it gets updates',
+        description:
+          'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
+          '`APP_ADMIN` grant on it.\n\n' +
+          'The key stays the same, so the customer\'s installed copy keeps working. `expiresAt` ' +
+          'in the future brings an expired license back; `null` removes the end date (not on a ' +
+          'TIMED license). `seatsAllowed` applies to a SEATS license. Lowering it below the ' +
+          'computers in use removes nobody: new computers are refused until enough are removed.',
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string' }, licenseId: { type: 'string' } },
+          required: ['id', 'licenseId'],
+        },
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            expiresAt: { type: 'string', format: 'date-time', nullable: true },
+            seatsAllowed: { type: 'integer', minimum: 1, maximum: 100000 },
+            updatesUntil: {
+              type: 'string',
+              format: 'date-time',
+              nullable: true,
+              description: 'The last release date this licence may install. Null means every release.',
+            },
+          },
+        },
+        response: {
+          200: ok(ref('License'), 'The license after the change.'),
+          ...errs({
+            400:
+              'VALIDATION_ERROR: a field failed validation; or LICENSE_SEATS_NOT_APPLICABLE: ' +
+              '`seatsAllowed` on a license that is not SEATS; or LICENSE_EXPIRES_AT_REQUIRED: ' +
+              '`expiresAt: null` on a TIMED license.',
+            ...APP_WRITE_ERRORS,
+            404: 'LICENSE_NOT_FOUND: no license with that id on this Application.',
+            409: 'LICENSE_REVOKED: a revoked license cannot be changed.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { id, licenseId } = z
+        .object({ id: z.string().min(1), licenseId: z.string().min(1) })
+        .parse(req.params);
+      await ensureAppAccess(req, id, 'write');
+      const body = z
+        .object({
+          expiresAt: z.string().datetime().nullable().optional(),
+          seatsAllowed: z.number().int().min(1).max(100_000).optional(),
+          updatesUntil: z.string().datetime().nullable().optional(),
+        })
+        .strict()
+        .refine((b) => b.expiresAt !== undefined || b.seatsAllowed !== undefined || b.updatesUntil !== undefined, {
+          message: 'Send at least one of expiresAt, seatsAllowed and updatesUntil.',
+        })
+        .parse(req.body ?? {});
+      const updated = await licensesService.update(id, licenseId, {
+        ...(body.expiresAt !== undefined && { expiresAt: body.expiresAt === null ? null : new Date(body.expiresAt) }),
+        ...(body.seatsAllowed !== undefined && { seatsAllowed: body.seatsAllowed }),
+        ...(body.updatesUntil !== undefined && { updatesUntil: body.updatesUntil === null ? null : new Date(body.updatesUntil) }),
+      });
+      void recordSecurityEvent({
+        type: 'app.license_updated',
+        actorType: 'operator',
+        actorId: req.tenantUser!.id,
+        tenantId: req.tenantId!,
+        applicationId: id,
+        ...requestContext(req),
+        metadata: { licenseId, changed: Object.keys(body) },
+      });
+      return { success: true, data: updated };
     },
   );
 
@@ -9304,7 +9716,7 @@ export async function tenantApplicationsRoutes(app: FastifyInstance): Promise<vo
                       id: { type: 'string' },
                       planSlug: { type: 'string' },
                       planName: { type: 'string' },
-                      status: { type: 'string', enum: ['PENDING', 'ACTIVE', 'PAST_DUE', 'CANCELED', 'EXPIRED'] },
+                      status: { type: 'string', enum: ['PENDING', 'ACTIVE', 'TRIALING', 'PAST_DUE', 'CANCELED', 'EXPIRED'] },
                       ownerEndUserId: { type: 'string' },
                       currentPeriodEnd: { type: 'string', format: 'date-time', nullable: true },
                     },

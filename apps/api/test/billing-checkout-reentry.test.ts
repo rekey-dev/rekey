@@ -289,16 +289,71 @@ describe('re-opening checkout for a plan the buyer already has open', () => {
       return sub.id;
     }
 
-    it('stays ACTIVE when the subscriber merely re-opens checkout', async () => {
+    const reopen = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/checkout',
+        headers: { authorization: `Bearer ${liveKey}`, 'x-rekey-user-token': userAccess },
+        payload: { successUrl: 'https://app.example/ok', cancelUrl: 'https://app.example/cancel', provider: 'stripe', planSlug: 'pro' },
+      });
+
+    it('refuses a second checkout and leaves the subscription as it was', async () => {
       const subId = await activate();
 
-      await checkout({ planSlug: 'pro' });
+      const res = await reopen();
 
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toMatchObject({ code: 'BILLING_ALREADY_SUBSCRIBED', details: { subscriptionId: subId, cancelAt: null } });
       const after = await prisma.subscription.findUniqueOrThrow({ where: { id: subId } });
       expect(after.status).toBe('ACTIVE');
-      // The provider link is untouched too, this row is still the live
-      // subscription, not a fresh checkout record.
       expect(after.providerSubId).toBe('sub_active_1');
+    });
+
+    it('points a buyer who cancelled at resuming, and resuming clears the cancellation', async () => {
+      const subId = await activate();
+      const cancelAt = new Date(Date.now() + 10 * 86_400_000);
+      await prisma.subscription.update({ where: { id: subId }, data: { cancelAt, currentPeriodEnd: cancelAt, cancelReason: 'too_expensive' } });
+
+      const refused = await reopen();
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json().error.fix).toContain('/billing/subscription/resume');
+
+      const resumed = await app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/subscription/resume',
+        headers: { authorization: `Bearer ${liveKey}`, 'x-rekey-user-token': userAccess },
+        payload: {},
+      });
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json().data.cancelAt).toBeNull();
+      const after = await prisma.subscription.findUniqueOrThrow({ where: { id: subId } });
+      expect(after).toMatchObject({ status: 'ACTIVE', cancelAt: null, cancelReason: null, providerSubId: 'sub_active_1' });
+      expect(await prisma.billingEvent.count({ where: { subscriptionId: subId, type: 'subscription.resumed' } })).toBe(1);
+
+      const again = await app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/subscription/resume',
+        headers: { authorization: `Bearer ${liveKey}`, 'x-rekey-user-token': userAccess },
+        payload: {},
+      });
+      expect(again.statusCode).toBe(200);
+      expect(await prisma.billingEvent.count({ where: { subscriptionId: subId, type: 'subscription.resumed' } })).toBe(1);
+    });
+
+    it('says so when the provider ended the agreement at cancellation', async () => {
+      const subId = await activate();
+      const cancelAt = new Date(Date.now() + 10 * 86_400_000);
+      await prisma.subscription.update({ where: { id: subId }, data: { cancelAt, provider: 'paypal' } });
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/billing/subscription/resume',
+        headers: { authorization: `Bearer ${liveKey}`, 'x-rekey-user-token': userAccess },
+        payload: {},
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error.code).toBe('SUBSCRIPTION_RESUME_NOT_AVAILABLE');
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subId } })).cancelAt).not.toBeNull();
     });
 
     it('a lapsed subscriber DOES go back to PENDING — that is a real new checkout', async () => {

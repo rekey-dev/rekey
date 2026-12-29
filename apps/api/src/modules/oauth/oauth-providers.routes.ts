@@ -46,7 +46,7 @@ export async function oauthProviderListRoutes(app: FastifyInstance): Promise<voi
           `key. Cacheable for a minute (\`Cache-Control: ${CACHE_CONTROL}\`).`,
         security: [{ apiKey: [] }, { publishableKey: [] }],
         response: {
-          // Not okArray: `providers` is bounded by the provider registry (seven
+          // Not okArray: `providers` is bounded by the provider registry (eight
           // entries), and an object leaves room to add fields without a break.
           200: ok(
             {

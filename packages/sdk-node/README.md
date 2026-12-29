@@ -105,6 +105,7 @@ Everything hangs off namespaces on the client. Every amount is an integer in the
 | `requestPasswordReset({ email, resetUrl? })` / `resetPassword({ token, newPassword })` | Reset flow. **Branch on `emailSent`** — see [Email-sending methods](#email-sending-methods-branch-on-emailsent). |
 | `changePassword(accessToken, { currentPassword, newPassword })` | Authenticated change; kills other sessions. |
 | `requestMagicLink({ email, signInUrl? })` / `verifyMagicLink(...)` | Passwordless sign-in. Same `emailSent` contract as password reset. |
+| `startEmailCode({ email })` / `verifyEmailCode({ email, code })` | Sign in with a six-digit code from an email. The code is never returned to you; it works once, for 10 minutes. On wherever magic links are. |
 | `sendVerificationEmail(...)` / `verifyEmail(...)` | Email verification. Same `emailSent` contract (no `delivered` field — the caller is already authenticated). |
 | `resendVerificationEmail({ email, verifyUrl? })` | Re-send a verification link with **no session** — the route for a user locked out by `requireEmailVerification`, which refuses the session `sendVerificationEmail` requires. Enumeration-safe; **branch on `emailSent`**. |
 | `listSessions(accessToken)` / `revokeSession(...)` | Active-session management. |
@@ -145,6 +146,7 @@ if (!r.emailSent && r.resetToken) {
 | `getPlans(page?, { country?, accessToken? })` | List the Application's active plans (public, for rendering pricing pages). Returns `{items, page}`. Each plan carries `price`: the price this buyer would be charged, resolved by the function checkout uses. Render `price.formatted` and pick nothing yourself. `price` is null for a plan with no flat price (`isFree` says whether it is free). `prices` lists every price the plan sells at. Pass `country` (ISO 3166-1 alpha-2) for a buyer there, and `accessToken` for a signed-in buyer, who is shown the currency they already pay in. `price.reason` is `bound`, `country`, `default`, or `fallback` when the price selected for the buyer cannot be charged and the default one is shown. Each plan's `checkout.ready` is false when checkout for it would be refused: `items.filter((p) => p.slug === freeSlug \|\| p.checkout.ready)`. Keep the free tier in. The free tier is the plan named by `billingConfig.defaultPlanSlug`: it applies to every signed-in user without checkout, and `billing.subscribe` activates it with no provider. It must be an active plan that is free (`isFree`). Set it with `PATCH /api/v1/tenant/applications/:id/billing-config` (the panel has no control for it yet). |
 | `getSubscription(accessToken, { organizationId?, includeEnded? })` | The user's active subscription, or `null`. Its `price` (`{ id, currency, amount, formatted }`) is what this subscriber pays each period, which can differ from the plan's default price; null for a plan with no flat price and for an unpaid checkout. `includeEnded: true` falls back to their most recent CANCELED/EXPIRED subscription **only when the answer would otherwise be null**, so a billing page can say what a former subscriber was on and when it ended. It never replaces a live subscription; leave it off for entitlement checks. |
 | `createCheckout(accessToken, { planSlug, successUrl, cancelUrl, country?, currency?, onUnavailableCurrency?, provider?, couponCode?, organizationId? })` | Start hosted checkout; returns the redirect URL + a PENDING subscription. Activation happens via the provider webhook. The result's `price` is always the price charged, with `currency` and `unitAmount`. `priceFallback` is set when the price selected for the buyer could not be charged and the plan's default price is charged instead: tell the buyer before you redirect them (`priceFallbackMessage` writes the sentence). `currency` names the price from your server; with `onUnavailableCurrency: 'refuse'` a currency no provider can charge throws `BILLING_NO_PROVIDER_FOR_CURRENCY` in place of falling back. A buyer who already pays in another currency is refused with `BILLING_CURRENCY_CONFLICT`. |
+| `createGuestCheckout({ planSlug, successUrl, cancelUrl, couponCode?, country?, currency? })` | Start a checkout for a buyer with no account: a one-time licence plan, through Stripe, when guest checkout is on. Returns the redirect URL. The licence key is emailed to the address the buyer enters on Stripe's page. Scope the client with `clientIp`, since checkouts are limited per network address. |
 | `cancelSubscription(accessToken, { atPeriodEnd?, organizationId? })` | Cancel the user's subscription. Defaults to **at period end** — the row stays ACTIVE with `cancelAt` set until the day arrives, so read `cancelAt`, not `status`. Pass `atPeriodEnd: false` to end it immediately. The default is a *request*: a PAST_DUE subscription, a PENDING checkout, or an ACTIVE row with no known period end is canceled on the spot regardless. Ask `cancelsAtPeriodEnd(sub)` (exported from this package) before showing a confirmation, so you promise the outcome the caller will actually get. |
 | `validateCoupon(accessToken, { code, planSlug, country?, currency?, onUnavailableCurrency?, provider?, organizationId? })` | Price-check a coupon without applying it, at the price the checkout would charge. Render `formatted.discount` and `formatted.total`. A coupon that does not work in the currency charged throws `COUPON_CURRENCY_NOT_COVERED`, here and at checkout. |
 | `getProviders(country?, { planSlug }?)` | The geo-routed list of enabled billing providers, with `routedProvider` and `countrySource`. Each provider's `currencies` is what that account charges; an empty list means none. With `planSlug`, only those that can charge that plan. |
@@ -351,6 +353,30 @@ try {
 | `deactivate({ key, machineFingerprint })` | Give a machine's seat back. Same deterministic body as `verify`; idempotent. |
 | `listMine(accessToken, page?, { organizationId? })` | The signed-in user's own licences (and the active organization's, in an org-billed Application). Pass `organizationId` to include that organization's pool instead; member-only, else 403 `ORGANIZATION_NOT_MEMBER`. No raw keys, just `keyPrefix`. Needs `billing:read`. |
 
+In a desktop app, `@rekey.dev/node/desktop` puts these calls together: it names the machine, saves the licence, checks it with no network and refreshes it.
+
+```ts
+import { createDesktopLicence, type ReleaseSigningKeySet } from '@rekey.dev/node/desktop';
+
+declare const publicKeys: ReleaseSigningKeySet[]; // from /.well-known/license-file-keys.json, compiled in
+declare const storageDir: string;
+
+const licence = createDesktopLicence({
+  apiUrl: 'https://rekey.example.com',
+  publishableKey: 'rp_pub_your_key',
+  applicationId: 'your-application-id',
+  profile: 'ed25519',
+  publicKeys,
+  storageDir,
+});
+const state = await licence.check();
+if (state.status === 'licensed') show(`Licensed until ${state.leaseUntil.toLocaleDateString()}`);
+```
+
+`licence.startTrial('pro')` starts the free trial a licence plan offers without an account; `check()` then answers `status: 'trial'` with `daysLeft`. Pass `appVersion` to see in the panel which versions are in use.
+
+The [Electron guide](https://github.com/rekey-dev/rekey/blob/main/docs/electron.md) has a complete main process.
+
 ### `rekey.devices` (secret key)
 | Method | Description |
 | --- | --- |
@@ -370,6 +396,12 @@ try {
 | --- | --- |
 | `introspect(token)` | Validate an inbound Rekey-issued MCP access token (RFC 7662). |
 | `metadata()` | Fetch this Application's OAuth authorization-server metadata (RFC 8414). |
+
+`protectMcp(options)` from `@rekey.dev/node/mcp` puts the whole of it in front of a server: token checks, the protected-resource metadata and the `WWW-Authenticate` challenge. It verifies each token on your server against the published keys, with no secret key and no call per request; a revoked token stays good until it expires, an hour at most. Pass `verify: 'introspect'` with your `secretKey` to ask the API every time instead. See [Protect your own MCP server](https://github.com/rekey-dev/rekey/blob/main/docs/mcp.md#protect-your-own-mcp-server).
+
+### `@rekey.dev/node/auth-handler`
+
+The framework-neutral half of `createRekeyAuthHandler` in `@rekey.dev/nextjs` and `@rekey.dev/astro`. In those frameworks use that; import `handleAuthRequest` only to write an adapter for another one.
 
 ### Top-level exports
 | Export | Description |

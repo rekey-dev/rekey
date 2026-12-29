@@ -132,7 +132,7 @@ export const CHECKOUT_WITH_FALLBACK: CheckoutResultDto = CheckoutResultDtoSchema
 
 /** `POST /billing/coupons/validate`: 15% off the dollar price, rounded toward the buyer. */
 export const COUPON_QUOTE: ValidateCouponResultDto = ValidateCouponResultDtoSchema.parse({
-  coupon: { code: 'spring15', discountType: 'PERCENT', basisPoints: 1500 },
+  coupon: { code: 'spring15', discountType: 'PERCENT', basisPoints: 1500, duration: 'once', durationMonths: null },
   plan: { slug: 'pro', name: 'Pro' },
   price: { id: 'pp_usd', currency: 'USD', amount: 1900, formatted: '$19.00', isDefault: true, reason: 'default', requestedCurrency: null },
   priceFallback: null,

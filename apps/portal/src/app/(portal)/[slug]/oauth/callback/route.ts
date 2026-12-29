@@ -5,6 +5,8 @@
  * the portal server, at the API's callback; the session comes back in that
  * response's body and goes into the usual httpOnly cookies. No page renders at
  * this address: every outcome is a redirect.
+ *
+ * Apple sends the same answer as a form POST; see `POST` below.
  */
 
 import { redirect } from 'next/navigation';
@@ -16,6 +18,7 @@ import { publishableKeyPost, socialSignInReturnUrl, takeSocialSignIn } from '@/l
 import { socialSignInFailurePath } from '@/lib/social-sign-in-failure';
 
 const MAX_CODE_LENGTH = 4096;
+const MAX_FORM_BYTES = 32 * 1024;
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ slug: string }> }): Promise<Response> {
   const { slug } = await params;
@@ -36,4 +39,31 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
   );
   if (!result.ok) redirect(socialSignInFailurePath(slug, result.code, provider, result.retryAfterSeconds));
   return completeSignIn(slug, result.data);
+}
+
+/**
+ * Apple's `response_mode=form_post`. A browser leaves the `lax` state cookie
+ * out of a cross-site POST, so nothing can be checked here: the answer is
+ * turned into the GET above, which does carry the cookie and makes every
+ * check. Only the three fields that request reads are passed on; the name
+ * Apple also posts is unsigned and is dropped.
+ */
+export async function POST(req: NextRequest, { params }: { params: Promise<{ slug: string }> }): Promise<Response> {
+  const { slug } = await params;
+  if (!isPlainSlug(slug)) return new Response('Not found', { status: 404 });
+  if (Number(req.headers.get('content-length') ?? 0) > MAX_FORM_BYTES) return new Response('Too large', { status: 413 });
+  const form = await req.formData().catch(() => null);
+  const query = new URLSearchParams();
+  for (const name of ['code', 'state', 'error']) {
+    const value = form?.get(name);
+    if (typeof value === 'string' && value.length <= MAX_CODE_LENGTH) query.set(name, value);
+  }
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: `${await socialSignInReturnUrl(slug)}?${query.toString()}`,
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    },
+  });
 }

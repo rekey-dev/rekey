@@ -77,6 +77,20 @@ const CreatePlanArgs = z
       .max(INT_MAX)
       .optional()
       .describe('LICENSE plans with licenseKind TIMED: required for that combination.'),
+    licenseUpdateDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(INT_MAX)
+      .optional()
+      .describe('LICENSE plans with licenseKind PERPETUAL or SEATS: days of new releases a purchase includes. Leave out for every release.'),
+    licenseTrialDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(365)
+      .optional()
+      .describe('LICENSE plans: days each computer may run the app free, with no account or key. Leave out for no trial.'),
     licenseSeatsAllowed: z
       .number()
       .int()
@@ -97,6 +111,20 @@ const UpdatePlanArgs = z
     name: z.string().min(1).max(120).optional(),
     licenseSeatsAllowed: z.number().int().min(0).max(INT_MAX).optional().describe('LICENSE plans only.'),
     licenseDurationDays: z.number().int().min(0).max(INT_MAX).optional().describe('LICENSE plans only.'),
+    licenseUpdateDays: z
+      .number()
+      .int()
+      .min(0)
+      .max(INT_MAX)
+      .optional()
+      .describe('PERPETUAL and SEATS licence plans: days of new releases a purchase includes. 0 means every release.'),
+    licenseTrialDays: z
+      .number()
+      .int()
+      .min(0)
+      .max(365)
+      .optional()
+      .describe('LICENSE plans: days each computer may run the app free, with no account or key. 0 ends the offer.'),
     creditsAmount: z.number().int().min(0).max(INT_MAX).optional().describe('CREDIT plans only. A count, not money.'),
     localPrices: PlanLocalPricesBody.optional().describe(PLAN_LOCAL_PRICES_DESCRIPTION),
     priority: z
@@ -180,6 +208,8 @@ export const operatorPlanTools: OperatorTool[] = [
         ...(input.creditsAmount !== undefined && { creditsAmount: input.creditsAmount }),
         ...(input.licenseKind !== undefined && { licenseKind: input.licenseKind }),
         ...(input.licenseDurationDays !== undefined && { licenseDurationDays: input.licenseDurationDays }),
+        ...(input.licenseUpdateDays !== undefined && { licenseUpdateDays: input.licenseUpdateDays }),
+        ...(input.licenseTrialDays !== undefined && { licenseTrialDays: input.licenseTrialDays }),
         ...(input.licenseSeatsAllowed !== undefined && { licenseSeatsAllowed: input.licenseSeatsAllowed }),
         ...(input.meterSlug !== undefined && { meterSlug: input.meterSlug }),
         ...(input.metadata !== undefined && { metadata: input.metadata }),
@@ -230,6 +260,8 @@ export const operatorPlanTools: OperatorTool[] = [
         ...(input.name !== undefined && { name: input.name }),
         ...(input.licenseSeatsAllowed !== undefined && { licenseSeatsAllowed: input.licenseSeatsAllowed }),
         ...(input.licenseDurationDays !== undefined && { licenseDurationDays: input.licenseDurationDays }),
+        ...(input.licenseUpdateDays !== undefined && { licenseUpdateDays: input.licenseUpdateDays }),
+        ...(input.licenseTrialDays !== undefined && { licenseTrialDays: input.licenseTrialDays === 0 ? null : input.licenseTrialDays }),
         ...(input.creditsAmount !== undefined && { creditsAmount: input.creditsAmount }),
         ...(input.localPrices !== undefined && { localPrices: input.localPrices }),
         ...(input.priority !== undefined && { priority: input.priority }),

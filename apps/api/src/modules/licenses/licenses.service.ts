@@ -23,13 +23,17 @@
  * listings and erasure can address them without a join.
  */
 
+import { randomBytes } from 'node:crypto';
 import type { Application, EndUser, License, LicenseActivation, LicenseKind, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { generateLicenseKey, hashLicenseKey } from '../../lib/license-keys.js';
+import { decryptJson, encryptJson } from '../../lib/secrets.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
 import { devicesService } from '../devices/devices.service.js';
+import { reportedAppDetails, type AppDetails } from './app-details.js';
 import { inactiveReason, releaseSeat } from './license-seat-release.js';
+import { subscriptionLapsed } from './licence-ends-with-subscription.js';
 
 /** The metadata key a licence revoked by a refund carries: the refunded payment's id. */
 const REFUNDED_PAYMENT_KEY = 'revokedForRefundOf';
@@ -66,6 +70,25 @@ export interface RotateKeyResult {
   activationsReset: number;
 }
 
+function assertIssuable(input: Pick<IssueInput, 'kind' | 'expiresAt' | 'seatsAllowed'>): void {
+  if (input.kind === 'TIMED' && !input.expiresAt) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'LICENSE_EXPIRES_AT_REQUIRED',
+      message: 'TIMED licenses must include `expiresAt`.',
+      fix: 'Pass an ISO-8601 future date, or use kind=PERPETUAL.',
+    });
+  }
+  if (input.kind === 'SEATS' && (!input.seatsAllowed || input.seatsAllowed < 1)) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'LICENSE_SEATS_REQUIRED',
+      message: 'SEATS licenses must include `seatsAllowed >= 1`.',
+      fix: 'Pass `seatsAllowed`, or use kind=PERPETUAL / TIMED.',
+    });
+  }
+}
+
 function redactLicense(l: License): PublicLicense {
   const { keyHash, ...rest } = l;
   return rest;
@@ -88,6 +111,7 @@ export type EndUserLicense = Pick<
   | 'keyPrefix'
   | 'entitlementKey'
   | 'expiresAt'
+  | 'updatesUntil'
   | 'seatsAllowed'
   | 'createdAt'
   | 'updatedAt'
@@ -105,11 +129,21 @@ const END_USER_LICENSE_SELECT = {
   keyPrefix: true,
   entitlementKey: true,
   expiresAt: true,
+  updatesUntil: true,
   seatsAllowed: true,
   createdAt: true,
   updatedAt: true,
   revokedAt: true,
 } as const satisfies Record<keyof EndUserLicense, true>;
+
+/**
+ * A licence as its holder sees it: the same columns their list returns, so the
+ * operator's `metadata` stays off the self surface.
+ */
+export function toEndUserLicense(license: PublicLicense): EndUserLicense {
+  const keys = Object.keys(END_USER_LICENSE_SELECT) as (keyof EndUserLicense)[];
+  return Object.fromEntries(keys.map((key) => [key, license[key]])) as EndUserLicense;
+}
 
 /** How many licences `include=licenses` carries: the first page at the maximum size. */
 export const SELF_LICENSE_INCLUDE_LIMIT = 100;
@@ -122,6 +156,8 @@ export interface IssueInput {
   /** Beneficiary org: pools the license/seats to a team (owner+beneficiary). */
   organizationId?: string | undefined;
   expiresAt?: Date | undefined;
+  /** The last release date this licence may install. Omitted means every release. */
+  updatesUntil?: Date | undefined;
   seatsAllowed?: number | undefined;
   /**
    * Which of the plan's LICENSE entitlements this licence is for.
@@ -132,6 +168,25 @@ export interface IssueInput {
    */
   entitlementKey?: string | undefined;
   metadata?: Record<string, unknown> | undefined;
+  /** What caused the issue, for the `license.issued` webhook. Defaults to `operator`. */
+  source?: 'operator' | 'purchase' | undefined;
+}
+
+/** What a licence webhook says about the licence. Never the key. */
+function licenseWebhookData(license: License): Record<string, unknown> {
+  return {
+    id: license.id,
+    endUserId: license.endUserId,
+    organizationId: license.organizationId,
+    planId: license.planId,
+    kind: license.kind,
+    status: license.status,
+    seatsAllowed: license.seatsAllowed,
+    expiresAt: license.expiresAt,
+    updatesUntil: license.updatesUntil,
+    keyPrefix: license.keyPrefix,
+    batchId: license.batchId,
+  };
 }
 
 export interface IssueResult {
@@ -140,7 +195,7 @@ export interface IssueResult {
   rawKey: string;
 }
 
-export interface VerifyInput {
+export interface VerifyInput extends AppDetails {
   applicationId: string;
   rawKey: string;
   machineFingerprint: string;
@@ -173,13 +228,126 @@ export type DeactivateResult =
   /** Same reasons as verify, minus seat exhaustion: releasing never needs a seat. */
   | { ok: false; reason: 'unknown' | 'wrong_application' | 'revoked' | 'expired' };
 
+/**
+ * Replace a licence's key and clear its activations in one transaction, so
+ * the returned raw key is the only valid one and seat counts start clean.
+ * Machines activated with the old key must activate again with the new one.
+ */
+async function replaceKey(license: License): Promise<RotateKeyResult> {
+  const { raw, hash, prefix } = generateLicenseKey();
+  const ciphertext = encryptJson(raw);
+  const updated = await prisma.$transaction(async (tx) => {
+    const cleared = await tx.licenseActivation.deleteMany({ where: { licenseId: license.id } });
+    const row = await tx.license.update({
+      where: { id: license.id },
+      data: {
+        keyPrefix: prefix,
+        keyHash: hash,
+        keyCopy: { upsert: { create: { ciphertext }, update: { ciphertext } } },
+      },
+    });
+    return { row, activationsReset: cleared.count };
+  });
+  return { license: redactLicense(updated.row), rawKey: raw, activationsReset: updated.activationsReset };
+}
+
+async function issueBatchRows(
+  tx: Prisma.TransactionClient,
+  input: IssueInput & { label?: string | undefined },
+  batchId: string,
+  keys: ReadonlyArray<{ hash: string; prefix: string }>,
+  rawByHash: ReadonlyMap<string, string>,
+): Promise<{ rows: License[]; deliveryIds: string[] }> {
+  const rows = await tx.license.createManyAndReturn({
+    data: keys.map((k) => ({
+      applicationId: input.application.id,
+      endUserId: input.endUser.id,
+      kind: input.kind,
+      keyPrefix: k.prefix,
+      keyHash: k.hash,
+      batchId,
+      ...(input.label !== undefined && { batchLabel: input.label }),
+      ...(input.planId !== undefined && { planId: input.planId }),
+      ...(input.expiresAt !== undefined && { expiresAt: input.expiresAt }),
+      ...(input.updatesUntil !== undefined && { updatesUntil: input.updatesUntil }),
+      ...(input.seatsAllowed !== undefined && { seatsAllowed: input.seatsAllowed }),
+      ...(input.metadata !== undefined && { metadata: input.metadata as never }),
+    })),
+  });
+  await tx.licenseKeyCopy.createMany({
+    data: rows.map((row) => ({ licenseId: row.id, ciphertext: encryptJson(rawByHash.get(row.keyHash)!) })),
+  });
+  const deliveryIds = await enqueueEvent(tx, {
+    applicationId: input.application.id,
+    type: 'license.batch_issued',
+    data: {
+      batch: { id: batchId, label: input.label ?? null, count: rows.length, endUserId: input.endUser.id, kind: input.kind },
+      licenseIds: rows.map((row) => row.id),
+    },
+  });
+  return { rows, deliveryIds };
+}
+
+export interface LicenceFilter {
+  endUserId?: string | undefined;
+  batchId?: string | undefined;
+  /** The holder's email (any part), the start of a key, a whole key, or a batch's label. */
+  search?: string | undefined;
+}
+
+function licenceWhere(applicationId: string, filter: LicenceFilter = {}): Prisma.LicenseWhereInput {
+  const search = filter.search?.trim();
+  return {
+    applicationId,
+    ...(filter.endUserId !== undefined && { endUserId: filter.endUserId }),
+    ...(filter.batchId !== undefined && { batchId: filter.batchId }),
+    ...(search && {
+      OR: [
+        { keyPrefix: { startsWith: search.slice(0, 13) } },
+        { keyHash: hashLicenseKey(search) },
+        { endUser: { email: { contains: search, mode: 'insensitive' } } },
+        { batchLabel: { contains: search, mode: 'insensitive' } },
+      ],
+    }),
+  };
+}
+
+/**
+ * What the Application knows about this machine, in one read: whether an
+ * operator blocked its fingerprint under any end user, and the holder's own
+ * Device row for it. The activation is pointed at that row when it is not yet,
+ * so the seat list and the device list agree about which machine is which.
+ */
+async function machineOnLicence(
+  license: Pick<License, 'id' | 'applicationId' | 'endUserId'>,
+  machineFingerprint: string,
+  linked: boolean,
+): Promise<{ blocked: boolean }> {
+  const devices = await prisma.device.findMany({
+    where: {
+      applicationId: license.applicationId,
+      fingerprint: machineFingerprint,
+      OR: [{ endUserId: license.endUserId }, { status: 'BLOCKED' }],
+    },
+    select: { id: true, endUserId: true, status: true },
+  });
+  const own = devices.find((d) => d.endUserId === license.endUserId);
+  if (own && !linked) {
+    await prisma.licenseActivation.updateMany({
+      where: { licenseId: license.id, machineFingerprint, deviceId: null },
+      data: { deviceId: own.id },
+    });
+  }
+  return { blocked: devices.some((d) => d.status === 'BLOCKED') };
+}
+
 export const licensesService = {
   async listForApplication(
     applicationId: string,
-    opts?: { take?: number; skip?: number; endUserId?: string },
+    opts?: LicenceFilter & { take?: number; skip?: number },
   ): Promise<PublicLicense[]> {
     const rows = await prisma.license.findMany({
-      where: { applicationId, ...(opts?.endUserId !== undefined && { endUserId: opts.endUserId }) },
+      where: licenceWhere(applicationId, opts),
       orderBy: { createdAt: 'desc' },
       ...(opts?.take !== undefined ? { take: opts.take } : {}),
       ...(opts?.skip !== undefined ? { skip: opts.skip } : {}),
@@ -187,9 +355,26 @@ export const licensesService = {
     return rows.map(redactLicense);
   },
 
-  /** Total licenses on this Application (or one end-user's), ignoring take/skip. */
-  async countForApplication(applicationId: string, endUserId?: string): Promise<number> {
-    return prisma.license.count({ where: { applicationId, ...(endUserId !== undefined && { endUserId }) } });
+  /** Total licenses on this Application that match the filter, ignoring take/skip. */
+  async countForApplication(applicationId: string, filter?: LicenceFilter): Promise<number> {
+    return prisma.license.count({ where: licenceWhere(applicationId, filter) });
+  },
+
+  /**
+   * How many computers are using each licence now, keyed by licence id. A
+   * licence nobody has activated is absent.
+   *
+   * @example
+   * const inUse = await licensesService.computersInUse(['lic_1']); // Map { 'lic_1' => 2 }
+   */
+  async computersInUse(licenseIds: readonly string[]): Promise<Map<string, number>> {
+    if (licenseIds.length === 0) return new Map();
+    const rows = await prisma.licenseActivation.groupBy({
+      by: ['licenseId'],
+      where: { licenseId: { in: [...licenseIds] }, releasedAt: null },
+      _count: { _all: true },
+    });
+    return new Map(rows.map((r) => [r.licenseId, r._count._all]));
   },
 
   /** Licenses pooled to an org (beneficiary). Seats are shared by the team. */
@@ -232,40 +417,163 @@ export const licensesService = {
   },
 
   async issue(input: IssueInput): Promise<IssueResult> {
-    if (input.kind === 'TIMED' && !input.expiresAt) {
+    assertIssuable(input);
+
+    const { raw, hash, prefix } = generateLicenseKey();
+    const data: Prisma.LicenseUncheckedCreateInput = {
+      applicationId: input.application.id,
+      endUserId: input.endUser.id,
+      kind: input.kind,
+      keyPrefix: prefix,
+      keyHash: hash,
+      keyCopy: { create: { ciphertext: encryptJson(raw) } },
+      ...(input.planId !== undefined && { planId: input.planId }),
+      ...(input.organizationId !== undefined && { organizationId: input.organizationId }),
+      ...(input.expiresAt !== undefined && { expiresAt: input.expiresAt }),
+      ...(input.updatesUntil !== undefined && { updatesUntil: input.updatesUntil }),
+      ...(input.seatsAllowed !== undefined && { seatsAllowed: input.seatsAllowed }),
+      ...(input.entitlementKey !== undefined && { entitlementKey: input.entitlementKey }),
+      ...(input.metadata !== undefined && { metadata: input.metadata as never }),
+    };
+    const { license, deliveryIds } = await prisma.$transaction(async (tx) => {
+      const created = await tx.license.create({ data });
+      const ids = await enqueueEvent(tx, {
+        applicationId: input.application.id,
+        type: 'license.issued',
+        data: { license: licenseWebhookData(created), source: input.source ?? 'operator' },
+      });
+      return { license: created, deliveryIds: ids };
+    });
+    kickDeliveries(deliveryIds);
+    return { license: redactLicense(license), rawKey: raw };
+  },
+
+  /**
+   * Issue `count` licences to one holder in one go, each with its own key: a
+   * reseller's order, or a site licence handed out key by key. They share a
+   * `batchId`, so they can be listed, exported and revoked together.
+   *
+   * @example
+   * const { batchId, issued } = await licensesService.issueBatch({ application, endUser, kind: 'PERPETUAL', count: 25, label: 'Acme reseller' });
+   */
+  async issueBatch(input: IssueInput & { count: number; label?: string | undefined }): Promise<{ batchId: string; issued: IssueResult[] }> {
+    assertIssuable(input);
+    const batchId = `lb_${randomBytes(12).toString('base64url')}`;
+    const keys = Array.from({ length: input.count }, () => generateLicenseKey());
+    const rawByHash = new Map(keys.map((k) => [k.hash, k.raw]));
+    const { rows, deliveryIds } = await prisma.$transaction(async (tx) => issueBatchRows(tx, input, batchId, keys, rawByHash));
+    kickDeliveries(deliveryIds);
+    return { batchId, issued: rows.map((row) => ({ license: redactLicense(row), rawKey: rawByHash.get(row.keyHash)! })) };
+  },
+
+  /**
+   * Revoke every licence of a batch that is still active. Returns how many
+   * that was; a batch already revoked answers 0.
+   *
+   * @example
+   * await licensesService.revokeBatch(applicationId, 'lb_abc'); // { revoked: 25, total: 25 }
+   */
+  async revokeBatch(applicationId: string, batchId: string): Promise<{ revoked: number; total: number }> {
+    const total = await prisma.license.count({ where: { applicationId, batchId } });
+    if (total === 0) {
+      throw new RekeyError({
+        statusCode: 404,
+        code: 'LICENSE_BATCH_NOT_FOUND',
+        message: `No licence batch "${batchId}" in this application.`,
+        fix: 'List licenses and read `batchId` from one of the batch.',
+      });
+    }
+    const { count, deliveryIds } = await prisma.$transaction(async (tx) => {
+      const changed = await tx.license.updateMany({
+        where: { applicationId, batchId, revokedAt: null },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+      });
+      if (changed.count === 0) return { count: 0, deliveryIds: [] as string[] };
+      const ids = await enqueueEvent(tx, {
+        applicationId,
+        type: 'license.batch_revoked',
+        data: { batch: { id: batchId }, revoked: changed.count },
+      });
+      return { count: changed.count, deliveryIds: ids };
+    });
+    kickDeliveries(deliveryIds);
+    return { revoked: count, total };
+  },
+
+  /**
+   * Change when a licence ends or how many computers it covers, keeping its
+   * key. A new end date in the future brings an expired licence back.
+   * Lowering the computers below those in use removes nobody: it stops new
+   * ones until enough are removed.
+   *
+   * @example
+   * await licensesService.update(app.id, licence.id, { expiresAt: null, seatsAllowed: 5 });
+   */
+  async update(
+    applicationId: string,
+    licenseId: string,
+    change: { expiresAt?: Date | null | undefined; seatsAllowed?: number | undefined; updatesUntil?: Date | null | undefined },
+  ): Promise<PublicLicense> {
+    const license = await prisma.license.findUnique({ where: { id: licenseId } });
+    if (!license || license.applicationId !== applicationId) {
+      throw new RekeyError({
+        statusCode: 404,
+        code: 'LICENSE_NOT_FOUND',
+        message: `License "${licenseId}" not found in this application.`,
+        fix: 'List licenses to see what exists.',
+      });
+    }
+    if (license.revokedAt !== null || license.status === 'REVOKED') {
+      throw new RekeyError({
+        statusCode: 409,
+        code: 'LICENSE_REVOKED',
+        message: 'A revoked licence cannot be changed.',
+        fix: 'Issue a new licence for this customer with POST /api/v1/tenant/applications/:id/licenses.',
+      });
+    }
+    if (change.seatsAllowed !== undefined && license.kind !== 'SEATS') {
+      throw new RekeyError({
+        statusCode: 400,
+        code: 'LICENSE_SEATS_NOT_APPLICABLE',
+        message: `Only a SEATS licence has a number of computers of its own; this one is ${license.kind}.`,
+        fix: 'Leave `seatsAllowed` out. A PERPETUAL or TIMED licence follows the customer\'s `max_devices` entitlement.',
+      });
+    }
+    if (change.expiresAt === null && license.kind === 'TIMED') {
       throw new RekeyError({
         statusCode: 400,
         code: 'LICENSE_EXPIRES_AT_REQUIRED',
-        message: 'TIMED licenses must include `expiresAt`.',
-        fix: 'Pass an ISO-8601 future date, or use kind=PERPETUAL.',
+        message: 'A TIMED licence needs an end date.',
+        fix: 'Send `expiresAt` as a date, or issue a PERPETUAL licence instead.',
       });
     }
-    if (input.kind === 'SEATS' && (!input.seatsAllowed || input.seatsAllowed < 1)) {
-      throw new RekeyError({
-        statusCode: 400,
-        code: 'LICENSE_SEATS_REQUIRED',
-        message: 'SEATS licenses must include `seatsAllowed >= 1`.',
-        fix: 'Pass `seatsAllowed`, or use kind=PERPETUAL / TIMED.',
+    const expiresAt = change.expiresAt === undefined ? license.expiresAt : change.expiresAt;
+    const { updated, deliveryIds } = await prisma.$transaction(async (tx) => {
+      const row = await tx.license.update({
+        where: { id: license.id },
+        data: {
+          ...(change.expiresAt !== undefined && { expiresAt }),
+          ...(change.seatsAllowed !== undefined && { seatsAllowed: change.seatsAllowed }),
+          ...(change.updatesUntil !== undefined && { updatesUntil: change.updatesUntil }),
+          status: expiresAt !== null && expiresAt <= new Date() ? 'EXPIRED' : 'ACTIVE',
+        },
       });
-    }
-
-    const { raw, hash, prefix } = generateLicenseKey();
-    const license = await prisma.license.create({
-      data: {
-        applicationId: input.application.id,
-        endUserId: input.endUser.id,
-        kind: input.kind,
-        keyPrefix: prefix,
-        keyHash: hash,
-        ...(input.planId !== undefined && { planId: input.planId }),
-        ...(input.organizationId !== undefined && { organizationId: input.organizationId }),
-        ...(input.expiresAt !== undefined && { expiresAt: input.expiresAt }),
-        ...(input.seatsAllowed !== undefined && { seatsAllowed: input.seatsAllowed }),
-        ...(input.entitlementKey !== undefined && { entitlementKey: input.entitlementKey }),
-        ...(input.metadata !== undefined && { metadata: input.metadata as never }),
-      },
+      const ids = await enqueueEvent(tx, {
+        applicationId,
+        type: 'license.updated',
+        data: {
+          license: licenseWebhookData(row),
+          changed: [
+            ...(change.expiresAt !== undefined ? ['expiresAt'] : []),
+            ...(change.seatsAllowed !== undefined ? ['seatsAllowed'] : []),
+            ...(change.updatesUntil !== undefined ? ['updatesUntil'] : []),
+          ],
+        },
+      });
+      return { updated: row, deliveryIds: ids };
     });
-    return { license: redactLicense(license), rawKey: raw };
+    kickDeliveries(deliveryIds);
+    return redactLicense(updated);
   },
 
   /**
@@ -297,16 +605,29 @@ export const licensesService = {
       });
     }
     if (license.revokedAt) return redactLicense(license);
-    const updated = await db.license.update({
-      where: { id: license.id },
-      data: {
-        status: 'REVOKED',
-        revokedAt: new Date(),
-        ...(opts.refundedPaymentId !== undefined && {
-          metadata: { ...metadataObject(license.metadata), [REFUNDED_PAYMENT_KEY]: opts.refundedPaymentId } as Prisma.InputJsonObject,
-        }),
-      },
-    });
+    const write = async (tx: Prisma.TransactionClient): Promise<{ updated: License; deliveryIds: string[] }> => {
+      const updated = await tx.license.update({
+        where: { id: license.id },
+        data: {
+          status: 'REVOKED',
+          revokedAt: new Date(),
+          ...(opts.refundedPaymentId !== undefined && {
+            metadata: { ...metadataObject(license.metadata), [REFUNDED_PAYMENT_KEY]: opts.refundedPaymentId } as Prisma.InputJsonObject,
+          }),
+        },
+      });
+      const deliveryIds = await enqueueEvent(tx, {
+        applicationId,
+        type: 'license.revoked',
+        data: { license: licenseWebhookData(updated), reason: opts.refundedPaymentId !== undefined ? 'refund' : 'operator' },
+      });
+      return { updated, deliveryIds };
+    };
+    // Inside the caller's transaction the rows are not committed yet, so the
+    // poller sends them; on our own they go out at once.
+    if (opts.db) return redactLicense((await write(opts.db)).updated);
+    const { updated, deliveryIds } = await prisma.$transaction(write);
+    kickDeliveries(deliveryIds);
     return redactLicense(updated);
   },
 
@@ -356,19 +677,50 @@ export const licensesService = {
       });
     }
 
-    const { raw, hash, prefix } = generateLicenseKey();
-    // Reset the key (hash-only) + clear stale activations atomically so the
-    // returned raw key is the only valid one and seat counts start clean.
-    const updated = await prisma.$transaction(async (tx) => {
-      const cleared = await tx.licenseActivation.deleteMany({ where: { licenseId: license.id } });
-      const row = await tx.license.update({
-        where: { id: license.id },
-        data: { keyPrefix: prefix, keyHash: hash },
-      });
-      return { row, activationsReset: cleared.count };
-    });
+    return replaceKey(license);
+  },
 
-    return { license: redactLicense(updated.row), rawKey: raw, activationsReset: updated.activationsReset };
+  /**
+   * Mint a fresh raw key for a licence its holder asked for from their own
+   * account, and return it ONCE. A licence a purchase provisioned is stored
+   * hash-only and its first key is shown to nobody, so this is how the buyer
+   * gets a key to type into the app; it is also how they replace a lost one.
+   * The caller has already decided the end-user may manage this licence.
+   *
+   * @example
+   * const { rawKey } = await licensesService.replaceKeyForHolder(license);
+   */
+  async replaceKeyForHolder(license: License): Promise<RotateKeyResult> {
+    if (license.status === 'REVOKED' || license.revokedAt !== null) {
+      throw new RekeyError({
+        statusCode: 409,
+        code: 'LICENSE_REVOKED',
+        message: 'This licence was revoked, so it cannot get a new key.',
+        fix: 'Buy the plan again, or ask the application\'s support for a new licence.',
+      });
+    }
+    return replaceKey(license);
+  },
+
+  /**
+   * The licence's current key, read back for its holder. Nothing changes: the
+   * key keeps working and every machine stays activated. Null when no copy
+   * was kept (a licence issued before copies existed, or one whose key was
+   * imported), and when the copy is not of the current key.
+   *
+   * @example
+   * const rawKey = await licensesService.currentKey(license); // 'rl_lic_…' or null
+   */
+  async currentKey(license: Pick<License, 'id' | 'keyHash'>): Promise<string | null> {
+    const copy = await prisma.licenseKeyCopy.findUnique({ where: { licenseId: license.id } });
+    if (!copy) return null;
+    let raw: unknown;
+    try {
+      raw = decryptJson(copy.ciphertext);
+    } catch {
+      return null;
+    }
+    return typeof raw === 'string' && hashLicenseKey(raw) === license.keyHash ? raw : null;
   },
 
   /**
@@ -379,15 +731,27 @@ export const licensesService = {
    * 404 to confuse it. Operators see the failure reason.
    */
   async verify(input: VerifyInput): Promise<VerifyResult> {
+    return (await this.verifyOnMachine(input)).result;
+  },
+
+  /**
+   * `verify`, plus whether an operator blocked this machine. A blocked machine
+   * keeps its seat and its `ok`, and is refused a licence file by the caller.
+   *
+   * @example
+   * const { result, deviceBlocked } = await licensesService.verifyOnMachine(input);
+   */
+  async verifyOnMachine(input: VerifyInput): Promise<{ result: VerifyResult; deviceBlocked: boolean }> {
+    const refused = (result: VerifyResult) => ({ result, deviceBlocked: false });
     const license = await prisma.license.findUnique({
       where: { keyHash: hashLicenseKey(input.rawKey) },
     });
-    if (!license) return { ok: false, reason: 'unknown' };
+    if (!license) return refused({ ok: false, reason: 'unknown' });
     if (license.applicationId !== input.applicationId) {
-      return { ok: false, reason: 'wrong_application' };
+      return refused({ ok: false, reason: 'wrong_application' });
     }
     if (license.status === 'REVOKED' || license.revokedAt !== null) {
-      return { ok: false, reason: 'revoked', license: redactLicense(license) };
+      return refused({ ok: false, reason: 'revoked', license: redactLicense(license) });
     }
     // A licence key is a credential of its own, used without a session, so the
     // holder's ban has to be checked here too or banned users keep activating
@@ -399,14 +763,38 @@ export const licensesService = {
         where: { id: license.endUserId },
         select: { bannedAt: true },
       });
-      if (holder?.bannedAt) return { ok: false, reason: 'suspended', license: redactLicense(license) };
+      if (holder?.bannedAt) return refused({ ok: false, reason: 'suspended', license: redactLicense(license) });
     }
     if (license.expiresAt !== null && license.expiresAt <= new Date()) {
       // Mark EXPIRED on the way through if not already.
       if (license.status !== 'EXPIRED') {
         await prisma.license.update({ where: { id: license.id }, data: { status: 'EXPIRED' } });
       }
-      return { ok: false, reason: 'expired', license: redactLicense(license) };
+      return refused({ ok: false, reason: 'expired', license: redactLicense(license) });
+    }
+
+    if (await subscriptionLapsed(license)) {
+      return refused({ ok: false, reason: 'expired', license: redactLicense(license) });
+    }
+
+    const reported = {
+      ...(input.label !== undefined && { label: input.label }),
+      ...reportedAppDetails(input),
+    };
+
+    // A machine that already holds its seat takes none, so the cap decides
+    // nothing for it and neither does the lock: one UPDATE confirms the seat
+    // is still held and records the visit. A release that commits first leaves
+    // no row to match, and the locked path below then decides as it always has.
+    const held = await prisma.licenseActivation.updateManyAndReturn({
+      where: { licenseId: license.id, machineFingerprint: input.machineFingerprint, releasedAt: null },
+      data: { lastSeenAt: new Date(), ...reported },
+      select: { deviceId: true },
+    });
+    const heldSeat = held[0];
+    if (heldSeat !== undefined) {
+      const machine = await machineOnLicence(license, input.machineFingerprint, heldSeat.deviceId !== null);
+      return { result: { ok: true, license: redactLicense(license) }, deviceBlocked: machine.blocked };
     }
 
     // The cap for this license. SEATS licenses carry their own; the other
@@ -472,47 +860,26 @@ export const licensesService = {
           applicationId: license.applicationId,
           licenseId: license.id,
           machineFingerprint: input.machineFingerprint,
-          ...(input.label !== undefined && { label: input.label }),
+          ...reported,
         },
         update: {
           lastSeenAt: new Date(),
           // Reactivate in place if this machine had released its seat.
           releasedAt: null,
-          ...(input.label !== undefined && { label: input.label }),
+          ...reported,
         },
       });
       return { kind: 'ok' as const };
     });
 
-    if (result.kind === 'ok') {
-      // Point the activation at the holder's Device row for the same
-      // fingerprint, when one exists, so the seat list and the device list
-      // agree about which machine is which. Outside the seat transaction
-      // because it is not part of the seat decision; a missing device is not
-      // a verification failure, and a retry after a failure here finds the
-      // seat already held and links again.
-      const device = await prisma.device.findUnique({
-        where: {
-          applicationId_endUserId_fingerprint: {
-            applicationId: license.applicationId,
-            endUserId: license.endUserId,
-            fingerprint: input.machineFingerprint,
-          },
-        },
-        select: { id: true },
-      });
-      if (device) {
-        await prisma.licenseActivation.updateMany({
-          where: { licenseId: license.id, machineFingerprint: input.machineFingerprint, deviceId: null },
-          data: { deviceId: device.id },
-        });
-      }
-    }
-
     if (result.kind === 'seats_exhausted') {
-      return { ok: false, reason: 'seats_exhausted', license: redactLicense(license) };
+      return refused({ ok: false, reason: 'seats_exhausted', license: redactLicense(license) });
     }
-    return { ok: true, license: redactLicense(license) };
+    // Outside the seat transaction because it is not part of the seat
+    // decision; a retry after a failure here finds the seat already held and
+    // links again.
+    const machine = await machineOnLicence(license, input.machineFingerprint, false);
+    return { result: { ok: true, license: redactLicense(license) }, deviceBlocked: machine.blocked };
   },
 
   /**

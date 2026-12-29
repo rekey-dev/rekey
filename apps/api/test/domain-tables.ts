@@ -40,6 +40,7 @@ export const DOMAIN_TABLES = [
   'lemon_squeezy_import_items',
   'lemon_squeezy_import_runs',
   'license_activations',
+  'license_trials',
   'licenses',
   'releases',
   'release_storage',
@@ -54,6 +55,7 @@ export const DOMAIN_TABLES = [
   // what a test starts with rather than something to be derived.
   'unapplied_payments',
   'checkout_sessions',
+  'guest_checkouts',
   'payments',
   'subscriptions',
   'plans',
@@ -108,6 +110,7 @@ export const DOMAIN_TABLES = [
  *   dependency-outage  the 5-minute per-(subsystem, tenant) suppression window
  *                      on outage security events.
  *   oauth/oidc         cached OIDC discovery documents, on a 24h TTL.
+ *   oauth/apple        Apple's signing keys, on a 1h TTL.
  *   operator-auth      operator session / membership / grant snapshots and
  *                      the application-to-workspace map, keyed on ids the
  *                      TRUNCATE removes.
@@ -124,6 +127,7 @@ const RESET_MODULES = [
   '../src/lib/request-log.js',
   '../src/lib/dependency-outage.js',
   '../src/modules/oauth/providers/oidc.js',
+  '../src/modules/oauth/providers/apple.js',
   '../src/lib/operator-auth-cache.js',
   '../src/modules/webhooks/endpoint-gate.js',
   '../src/modules/email/custom/send-caps.js',

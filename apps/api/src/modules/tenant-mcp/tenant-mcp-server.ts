@@ -13,6 +13,7 @@ import { isWorkspaceAdmin } from '../../lib/access-context.js';
 import { recordSecurityEvent } from '../../lib/security-events.js';
 import { RekeyError } from '../../lib/error.js';
 import { adminTierRequired } from './admin-tier.js';
+import { operatorSupportActionTools } from './operator-support-action-tools.js';
 import { effectiveToolScopes, operatorTools, type OperatorTool, type OperatorToolContext } from './operator-tools.js';
 import { operatorWriteTools } from './operator-write-tools.js';
 import { operatorOrganizationTools } from './operator-organization-tools.js';
@@ -56,6 +57,7 @@ export const allOperatorTools: readonly OperatorTool[] = [
   ...operatorWebhookReadTools,
   ...operatorMemberReadTools,
   ...operatorReleaseTools,
+  ...operatorSupportActionTools,
 ];
 
 /**
@@ -125,6 +127,15 @@ export const TOOL_SCOPES: Readonly<Record<string, Scope>> = {
   block_device: 'end-users:write',
   unblock_device: 'end-users:write',
   list_support_cases: 'end-users:read',
+  list_end_user_sessions: 'end-users:read',
+  revoke_end_user_sessions: 'end-users:write',
+  unlock_end_user: 'end-users:write',
+  list_license_activations: 'billing:read',
+  release_license_activation: 'billing:write',
+  list_webhook_endpoints: 'developer:read',
+  list_email_logs: 'developer:read',
+  retry_webhook_delivery: 'developer:write',
+  send_test_webhook_event: 'developer:write',
   close_support_case: 'end-users:write',
   list_organization_roles: 'organizations:read',
   create_organization_role: 'organizations:write',

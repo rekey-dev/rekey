@@ -36,14 +36,14 @@ export default async function AccountActivityPage({
     <section className="space-y-6">
       <div>
         <h2 className="text-lg font-semibold">My requests</h2>
-        <p className="text-sm text-neutral-600 dark:text-neutral-500 mt-1">
+        <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
           Your recent requests to the Rekey API, newest first. Most come from the panel itself as you
           move between pages. Recording is best-effort and keeps only your most recent requests.
         </p>
       </div>
 
       {requests.length === 0 ? (
-        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-8 text-center text-sm text-neutral-600 dark:text-neutral-500">
+        <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-8 text-center text-sm text-neutral-600 dark:text-neutral-400">
           No requests recorded yet.
         </div>
       ) : (

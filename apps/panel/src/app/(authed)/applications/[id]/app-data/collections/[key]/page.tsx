@@ -126,7 +126,7 @@ export default async function CollectionPage({
 function Snippet({ code }: { code: string }): React.JSX.Element {
   return (
     <div className="flex items-start gap-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 font-mono text-xs">
+      <pre tabIndex={0} className="min-w-0 flex-1 overflow-x-auto rounded-md border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 font-mono text-xs">
         {code}
       </pre>
       <CopyButton value={code} />

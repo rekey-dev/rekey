@@ -6,6 +6,7 @@ export { releasesSelfRoutes } from './releases.self.routes.js';
 export { tenantReleaseRoutes } from './releases.tenant.routes.js';
 export { tenantReleaseVersionRoutes } from './releases.versions.routes.js';
 export { tenantReleaseOverviewRoutes } from './releases.overview.routes.js';
+export { tenantReleaseStorageRoutes } from './releases.storage.routes.js';
 export { tenantReleaseStorageLimitRoutes } from './releases.storage-limit.routes.js';
 export { releasesService } from './releases.service.js';
 export { tenantReleaseSigningKeyRoutes } from './releases.signing-key.routes.js';

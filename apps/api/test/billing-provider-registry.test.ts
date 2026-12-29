@@ -160,7 +160,7 @@ describe('billing provider-module registry', () => {
     // Not a preference, PayPal Subscriptions v1 and Razorpay Subscriptions
     // have no per-checkout discount surface at all, so checkout refuses the
     // coupon there rather than billing full price. See the module descriptors.
-    expect(stripeModule.capabilities.discounts).toEqual({ oneTime: true, recurring: true });
+    expect(stripeModule.capabilities.discounts).toEqual({ oneTime: true, recurring: true, multiplePayments: true });
     expect(paypalModule.capabilities.discounts).toEqual({ oneTime: true, recurring: false });
     expect(razorpayModule.capabilities.discounts).toEqual({ oneTime: true, recurring: false });
   });
@@ -298,6 +298,8 @@ describe('discovery projection (P4)', () => {
           'checkout',
           // Tebex takes no Rekey coupon and has no embedded checkout, so it declares neither.
           ...(name === 'tebex' || name === 'dodo' ? [] : ['discounts']),
+          // A Buy button offers guest checkout only where the provider can do it.
+          ...(name === 'stripe' ? ['guestCheckout'] : []),
           'oneTime',
           'onlineVerify',
           'periodRotationEvents',

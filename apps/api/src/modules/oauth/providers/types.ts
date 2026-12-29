@@ -16,7 +16,7 @@
 export interface OAuthProviderConfig {
   /** Public client identifier from the provider's developer console. */
   clientId: string;
-  /** Confidential. Stored encrypted on Application.oauthCredentialsCiphertext. */
+  /** Confidential. Stored encrypted on Application.oauthCredentialsCiphertext. For `apple`, the .p8 private key. */
   clientSecret: string;
   /** Where the provider redirects after consent. Must match what's registered upstream. */
   redirectUri: string;
@@ -27,6 +27,10 @@ export interface OAuthProviderConfig {
    * to discover authorization + token endpoints.
    */
   issuerUrl?: string;
+  /** `apple` only: the developer team the key belongs to. */
+  teamId?: string;
+  /** `apple` only: which of the team's keys `clientSecret` is. */
+  keyId?: string;
 }
 
 export interface BuildAuthUrlInput {
@@ -36,13 +40,13 @@ export interface BuildAuthUrlInput {
   /** Optional scope override. Falls back to provider default. */
   scopes?: string[];
   /**
-   * PKCE verifier (RFC 7636). The provider derives the `code_challenge` from
-   * it and only sends one if the issuer advertises S256, see `oidc.ts`. The
-   * CALLER owns this value and must present the same one at exchange, so it
-   * has to survive the redirect; storing it against `state` is what the
-   * operator OAuth service does.
+   * PKCE S256 challenge (RFC 7636). The CALLER owns the verifier behind it and
+   * must present it at exchange, so the verifier has to survive the redirect;
+   * storing it against `state` is what the operator OAuth service does.
    */
-  codeVerifier?: string;
+  codeChallenge?: string;
+  /** Refuse to start, rather than carry on without PKCE, when the issuer does not support it. */
+  requirePkce?: boolean;
 }
 
 export interface ExchangeInput {
@@ -51,8 +55,7 @@ export interface ExchangeInput {
   code: string;
   /**
    * PKCE verifier, must be the same value whose challenge was sent on
-   * authorize. Was declared here long before anything sent one; `oidc.ts` now
-   * does, when the issuer advertises S256.
+   * authorize.
    */
   codeVerifier?: string;
 }

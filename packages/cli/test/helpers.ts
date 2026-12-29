@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const cliEntry = path.resolve(here, '..', 'dist', 'index.js');
@@ -65,7 +65,20 @@ export interface StubServer {
   ok: (key: string, data: unknown, status?: number) => void;
   /** Answer `key` with an error envelope. */
   error: (key: string, status: number, error: { code: string; message: string; fix?: string }) => void;
+  /** Answer `key` with `body` as it is, for a public route that has no envelope. */
+  bare: (key: string, status: number, body: unknown) => void;
   requests: RecordedRequest[];
+}
+
+/** An https address, and the environment under which the CLI reaches `stub` through it. */
+export const PUBLIC_URL = 'https://rekey.example.com';
+export function servedPublicly(stub: StubServer): Record<string, string> {
+  return {
+    REKEY_URL: PUBLIC_URL,
+    STUB_PUBLIC_URL: PUBLIC_URL,
+    STUB_URL: stub.url,
+    NODE_OPTIONS: `--import ${pathToFileURL(path.resolve(here, 'public-url-preload.mjs')).href}`,
+  };
 }
 
 /** A stub API. A request with no answer set gets a 404 `STUB_MISS`, so a wrong path fails the test. */
@@ -102,6 +115,7 @@ export function startStubServer(): Promise<StubServer> {
         },
         ok: (key, data, status = 200) => responses.set(key, { status, body: { success: true, data } }),
         error: (key, status, error) => responses.set(key, { status, body: { success: false, error } }),
+        bare: (key, status, body) => responses.set(key, { status, body }),
         requests,
       });
     });

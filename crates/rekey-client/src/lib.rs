@@ -1,8 +1,8 @@
 //! Offline-first licence client for apps that use Rekey.
 //!
 //! [`Rekey::check`] reads the cached, signed licence file and never touches
-//! the network. [`Rekey::activate`], [`Rekey::refresh`] and [`Rekey::release`]
-//! talk to the server. [`Rekey::check_for_update`] reads the signed release
+//! the network. [`Rekey::activate`], [`Rekey::start_trial`],
+//! [`Rekey::refresh`] and [`Rekey::release`] talk to the server. [`Rekey::check_for_update`] reads the signed release
 //! manifest, and [`Rekey::request_download`] with [`Rekey::download`] fetch an
 //! installer and check its size and SHA-512.
 //!
@@ -12,7 +12,7 @@
 //!
 //! let rekey = Rekey::new(Config {
 //!     api_url: "https://api.example.com".into(),
-//!     publishable_key: "pk_live_example".into(),
+//!     publishable_key: "rp_pub_example".into(),
 //!     application_id: "app_1".into(),
 //!     public_keys: vec![PublicKeySet {
 //!         kid: "2026-12".into(),
@@ -74,10 +74,10 @@ use storage::{Storage, StoredState};
 
 const CLOCK_ROLLBACK_TOLERANCE: Duration = Duration::from_secs(24 * 60 * 60);
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
-// shortcut: trials are recognised by policy name until the trial workstream
-// defines how a trial file is marked.
+// The policy the server signs into the file of a machine's free trial.
 const TRIAL_POLICY: &str = "trial";
 const DEVICE_BLOCKED: &str = "device_blocked";
+const MAX_LABEL_UTF16_UNITS: usize = 120;
 
 pub struct Config {
     pub api_url: String,
@@ -104,6 +104,7 @@ pub struct Rekey {
     server: Box<dyn LicenceServer>,
     storage: Storage,
     fingerprint: OnceLock<Result<String, Error>>,
+    app_version: OnceLock<String>,
 }
 
 impl Rekey {
@@ -119,7 +120,33 @@ impl Rekey {
             server,
             storage,
             fingerprint: OnceLock::new(),
+            app_version: OnceLock::new(),
         }
+    }
+
+    /// Names the version of your app, which [`Rekey::activate`] and
+    /// [`Rekey::refresh`] then report with the operating system, so you can see
+    /// in the panel which versions are in use. The first version given is kept;
+    /// [`Rekey::check_for_update`] gives its `installed_version` when none was.
+    ///
+    /// # Example
+    /// ```no_run
+    /// # use rekey_client::{Config, Rekey};
+    /// # fn example(config: Config) -> Rekey {
+    /// Rekey::new(config).with_app_version(env!("CARGO_PKG_VERSION"))
+    /// # }
+    /// ```
+    pub fn with_app_version(self, version: &str) -> Self {
+        self.remember_app_version(version);
+        self
+    }
+
+    pub(crate) fn remember_app_version(&self, version: &str) {
+        let _ = self.app_version.set(version.to_string());
+    }
+
+    fn app_version(&self) -> Option<&str> {
+        self.app_version.get().map(String::as_str)
     }
 
     /// This machine's fingerprint for the configured application.
@@ -136,9 +163,36 @@ impl Rekey {
 
     /// Exchanges a credential for a licence file bound to this machine and stores it.
     pub fn activate(&self, credential: Credential) -> Result<State, Error> {
+        self.activate_machine(credential, None)
+    }
+
+    /// Like [`Rekey::activate`], and names this computer in the seller's
+    /// licence panel. The label is trimmed and cut to the 120 characters the
+    /// server accepts; an empty one is not sent.
+    ///
+    /// # Example
+    /// ```no_run
+    /// # use rekey_client::{Credential, Error, Rekey};
+    /// # fn example(rekey: &Rekey) -> Result<(), Error> {
+    /// rekey.activate_with_label(Credential::Key("XXXX-XXXX-XXXX".into()), "Front desk PC")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn activate_with_label(&self, credential: Credential, label: &str) -> Result<State, Error> {
+        self.activate_machine(credential, sendable_label(label))
+    }
+
+    fn activate_machine(
+        &self,
+        credential: Credential,
+        label: Option<&str>,
+    ) -> Result<State, Error> {
         let Credential::Key(key) = credential;
-        match self.server.issue(&key, &self.fingerprint()?)? {
-            Some(file) => self.store(&file, key),
+        let issued = self
+            .server
+            .issue(&key, &self.fingerprint()?, label, self.app_version())?;
+        match issued {
+            Some(file) => self.store(&file, Some(key)),
             // The seat is taken, so keep the key: refresh() and release() need it.
             None => {
                 self.storage.clear_licence()?;
@@ -151,11 +205,44 @@ impl Rekey {
         }
     }
 
+    /// Starts the free trial a licence plan offers on this machine, with no
+    /// account and no key, and stores its file. From then on
+    /// [`Rekey::check`] answers [`State::Trial`] offline until the trial ends,
+    /// and [`Error::LeaseExpired`] after it. Calling it again gives back the
+    /// same trial with the same end.
+    ///
+    /// With a key already stored it asks the server for nothing and returns
+    /// what [`Rekey::check`] does. Once the trial is used up it fails with
+    /// [`Error::Server`], whose `code` is `LICENSE_TRIAL_ENDED`.
+    ///
+    /// # Example
+    /// ```no_run
+    /// # use rekey_client::{Error, Rekey, State};
+    /// # fn example(rekey: &Rekey) -> Result<(), Error> {
+    /// match rekey.start_trial("pro") {
+    ///     Ok(State::Trial { days_left, .. }) => println!("{days_left} days left"),
+    ///     Err(Error::Server { code, .. }) if code == "LICENSE_TRIAL_ENDED" => println!("buy it"),
+    ///     other => println!("{other:?}"),
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn start_trial(&self, plan_slug: &str) -> Result<State, Error> {
+        if self.storage.read_state()?.licence_key.is_some() {
+            return self.check();
+        }
+        let file = self.server.start_trial(plan_slug, &self.fingerprint()?)?;
+        self.store(&file, None)
+    }
+
     /// Fetches a fresh licence file. A revoked licence loses its file here.
     pub fn refresh(&self) -> Result<State, Error> {
         let key = self.stored_key()?;
-        match self.server.refresh(&key, &self.fingerprint()?) {
-            Ok(file) => self.store(&file, key),
+        let refreshed = self
+            .server
+            .refresh(&key, &self.fingerprint()?, self.app_version());
+        match refreshed {
+            Ok(file) => self.store(&file, Some(key)),
             // The seat is still held, so the key stays for a refresh after an unblock.
             Err(Error::Rejected { reason }) if reason == DEVICE_BLOCKED => {
                 self.storage.clear_licence()?;
@@ -212,7 +299,7 @@ impl Rekey {
 
     // The last-seen time restarts from the server's issue time, so an online
     // check is what clears a clock that once ran ahead.
-    fn store(&self, file: &str, key: String) -> Result<State, Error> {
+    fn store(&self, file: &str, licence_key: Option<String>) -> Result<State, Error> {
         let licence = verify_licence_file(
             file,
             &self.config.public_keys,
@@ -221,7 +308,7 @@ impl Rekey {
         )?;
         self.storage.write_licence(file)?;
         self.storage.write_state(&StoredState {
-            licence_key: Some(key),
+            licence_key,
             last_seen_secs: unix_secs(licence.issued_at),
         })?;
         self.check()
@@ -252,6 +339,20 @@ fn state_at(licence: Licence, now: SystemTime) -> Result<State, Error> {
         return Ok(State::Grace { licence, until });
     }
     Err(Error::LeaseExpired)
+}
+
+// The server counts UTF-16 units, as JavaScript's `length` does, so an emoji is two.
+fn sendable_label(label: &str) -> Option<&str> {
+    let label = label.trim();
+    let mut units = 0;
+    let end = label
+        .char_indices()
+        .find(|(_, c)| {
+            units += c.len_utf16();
+            units > MAX_LABEL_UTF16_UNITS
+        })
+        .map_or(label.len(), |(at, _)| at);
+    Some(&label[..end]).filter(|label| !label.is_empty())
 }
 
 fn unix_secs(time: SystemTime) -> u64 {

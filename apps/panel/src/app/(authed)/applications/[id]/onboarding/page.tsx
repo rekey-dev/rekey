@@ -123,7 +123,7 @@ export default async function OnboardingPage({
               </div>
               <CopyButton value={s.code} label="Copy" />
             </div>
-            <pre className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-xs">
+            <pre tabIndex={0} className="overflow-x-auto rounded-md bg-[var(--color-surface-muted)] p-3 text-xs">
               <code>{s.code}</code>
             </pre>
           </Card>

@@ -27,16 +27,17 @@ import {
   authServerMetadata,
   openidConfiguration,
   protectedResourceMetadata,
-  grantScopes,
+  resolveGrant,
+  type ResolvedGrant,
   registrationOpen,
   mcpOAuthService,
   mcpIssuer,
   OAuthError,
   MCP_SCOPE,
   consentOrganizationChoices,
+  deviceAuthorizationEnabled,
+  DEVICE_CODE_GRANT,
 } from './oauth.service.js';
-import { organizationsService } from '../organizations/organizations.service.js';
-import { AuthConfigSchema } from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { unanchoredTokenEnded } from '../../lib/session-stamp.js';
 import { sessionBasis } from '../../lib/session-basis.js';
@@ -56,8 +57,7 @@ function sessionEndedSinceAdmitted(): RekeyError {
   });
 }
 import { hasScope } from './oidc.service.js';
-import { authRateLimit } from '../../lib/rate-limit.js';
-import { authService } from '../auth/auth.service.js';
+import { authRateLimit, oauthTokenRateLimit } from '../../lib/rate-limit.js';
 import { apiKeysService } from '../api-keys/api-keys.service.js';
 import { randomBytes } from 'node:crypto';
 import { RekeyError } from '../../lib/error.js';
@@ -79,6 +79,18 @@ import {
   type AuthorizationRequest,
 } from './authorization-requests.js';
 import {
+  authorizePageCsp,
+  esc,
+  grantedItems,
+  organizationFieldset,
+  pageBranding,
+  pageStyle,
+} from './consent-page.js';
+import { handoffOrganization } from './handoff-organization.js';
+import { signInForConsent } from './consent-sign-in.js';
+import { deviceRoutes } from './device.routes.js';
+import { redeemDeviceCode } from './device-authorization.js';
+import {
   PortalGrantBody,
   PortalGrantBodySchema,
   authorizationNeedsDeviceSession,
@@ -88,6 +100,16 @@ import {
 } from './portal-authorize.js';
 
 const SlugParam = z.object({ slug: z.string().min(1).max(40) });
+
+/** Room for every scope a listed MCP server may declare, plus the identity ones. */
+const SCOPE_PARAM_MAX = 1024;
+
+const RESOURCE_PARAM_DESCRIPTION =
+  'The `resource` the client sent (RFC 8707): the hosted MCP endpoint, or an MCP server of your own ' +
+  'listed for this Application. Pass it on unchanged. Omitted: the hosted account tools.';
+
+/** RFC 8707. A repeated parameter arrives as an array and is refused as `invalid_target`, not as a malformed request. */
+const ResourceParam = z.union([z.string(), z.array(z.string())]).optional();
 
 /**
  * Body of the app-authorised session handoff. Mirrors the fields
@@ -101,9 +123,10 @@ const GrantBody = z.object({
   redirect_uri: z.string().min(1),
   code_challenge: z.string().min(1).max(256),
   code_challenge_method: z.string(),
-  scope: z.string().max(256).optional(),
+  scope: z.string().max(SCOPE_PARAM_MAX).optional(),
+  resource: ResourceParam,
   nonce: z.string().max(256).optional(),
-  // The organization an `mcp:account` grant acts for. Omitted or `null`:
+  // The organization an MCP grant acts for. Omitted or `null`:
   // personal, whatever the session's active organization. Binding one is
   // always an explicit choice.
   organization_id: z.string().min(1).max(64).nullable().optional(),
@@ -158,6 +181,7 @@ const OpenIdConfiguration: JsonSchema = {
     userinfo_endpoint: { type: 'string', format: 'uri' },
     jwks_uri: { type: 'string', format: 'uri' },
     registration_endpoint: { type: 'string', format: 'uri' },
+    device_authorization_endpoint: { type: 'string', format: 'uri' },
     introspection_endpoint: { type: 'string', format: 'uri' },
     scopes_supported: { type: 'array', items: { type: 'string' } },
     response_types_supported: { type: 'array', items: { type: 'string' } },
@@ -172,6 +196,7 @@ const OpenIdConfiguration: JsonSchema = {
     request_parameter_supported: { type: 'boolean' },
     request_uri_parameter_supported: { type: 'boolean' },
     require_request_uri_registration: { type: 'boolean' },
+    resource_indicators_supported: { type: 'boolean' },
   },
   required: ['issuer', 'authorization_endpoint', 'token_endpoint', 'userinfo_endpoint', 'jwks_uri'],
 };
@@ -209,8 +234,7 @@ const TokenResponse: JsonSchema = {
     id_token: {
       type: 'string',
       description:
-        'Present only when `openid` was granted, and only on the authorization_code grant, ' +
-        'never on a refresh.',
+        'Present only when `openid` was granted, and never on a refresh.',
     },
   },
   required: ['access_token', 'token_type', 'expires_in', 'refresh_token', 'scope'],
@@ -289,13 +313,6 @@ const McpJsonRpcResponse: JsonSchema = {
   oneOf: [{ oneOf: [JsonRpcSuccess, JsonRpcFailure] }, { type: 'array', items: { oneOf: [JsonRpcSuccess, JsonRpcFailure] } }],
 };
 
-/** HTML-escape untrusted values interpolated into the consent page. */
-function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (c) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  );
-}
-
 interface AuthorizeParams {
   response_type: string;
   client_id: string;
@@ -303,23 +320,10 @@ interface AuthorizeParams {
   code_challenge: string;
   code_challenge_method: string;
   scope?: string | undefined;
+  resource?: string | string[] | undefined;
   state?: string | undefined;
   nonce?: string | undefined;
 }
-
-/**
- * What each grantable scope actually gives the client, for the consent screen.
- * A consent page that doesn't say what is being consented to isn't consent,
- * and with OIDC the same form now covers "read my account through an AI tool"
- * and "let this site sign me in", which are not the same decision.
- */
-const SCOPE_DESCRIPTIONS: Record<string, string> = {
-  openid: 'Know which account is yours',
-  profile: 'See your name and profile picture',
-  email: 'See your email address',
-  'mcp:account':
-    'Read your account details, subscription, credits, devices and licences. It can read them but not change them.',
-};
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -344,26 +348,6 @@ function consentDestination(redirectUri: string): { destination: string; isLocal
 }
 
 /** Minimal server-rendered login + consent page for the authorization endpoint. */
-/**
- * The sign-in page needs a Content-Security-Policy of its own.
- *
- * The deployment-wide policy is `form-action 'self'`, and browsers enforce
- * `form-action` ACROSS THE REDIRECT that follows a submission. This page is
- * served by the API and its whole purpose is to redirect to the relying
- * party's `redirect_uri` on another origin, so the browser silently refused
- * the navigation. The server issued a correct 302 and nothing happened: no
- * error page, no console message except a CSP violation, and every headless
- * test passed because curl does not enforce CSP.
- *
- * `script-src 'self'` blocked the inline script that acknowledges a click, and
- * `img-src 'self' data:` blocked the Application's own logo, which is a remote
- * https URL. One header, three symptoms.
- *
- * The redirect origin is NOT taken from user input: `redirect_uri` has already
- * been matched against the client's registered allowlist by the time this runs,
- * so widening `form-action` to it grants nothing the flow did not already
- * permit. The nonce is per-response.
- */
 /**
  * Where an Application wants the sign-in half of its own OIDC authorize flow to
  * happen, if it has said.
@@ -390,27 +374,6 @@ function hostedAuthorizeTarget(application: { authConfig: unknown }, slug: strin
   return url;
 }
 
-function authorizePageCsp(redirectUri: string, nonce: string): string {
-  let formAction = "'self'";
-  try {
-    formAction = `'self' ${new URL(redirectUri).origin}`;
-  } catch {
-    // Unparseable never reaches here, the route rejects it earlier, but a
-    // policy that is too narrow is safer than one built from a bad value.
-  }
-  return [
-    "default-src 'self'",
-    "base-uri 'self'",
-    `form-action ${formAction}`,
-    "frame-ancestors 'none'",
-    // The Application's logo is an operator-configured remote image.
-    "img-src 'self' data: https:",
-    `script-src 'self' 'nonce-${nonce}'`,
-    "style-src 'self' 'unsafe-inline'",
-    "object-src 'none'",
-  ].join('; ');
-}
-
 function renderAuthorizePage(opts: {
   actionUrl: string;
   appName: string;
@@ -424,8 +387,8 @@ function renderAuthorizePage(opts: {
    */
   appUrl?: string | null;
   params: AuthorizeParams;
-  /** The scopes that WILL be granted, already filtered by `grantScopes`. */
-  grantedScopes: string[];
+  /** What WILL be granted, already filtered by `resolveGrant`. */
+  grant: ResolvedGrant;
   error?: string;
   mfa?: boolean;
   /**
@@ -463,56 +426,23 @@ function renderAuthorizePage(opts: {
     options: Array<{ id: string; name: string; role: string }>;
   };
 }): string {
-  const hidden = (['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'scope', 'state', 'nonce'] as const)
+  const hidden = (['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'scope', 'resource', 'state', 'nonce'] as const)
     .map((k) => {
       const v = opts.params[k];
       return v === undefined ? '' : `<input type="hidden" name="${k}" value="${esc(String(v))}">`;
     })
     .join('\n      ');
-  // Unknown scopes can't reach here (grantScopes drops them), but fall back to
-  // the raw scope name rather than silently listing nothing if one ever does.
-  const grants = opts.grantedScopes
-    .map((s) => `<li>${esc(SCOPE_DESCRIPTIONS[s] ?? s)}</li>`)
-    .join('');
-  // `logoUrl` is operator-authored and ends up in an <img src>. Only http(s)
-  // survives, a `javascript:` or `data:` URL here would be script execution on
-  // the sign-in page, which is the worst place in the product for it.
-  const logo = (() => {
-    const raw = opts.branding?.logoUrl;
-    if (!raw) return '';
-    try {
-      const u = new URL(raw);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-      return `<img class="logo" src="${esc(u.href)}" alt="">`;
-    } catch {
-      return '';
-    }
-  })();
-  // Same reasoning for the colour: it lands inside a stylesheet, so anything
-  // that is not a plain hex value is dropped rather than interpolated.
-  const accent = /^#[0-9a-fA-F]{3,8}$/.test(opts.branding?.primaryColor ?? '')
-    ? opts.branding!.primaryColor!
-    : '#0d9488';
-  const shown = opts.branding?.displayName?.trim() || opts.appName;
+  const { resource } = opts.grant;
+  const grants = grantedItems(opts.grant);
+  const { logo, accent, shown } = pageBranding(opts.appName, opts.branding);
   const choice = opts.organizationChoice;
   const reset =
     opts.appUrl && !choice
       ? `<p class="muted"><a href="${esc(opts.appUrl.replace(/\/+$/, ''))}/forgot-password">Forgot your password?</a></p>`
       : '';
-  // Personal is preselected: it is what every connection acted for before
-  // organizations could be chosen, and the choice that reaches the least.
   const fields = choice
     ? `<input type="hidden" name="consent_token" value="${esc(choice.consentToken)}">
-      <fieldset class="orgs">
-        <legend>Act for</legend>
-        <label class="opt"><input type="radio" name="organization" value="personal" checked> Your personal account</label>
-        ${choice.options
-          .map(
-            (o) =>
-              `<label class="opt"><input type="radio" name="organization" value="${esc(o.id)}"> ${esc(o.name)} <span class="role">${esc(o.role)}</span></label>`,
-          )
-          .join('')}
-      </fieldset>`
+      ${organizationFieldset(choice.options)}`
     : `<label for="email">Email</label>
       <input id="email" type="email" name="email" required autocomplete="username" autofocus value="${esc(opts.email ?? '')}">
       <label for="password">Password</label>
@@ -521,9 +451,13 @@ function renderAuthorizePage(opts: {
   const client = opts.clientName ? esc(opts.clientName) : 'An app';
   const clientInSentence = opts.clientName ? esc(opts.clientName) : 'the app';
   const heading = choice ? `Choose an account for ${client}` : `Sign in to ${esc(shown)}`;
+  const target = resource && `${esc(resource.name)} (<strong>${esc(new URL(resource.uri).host)}</strong>)`;
+  const choosing = `You are signed in to ${esc(shown)}. Choose whether ${clientInSentence}`;
   const who = choice
-    ? `You are signed in to ${esc(shown)}. Choose whether ${clientInSentence} acts for you personally or for one of your organizations. It sees that account's subscription, credits and licences.`
-    : `${client} wants to use your ${esc(shown)} account. Sign in with the account you use on ${esc(shown)} itself. An administrator login will not work here. Nothing is shared unless you choose Allow.`;
+    ? target
+      ? `${choosing} uses ${target} for you personally or for one of your organizations.`
+      : `${choosing} acts for you personally or for one of your organizations. It sees that account's subscription, credits and licences.`
+    : `${client} wants to use ${target ? `${target} as you` : `your ${esc(shown)} account`}. Sign in with the account you use on ${esc(shown)} itself. An administrator login will not work here. Nothing is shared unless you choose Allow.`;
   const dest = consentDestination(opts.params.redirect_uri);
   const asking = `<p class="who">${
     opts.clientName
@@ -535,44 +469,7 @@ function renderAuthorizePage(opts: {
     <p class="who">If you did not just start this from an app you trust, choose Deny.</p>`;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in to ${esc(shown)}</title>
-<style>
-:root{color-scheme:light dark}
-*{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:#fafaf9;color:#1c1917}
-@media(prefers-color-scheme:dark){body{background:#0c0a09;color:#fafaf9}}
-.card{width:100%;max-width:24rem;background:#fff;border:1px solid #e7e5e4;border-radius:.75rem;padding:1.75rem}
-@media(prefers-color-scheme:dark){.card{background:#1c1917;border-color:#292524}}
-h1{font-size:1.125rem;line-height:1.4;margin:0 0 .25rem}
-.logo{max-height:2rem;max-width:9rem;display:block;margin:0 0 1rem}
-.who{font-size:.8125rem;color:#78716c;margin:0 0 1.25rem}
-.dest{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.875rem;word-break:break-all;margin:-.75rem 0 1.25rem}
-.grants{margin:0 0 1.25rem;padding:.75rem .875rem;border-radius:.5rem;background:#f5f5f4;font-size:.8125rem;color:#57534e}
-@media(prefers-color-scheme:dark){.grants{background:#292524;color:#a8a29e}.who{color:#a8a29e}}
-.grants p{margin:0 0 .375rem;font-weight:500}
-.grants ul{margin:0;padding-left:1.125rem}
-.grants li{margin:.125rem 0}
-label{display:block;margin:.875rem 0 .3125rem;font-size:.8125rem;font-weight:500}
-input{width:100%;padding:.5rem .625rem;border:1px solid #d6d3d1;border-radius:.375rem;font-size:.9375rem;background:transparent;color:inherit}
-@media(prefers-color-scheme:dark){input{border-color:#44403c}}
-input:focus{outline:2px solid ${accent};outline-offset:-1px;border-color:transparent}
-.row{display:flex;gap:.5rem;margin-top:1.25rem}
-button{flex:1;padding:.5625rem 1rem;border-radius:.375rem;border:0;cursor:pointer;font-size:.875rem;font-weight:500}
-.allow{background:${accent};color:#fff}
-.allow:hover{filter:brightness(.92)}
-.deny{background:transparent;border:1px solid #d6d3d1;color:inherit}
-@media(prefers-color-scheme:dark){.deny{border-color:#44403c}}
-.err{margin:.75rem 0 0;padding:.5rem .625rem;border-radius:.375rem;background:#fef2f2;color:#b91c1c;font-size:.8125rem}
-@media(prefers-color-scheme:dark){.err{background:#450a0a;color:#fca5a5}}
-.muted{font-size:.75rem;color:#78716c;margin:1rem 0 0;text-align:center}
-@media(prefers-color-scheme:dark){.muted{color:#a8a29e}}
-.muted a{color:inherit}
-.orgs{border:0;margin:0;padding:0}
-.orgs legend{font-size:.8125rem;font-weight:500;margin:0 0 .375rem;padding:0}
-.opt{display:flex;align-items:center;gap:.5rem;margin:.25rem 0;padding:.5rem .625rem;border:1px solid #d6d3d1;border-radius:.375rem;font-weight:400;font-size:.875rem;cursor:pointer}
-@media(prefers-color-scheme:dark){.opt{border-color:#44403c}}
-.opt input{width:auto;margin:0}
-.role{margin-left:auto;font-size:.75rem;color:#78716c}
-</style>
+${pageStyle(accent)}
 </head><body>
   <main class="card">
     ${logo}
@@ -588,6 +485,8 @@ button{flex:1;padding:.5625rem 1rem;border-radius:.375rem;border:0;cursor:pointe
       <p>If you allow it, ${opts.clientName ? client : 'it'} can:</p>
       <ul>${grants}</ul>
     </div>
+    ${resource?.description ? `<p class="who">${esc(resource.name)}: ${esc(resource.description)}</p>` : ''}
+    ${resource ? `<p class="who">What ${esc(resource.name)} can do is decided by ${esc(shown)}.</p>` : ''}
     <p class="who">Deny sends you back to ${clientInSentence} with nothing shared.</p>
     ${opts.error ? `<p class="err">${esc(opts.error)}</p>` : ''}
     <form method="post" action="${esc(opts.actionUrl)}">
@@ -639,7 +538,8 @@ const AuthorizeQuery = z.object({
   redirect_uri: z.string().min(1),
   code_challenge: z.string().min(1).max(256),
   code_challenge_method: z.string(),
-  scope: z.string().max(256).optional(),
+  scope: z.string().max(SCOPE_PARAM_MAX).optional(),
+  resource: ResourceParam,
   state: z.string().max(512).optional(),
   // OIDC Core §3.1.2.1. Opaque to us, stored with the code and replayed into
   // the ID Token, where the relying party matches it against its own session.
@@ -716,40 +616,6 @@ async function identifyIntrospectionKey(req: FastifyRequest): Promise<void> {
 }
 
 /**
- * The organization a session handoff binds its MCP grant to. Only an explicit
- * `organization_id` binds one, checked out loud (the same 403s the organization
- * routes give). Omitted or `null` is personal, as every handoff was before the
- * binding existed: the session's active organization is NOT inherited, so an
- * integration written before this cannot silently start acting for a team.
- */
-async function handoffOrganization(args: {
-  application: { id: string; authConfig: unknown };
-  endUserId: string;
-  granted: string;
-  requested: string | null | undefined;
-}): Promise<string | null> {
-  if (args.requested === null || args.requested === undefined) return null;
-  const bindable =
-    hasScope(args.granted, MCP_SCOPE) &&
-    AuthConfigSchema.parse(args.application.authConfig).organizationsEnabled;
-  if (!bindable) {
-    throw new RekeyError({
-      statusCode: 400,
-      code: 'INVALID_GRANT_REQUEST',
-      message:
-        'organization_id applies only to a grant that includes mcp:account, on an Application with organizations enabled.',
-      fix: 'Omit organization_id, or request the mcp:account scope on an Application with authConfig.organizationsEnabled.',
-    });
-  }
-  await organizationsService.requireMembership({
-    application: args.application,
-    actorEndUserId: args.endUserId,
-    organizationId: args.requested,
-  });
-  return args.requested;
-}
-
-/**
  * Everything `POST /oauth/authorize/grant` checks before it mints a code, and
  * everything `POST /oauth/authorize/preview` checks before it describes the
  * request. The two lists must be the same one: a preview that passed a request
@@ -767,7 +633,7 @@ async function checkedHandoffRequest(req: FastifyRequest): Promise<{
   body: z.infer<typeof GrantBody>;
   client: { id: string; redirectUris: string[]; clientName: string | null };
   redirectUri: string;
-  granted: string;
+  grant: ResolvedGrant;
   /** Set when the hosted portal is answering a request `/authorize` stored. */
   pending: { id: string; request: AuthorizationRequest } | null;
 }> {
@@ -813,6 +679,7 @@ async function checkedHandoffRequest(req: FastifyRequest): Promise<{
       code_challenge: request.codeChallenge,
       code_challenge_method: 'S256',
       scope: request.scope,
+      resource: request.resource,
       nonce: request.nonce,
       organization_id: portalBody.organization_id,
     };
@@ -830,10 +697,10 @@ async function checkedHandoffRequest(req: FastifyRequest): Promise<{
       fix: 'Register the client and its exact redirect URI at POST /oauth/register.',
     });
   }
-  // Security invariant: a portal session holds no device slot, so letting it
+  // Security invariant: a portal or website session holds no device slot, so letting it
   // approve a client would mint tokens that carry no device on an
   // Application that binds every sign-in to one.
-  if (req.portalSession) throw authorizationNeedsDeviceSession(client.clientName);
+  if (req.slotlessSession) throw authorizationNeedsDeviceSession(client.clientName);
   // From here on the redirect URI is proven registered for this client, so
   // a refusal may go back to it as an RFC 6749 §4.1.2.1 error. `details`
   // says so, and names the URI, so the hosted page never has to decide for
@@ -854,19 +721,27 @@ async function checkedHandoffRequest(req: FastifyRequest): Promise<{
       'Send base64url(sha256(code_verifier)) as `code_challenge` with method S256.',
     );
   }
-  const granted = grantScopes(application, body.scope);
-  if (granted === '') {
+  const grant = resolveGrant(application, body);
+  if ('error' in grant) {
+    if (grant.error === 'invalid_target') {
+      throw refuse(
+        'invalid_target',
+        'The requested resource is not an MCP server this Application accepts.',
+        'Pass the `resource` the client sent, unchanged. To accept a server of your own, add its URL under Panel → your product → Developers → MCP → Your own MCP servers.',
+      );
+    }
     throw refuse(
       'invalid_scope',
       'None of the requested scopes can be granted by this Application.',
       'Request scopes this Application supports (e.g. `openid email`).',
     );
   }
-  return { application, endUser, body, client, redirectUri, granted, pending };
+  return { application, endUser, body, client, redirectUri, grant, pending };
 }
 
 export async function mcpRoutes(app: FastifyInstance): Promise<void> {
   await portalAuthorizeDenyRoute(app);
+  await deviceRoutes(app);
 
   // RFC 9728, protected-resource metadata. The 401 from the MCP endpoint
   // (`POST /:slug`, further down this file) points clients here.
@@ -1000,7 +875,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         });
       }
       const body = RegisterBody.parse(req.body);
-      const result = await mcpOAuthService.registerClient(application.id, {
+      const result = await mcpOAuthService.registerClient(application, {
         redirectUris: body.redirect_uris,
         ...(body.client_name !== undefined && { clientName: body.client_name }),
       });
@@ -1026,7 +901,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           302: {
             description:
               'The authorization request could not be satisfied (unsupported `response_type`, ' +
-              '`code_challenge_method` other than S256, `invalid_scope`, or an unsupported ' +
+              '`code_challenge_method` other than S256, `invalid_scope`, `invalid_target` for a ' +
+              '`resource` that is neither the hosted MCP endpoint nor a listed MCP server, or an unsupported ' +
               '`prompt`/`request`/`request_uri`), redirect to the client `redirect_uri` with ' +
               '`error` (+ `state`). Otherwise, for an Application whose own page or hosted ' +
               'portal asks the user, a redirect there: `hostedAuthorizeUrl` with the request ' +
@@ -1067,8 +943,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       // Resolve the grant BEFORE asking for credentials: a request whose scopes
       // this Application cannot grant must fail as a protocol error, not as a
       // login form that hands back a token covering something else.
-      const granted = grantScopes(application, q.data.scope);
-      if (granted === '') return redirectError('invalid_scope');
+      const grant = resolveGrant(application, q.data);
+      if ('error' in grant) return redirectError(grant.error);
 
       // Hand the sign-in half to the Application's own page when it has one.
       // Deliberately AFTER the client, redirect_uri and scope checks above: a
@@ -1094,6 +970,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           redirectUri: q.data.redirect_uri,
           codeChallenge: q.data.code_challenge,
           scope: q.data.scope,
+          resource: grant.resource?.uri,
           state: q.data.state,
           nonce: q.data.nonce,
         });
@@ -1117,7 +994,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             | null,
           clientName: client.clientName ?? null,
           params: q.data,
-          grantedScopes: granted.split(' '),
+          grant,
         }),
       );
     },
@@ -1145,7 +1022,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           302: {
             description:
               'Success, redirect to the client `redirect_uri` with `code` (+ `state`). Also ' +
-              'used for the unsupported-request / `invalid_scope` / `access_denied` (consent ' +
+              'used for the unsupported-request / `invalid_scope` / `invalid_target` / `access_denied` (consent ' +
               'was NOT "allow") cases, which redirect with `error` (+ `state`) instead.',
           },
           400: raw(
@@ -1187,8 +1064,9 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       // and a form can be replayed with them edited.
       const unsupported = unsupportedRequestError(params);
       if (unsupported) return redirectWith({ error: unsupported });
-      const granted = grantScopes(application, params.scope);
-      if (granted === '') return redirectWith({ error: 'invalid_scope' });
+      const grant = resolveGrant(application, params);
+      if ('error' in grant) return redirectWith({ error: grant.error });
+      const resource = grant.resource?.uri ?? null;
       if (body.consent !== 'allow') return redirectWith({ error: 'access_denied' });
 
       const email = typeof body.email === 'string' ? body.email : '';
@@ -1206,7 +1084,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             appName: application.name,
             clientName: client.clientName ?? null,
             params,
-            grantedScopes: granted.split(' '),
+            grant,
             error,
             mfa,
             email,
@@ -1229,7 +1107,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
               appName: application.name,
               clientName: client.clientName ?? null,
               params,
-              grantedScopes: granted.split(' '),
+              grant,
               organizationChoice: { consentToken, options },
               ...(error !== undefined && { error }),
             }),
@@ -1253,7 +1131,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           consent.cid === client.id &&
           consent.ruri === params.redirect_uri &&
           consent.cc === params.code_challenge &&
-          consent.scope === granted &&
+          consent.scope === grant.scope &&
+          (consent.aud ?? null) === resource &&
           consent.nonce === params.nonce
             ? await prisma.endUser.findFirst({
                 where: { id: consent.sub, applicationId: application.id },
@@ -1266,7 +1145,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         if (!consent || !user || user.bannedAt || unanchoredTokenEnded(consent, user.sessionsInvalidBefore)) {
           return renderErr(SIGN_IN_EXPIRED);
         }
-        const options = await consentOrganizationChoices(application, user.id, granted);
+        const options = await consentOrganizationChoices(application, user.id, grant);
         const picked = typeof body.organization === 'string' ? body.organization : 'personal';
         let organizationId: string | null = null;
         if (picked !== 'personal') {
@@ -1290,7 +1169,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             endUserId: user.id,
             redirectUri: params.redirect_uri,
             codeChallenge: params.code_challenge,
-            scope: granted,
+            scope: grant.scope,
+            resource,
             nonce: params.nonce,
             // The authentication is the first step's sign-in, not this click.
             authTime: new Date(consent.iat_ms),
@@ -1305,52 +1185,14 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         return redirectWith({ code });
       }
 
-      // Read before the password is checked. If every session on the account
-      // is ended between here and the code below (the owner's sign-in link
-      // claims an account someone else registered), the stamp moves and the
-      // code is not written.
-      const beforeSignIn = await prisma.endUser.findUnique({
-        where: { applicationId_email: { applicationId: application.id, email: email.toLowerCase() } },
-        select: { sessionsInvalidBefore: true },
-      });
-      let endUserId: string;
-      try {
-        const ua = req.headers['user-agent'];
-        const outcome = await authService.signIn({
-          application,
-          email,
-          password,
-          device: { ip: req.ip, userAgent: typeof ua === 'string' ? ua : null },
-        });
-        if (outcome.mfaRequired) {
-          if (!mfaCode) return renderErr('Enter your authenticator code to continue.', true);
-          const verified = await authService.verifyMfaChallenge({
-            application,
-            mfaChallengeToken: outcome.mfaChallengeToken,
-            code: mfaCode,
-          });
-          endUserId = verified.endUser.id;
-        } else if (outcome.mfaEnrollmentRequired) {
-          // App policy mandates MFA but this user hasn't enrolled yet. The
-          // web/SDK sign-in flags this so the customer app can force enrollment;
-          // the MCP authorize flow must NOT mint an access token without a
-          // second factor, deny (re-render) until the user enrolls. Without
-          // this, a `required`-policy app hands AI tools tokens for users who
-          // have bypassed MFA entirely.
-          return renderErr(
-            `Two-factor authentication is required for ${application.name}. Set it up in your account, then connect again.`,
-          );
-        } else {
-          endUserId = outcome.endUser.id;
-        }
-      } catch (err) {
-        return renderErr(err instanceof RekeyError ? err.message : 'Sign-in failed.', Boolean(mfaCode));
-      }
+      const signIn = await signInForConsent(req, application, { email, password, mfaCode });
+      if ('error' in signIn) return renderErr(signIn.error, signIn.mfa);
+      const { endUserId } = signIn;
 
       // A user who can act for an organization is asked which account the
       // connection is for. Everyone else gets their code straight away, as
       // before organizations could be chosen.
-      const options = await consentOrganizationChoices(application, endUserId, granted);
+      const options = await consentOrganizationChoices(application, endUserId, grant);
       if (options.length > 0) {
         return renderChoice(
           issueMcpConsentToken({
@@ -1360,7 +1202,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             clientId: client.id,
             redirectUri: params.redirect_uri,
             codeChallenge: params.code_challenge,
-            scope: granted,
+            scope: grant.scope,
+            audience: resource,
             nonce: params.nonce,
           }),
           options,
@@ -1371,7 +1214,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       let code: string;
       try {
         code = await mcpOAuthService.createAuthCode({
-          basis: sessionBasis({ sessionsInvalidBefore: beforeSignIn?.sessionsInvalidBefore ?? null }, signInExpired),
+          basis: sessionBasis(signIn, signInExpired),
           applicationId: application.id,
           clientId: client.id,
           endUserId,
@@ -1380,7 +1223,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         // The GRANTED scope, not the requested one, everything downstream
         // (the access token, the ID Token, `/userinfo`, the refresh chain)
         // reads this row, so an unsupported scope must not survive past here.
-        scope: granted,
+        scope: grant.scope,
+        resource,
         nonce: params.nonce,
           // The sign-in above is the authentication event this code attests to.
           authTime: signedInAt,
@@ -1459,15 +1303,17 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
                 code_challenge: { type: 'string' },
                 code_challenge_method: { type: 'string', enum: ['S256'] },
                 scope: { type: 'string' },
+                resource: { type: 'string', description: RESOURCE_PARAM_DESCRIPTION },
                 nonce: { type: 'string' },
                 organization_id: {
                   type: 'string',
                   nullable: true,
                   description:
-                    'The organization an `mcp:account` grant acts for; the end-user must be a member ' +
+                    'The organization an MCP grant acts for; the end-user must be a member ' +
                     'with a usable role. Omitted or `null`: personal, even when the session has an ' +
                     'active organization (`oid`); binding one is always explicit. Needs ' +
-                    '`authConfig.organizationsEnabled` and a grant that includes `mcp:account`.',
+                    '`authConfig.organizationsEnabled` and a grant that includes `mcp:account` or names ' +
+                    'an MCP server of your own.',
                 },
               },
             },
@@ -1507,10 +1353,11 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             ...AUTH_SERVER_GATE_404,
             400:
               'INVALID_GRANT_REQUEST: unknown `client_id`, unregistered `redirect_uri`, non-S256 PKCE, ' +
-              'no grantable scope, or `organization_id` on a grant without `mcp:account` or on an ' +
+              'a `resource` this Application does not list, no grantable scope, or `organization_id` on ' +
+              'a grant that is not for an MCP server or on an ' +
               'Application without organizations. When the client and `redirect_uri` were valid and ' +
               'the refusal can go back to the client, `details` carries `oauth_error` ' +
-              '(`invalid_request` or `invalid_scope`) and the registered `redirect_uri`; without ' +
+              '(`invalid_request`, `invalid_target` or `invalid_scope`) and the registered `redirect_uri`; without ' +
               '`details`, do not redirect the browser anywhere. AUTHORIZATION_REQUEST_UNKNOWN: the ' +
               '`request_id` expired, was answered, or belongs to another Application.',
             401: 'API_KEY_MISSING / API_KEY_INVALID / USER_TOKEN_MISSING / USER_TOKEN_INVALID / USER_TOKEN_WRONG_APPLICATION.',
@@ -1519,7 +1366,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
               'SESSION_HANDOFF_FORBIDDEN: the key belongs to a different Application than ' +
               '`:slug`, a publishable key came without the deployment caller secret, or the ' +
               'session is impersonated; AUTHORIZATION_NEEDS_DEVICE_SESSION: the user token is a ' +
-              'hosted-portal session on an Application that binds sign-in to a device ' +
+              'hosted-portal or website session on an Application that binds sign-in to a device ' +
               '(`details.client_name` names the client); ORGANIZATION_NOT_MEMBER / ' +
               'ORGANIZATION_ROLE_DISABLED: `organization_id` names an organization the end-user ' +
               'cannot act for.',
@@ -1529,13 +1376,13 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (req, reply) => {
-      const { application, endUser, body, client, redirectUri, granted, pending } =
+      const { application, endUser, body, client, redirectUri, grant, pending } =
         await checkedHandoffRequest(req);
 
       const organizationId = await handoffOrganization({
         application,
         endUserId: endUser.id,
-        granted,
+        grant,
         requested: body.organization_id,
       });
 
@@ -1550,7 +1397,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         endUserId: endUser.id,
         redirectUri: body.redirect_uri,
         codeChallenge: body.code_challenge,
-        scope: granted,
+        scope: grant.scope,
+        resource: grant.resource?.uri ?? null,
         nonce: body.nonce,
         organizationId,
         // The stamp the session middleware admitted this request's user token
@@ -1575,7 +1423,13 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
         applicationId: application.id,
         ip,
         userAgent,
-        metadata: { clientId: client.id, scope: granted, organizationId, via: pending ? 'portal' : 'secret_key' },
+        metadata: {
+          clientId: client.id,
+          scope: grant.scope,
+          ...(grant.resource && { resource: grant.resource.uri }),
+          organizationId,
+          via: pending ? 'portal' : 'secret_key',
+        },
       });
 
       if (pending) {
@@ -1633,6 +1487,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
                 code_challenge: { type: 'string' },
                 code_challenge_method: { type: 'string', enum: ['S256'] },
                 scope: { type: 'string' },
+                resource: { type: 'string', description: RESOURCE_PARAM_DESCRIPTION },
                 nonce: { type: 'string' },
               },
             },
@@ -1656,6 +1511,28 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
                 description: 'The registered redirect URI the answer will be delivered to.',
               },
               scope: { type: 'string', description: 'The scopes a grant would carry, space-separated.' },
+              resource: {
+                type: 'object',
+                nullable: true,
+                description:
+                  'The MCP server of your own the grant is for. Null for the hosted account tools or a ' +
+                  'plain sign-in. Name it and the host of `uri`: with it, the grant reads nothing of the ' +
+                  'Rekey account beyond the identity scopes.',
+                properties: {
+                  uri: { type: 'string' },
+                  name: { type: 'string' },
+                  description: { type: 'string', nullable: true },
+                  scopes: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { name: { type: 'string' }, description: { type: 'string' } },
+                      required: ['name', 'description'],
+                    },
+                  },
+                },
+                required: ['uri', 'name', 'description', 'scopes'],
+              },
               account: {
                 type: 'object',
                 properties: { email: { type: 'string' } },
@@ -1664,7 +1541,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
               organizations: {
                 type: 'array',
                 description:
-                  'Organizations an `mcp:account` grant could act for instead of the personal ' +
+                  'Organizations an MCP grant could act for instead of the personal ' +
                   'account. Empty when there is no choice to offer.',
                 items: {
                   type: 'object',
@@ -1673,7 +1550,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
                 },
               },
             },
-            required: ['client_id', 'client_name', 'redirect_uri', 'scope', 'account', 'organizations'],
+            required: ['client_id', 'client_name', 'redirect_uri', 'scope', 'resource', 'account', 'organizations'],
           },
           ...errs({
             ...AUTH_SERVER_GATE_404,
@@ -1691,14 +1568,20 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (req, reply) => {
-      const { application, endUser, client, redirectUri, granted } = await checkedHandoffRequest(req);
+      const { application, endUser, client, redirectUri, grant } = await checkedHandoffRequest(req);
       return reply.send({
         client_id: client.id,
         client_name: client.clientName,
         redirect_uri: redirectUri,
-        scope: granted,
+        scope: grant.scope,
+        resource: grant.resource && {
+          uri: grant.resource.uri,
+          name: grant.resource.name,
+          description: grant.resource.description ?? null,
+          scopes: grant.resource.scopes ?? [],
+        },
         account: { email: endUser.email },
-        organizations: await consentOrganizationChoices(application, endUser.id, granted),
+        organizations: await consentOrganizationChoices(application, endUser.id, grant),
       });
     },
   );
@@ -1709,24 +1592,26 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
     {
       bodyLimit: TOKEN_BODY_LIMIT,
       // RFC 6749 §4.1.3 mandates application/x-www-form-urlencoded.
-      config: { rateLimit: authRateLimit(30), acceptsForm: true },
+      config: { rateLimit: oauthTokenRateLimit(30), acceptsForm: true },
       schema: {
         tags: ['MCP · OAuth'],
         security: [],
-        summary: 'Token endpoint (RFC 6749: authorization_code + refresh_token)',
+        summary: 'Token endpoint (RFC 6749: authorization_code, refresh_token and, for RFC 8628, device_code)',
         description:
           'No Rekey credential and no client secret: clients here are public and prove ' +
           'themselves with PKCE. The `code` + `code_verifier` (or `refresh_token`) in the ' +
           'form body are the credential. An `id_token` (OIDC Core) is returned alongside ' +
-          'the access token when the `openid` scope was granted, on the authorization_code ' +
-          'grant only, never on a refresh.',
+          'the access token when the `openid` scope was granted, never on a refresh.',
         response: {
           200: { description: 'Tokens issued.', ...TokenResponse },
           400: oauthError(
             'invalid_request: a required parameter is missing; invalid_grant: the code/PKCE ' +
               'verifier/refresh_token is invalid, expired, already used, erased, or not valid for ' +
-              'this client; or unsupported_grant_type: `grant_type` is neither ' +
-              '`authorization_code` nor `refresh_token`.',
+              'this client, or its MCP server is no longer listed; invalid_target: `resource` was sent ' +
+              'and is not the one the grant was approved for; or unsupported_grant_type: `grant_type` is not ' +
+              '`authorization_code`, `refresh_token` or, with `authConfig.deviceAuthorizationEnabled`, ' +
+              '`urn:ietf:params:oauth:grant-type:device_code`. That last grant also answers ' +
+              'authorization_pending, slow_down, access_denied and expired_token (RFC 8628 §3.5).',
           ),
           401: oauthError('invalid_client: unknown `client_id`.'),
           500: {
@@ -1760,6 +1645,7 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             codeVerifier: body.code_verifier,
             redirectUri: body.redirect_uri,
             clientId: body.client_id,
+            resource: body.resource,
           });
           return reply.send(result);
         }
@@ -1771,8 +1657,24 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
             application,
             refreshToken: body.refresh_token,
             clientId: body.client_id,
+            resource: body.resource,
           });
           return reply.send(result);
+        }
+        if (body.grant_type === DEVICE_CODE_GRANT && deviceAuthorizationEnabled(application)) {
+          if (!body.device_code || !body.client_id) {
+            throw new OAuthError('invalid_request', 'Missing device_code or client_id.');
+          }
+          const client = await mcpOAuthService.getClient(application.id, body.client_id);
+          if (!client) throw new OAuthError('invalid_client', 'Unknown client_id.', 401);
+          return reply.send(
+            await redeemDeviceCode({
+              application,
+              clientId: client.id,
+              deviceCode: body.device_code,
+              resource: body.resource,
+            }),
+          );
         }
         throw new OAuthError('unsupported_grant_type', `grant_type "${body.grant_type ?? ''}" is not supported.`);
       } catch (err) {
@@ -1808,7 +1710,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           "Requires this Application's own **secret** key as `Authorization: Bearer`, the " +
           'handler verifies it and rejects a key belonging to any other Application with ' +
           '401 `invalid_client`. The publishable key is not accepted: introspection reveals ' +
-          'token state. Intended for a customer running their own MCP server against ' +
+          'token state. `aud` names the server the token is for: refuse a token that names another. ' +
+          'Intended for a customer running their own MCP server against ' +
           'Rekey-issued end-user MCP tokens. Counted against the secret key\'s own budget ' +
           '(`RATE_LIMIT_API_KEY_MAX`, 30000 a minute by default), not a sign-in limit.',
         response: {
@@ -1942,7 +1845,8 @@ export async function mcpRoutes(app: FastifyInstance): Promise<void> {
           },
           401: oauthError(
             'invalid_token: the bearer token is missing, malformed, expired, revoked (token ' +
-              'generation bumped), issued for a different Application, or its end-user has ' +
+              'generation bumped), issued for a different Application or for an MCP server of its own ' +
+              'rather than this one, or its end-user has ' +
               'since been erased or (with `requireEmailVerification`) is unverified.',
           ),
           403: oauthError(

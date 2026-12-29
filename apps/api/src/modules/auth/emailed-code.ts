@@ -3,7 +3,7 @@
  * signed-in caller can read that mailbox. A session alone is a bearer
  * credential; the code is what a stolen session does not carry. Used where an
  * account has no password and no authenticator to prove itself with: setting
- * a first password, and deleting the account.
+ * a first password, deleting the account, and moving it to another address.
  *
  * One live code per (account, purpose), ten minutes, single use, and five
  * wrong tries end it. Stored as an HMAC under a server secret, so a dump of
@@ -15,23 +15,27 @@ import { createHmac, randomInt } from 'node:crypto';
 import type { Application } from '@prisma/client';
 import type { Redis } from 'ioredis';
 import { env } from '../../config/env.js';
-import { dependencyUnavailablePayload, RekeyError } from '../../lib/error.js';
-import { getRedis } from '../../lib/redis.js';
+import { RekeyError } from '../../lib/error.js';
+import { redisOrUnavailable, requiredRedis } from '../../lib/redis-fail-closed.js';
 import { prisma } from '../../lib/prisma.js';
 import { emailService } from '../email/email.service.js';
 import { applicationEmailScope, authEmailCappedError, reserveAuthEmail } from '../email/auth-email-caps.js';
 import { assertVerifiedForCredential } from './user-lifecycle.js';
 
-export const EMAILED_CODE_PURPOSES = ['set_password', 'delete_account'] as const;
+export const EMAILED_CODE_PURPOSES = ['set_password', 'delete_account', 'change_email'] as const;
 export type EmailedCodePurpose = (typeof EMAILED_CODE_PURPOSES)[number];
+
+/** Every purpose the store keeps codes for. `sign_in` is never one a signed-in account asks for. */
+type StoredCodePurpose = EmailedCodePurpose | 'sign_in';
 
 /** What the code lets the customer do, as the email and errors say it. */
 const PURPOSE_ACTION: Record<EmailedCodePurpose, string> = {
   set_password: 'set a password',
   delete_account: 'delete your account',
+  change_email: 'change your email address',
 };
 
-const CODE_TTL_SECONDS = 10 * 60;
+export const CODE_TTL_SECONDS = 10 * 60;
 const MAX_WRONG_TRIES = 5;
 const PREFIX = 'eu:emailed-code:';
 
@@ -52,46 +56,32 @@ return 0
 
 const memory = new Map<string, { mac: string; wrong: number; expiresAt: number }>();
 
-function keyFor(endUserId: string, purpose: EmailedCodePurpose): string {
-  return `${PREFIX}${purpose}:${endUserId}`;
+function keyFor(subject: string, purpose: StoredCodePurpose): string {
+  return `${PREFIX}${purpose}:${subject}`;
 }
 
-function macOf(endUserId: string, purpose: EmailedCodePurpose, code: string): string {
-  return createHmac('sha256', env.JWT_SECRET).update(`emailed-code:${purpose}:${endUserId}:${code}`).digest('hex');
+function macOf(subject: string, purpose: StoredCodePurpose, code: string): string {
+  return createHmac('sha256', env.JWT_SECRET).update(`emailed-code:${purpose}:${subject}:${code}`).digest('hex');
 }
 
 /** Redis, or null for the in-process fallback. Production without Redis is refused: each replica would hold its own codes. */
-function store(): Redis | null {
-  const redis = getRedis();
-  if (!redis && env.NODE_ENV === 'production') throw new RekeyError(dependencyUnavailablePayload('redis'));
-  return redis;
-}
-
-async function failClosed<T>(op: () => Promise<T>): Promise<T> {
-  try {
-    return await op();
-  } catch (err) {
-    if (err instanceof RekeyError) throw err;
-    throw new RekeyError(dependencyUnavailablePayload('redis'));
-  }
-}
-
 /**
- * Mint a code, replacing any live one for the same purpose.
+ * Mint a code, replacing any live one for the same subject and purpose. The
+ * subject is the account id, or for `sign_in` the address being signed in to.
  *
  * @example
  *   const code = await issueEmailedCode(user.id, 'set_password'); // '048213'
  */
 export async function issueEmailedCode(
-  endUserId: string,
-  purpose: EmailedCodePurpose,
-  redis: Redis | null = store(),
+  subject: string,
+  purpose: StoredCodePurpose,
+  redis: Redis | null = requiredRedis(),
 ): Promise<string> {
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-  const mac = macOf(endUserId, purpose, code);
-  const key = keyFor(endUserId, purpose);
+  const mac = macOf(subject, purpose, code);
+  const key = keyFor(subject, purpose);
   if (redis) {
-    await failClosed(() => redis.multi().del(key).hset(key, 'mac', mac, 'wrong', '0').expire(key, CODE_TTL_SECONDS).exec());
+    await redisOrUnavailable(() => redis.multi().del(key).hset(key, 'mac', mac, 'wrong', '0').expire(key, CODE_TTL_SECONDS).exec());
   } else {
     memory.set(key, { mac, wrong: 0, expiresAt: Date.now() + CODE_TTL_SECONDS * 1000 });
   }
@@ -100,12 +90,12 @@ export async function issueEmailedCode(
 
 /** Remove a code that was never delivered. */
 export async function discardEmailedCode(
-  endUserId: string,
-  purpose: EmailedCodePurpose,
-  redis: Redis | null = store(),
+  subject: string,
+  purpose: StoredCodePurpose,
+  redis: Redis | null = requiredRedis(),
 ): Promise<void> {
-  const key = keyFor(endUserId, purpose);
-  if (redis) await failClosed(() => redis.del(key));
+  const key = keyFor(subject, purpose);
+  if (redis) await redisOrUnavailable(() => redis.del(key));
   else memory.delete(key);
 }
 
@@ -117,15 +107,15 @@ export async function discardEmailedCode(
  *   if (!(await spendEmailedCode(user.id, 'delete_account', body.emailCode))) refuse();
  */
 export async function spendEmailedCode(
-  endUserId: string,
-  purpose: EmailedCodePurpose,
+  subject: string,
+  purpose: StoredCodePurpose,
   code: string,
-  redis: Redis | null = store(),
+  redis: Redis | null = requiredRedis(),
 ): Promise<boolean> {
-  const key = keyFor(endUserId, purpose);
-  const mac = macOf(endUserId, purpose, code.trim());
+  const key = keyFor(subject, purpose);
+  const mac = macOf(subject, purpose, code.trim());
   if (redis) {
-    const result = await failClosed(() => redis.eval(SPEND_SCRIPT, 1, key, mac, String(MAX_WRONG_TRIES)));
+    const result = await redisOrUnavailable(() => redis.eval(SPEND_SCRIPT, 1, key, mac, String(MAX_WRONG_TRIES)));
     return result === 1;
   }
   const entry = memory.get(key);
@@ -196,8 +186,9 @@ export async function sendEmailedCode(args: {
 
 /**
  * Whether the account can prove itself with something it owns: a password or
- * a confirmed authenticator. Only an account with neither deletes itself with
- * an emailed code; one with either uses that, a stronger proof than a mailbox.
+ * a confirmed authenticator. Only an account with neither confirms a deletion
+ * or an address change with an emailed code; one with either uses that, a
+ * stronger proof than a mailbox.
  */
 export async function hasPasswordOrAuthenticator(endUserId: string): Promise<boolean> {
   const [user, mfa] = await Promise.all([

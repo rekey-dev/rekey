@@ -9,6 +9,7 @@ import { buildTokenUrl, defaultAuthLinkPage } from '../../lib/app-url.js';
 import { recordAuthEmailDeliveryFailure } from '../../lib/email-transport.js';
 import { emailService } from '../email/email.service.js';
 import { applicationEmailScope, mayMailUnattended } from '../email/auth-email-caps.js';
+import { emailedInviteToken } from './invitation-token.js';
 
 const BUILT_IN_ROLE_NAMES: Readonly<Record<string, string>> = { OWNER: 'Owner', ADMIN: 'Admin', MEMBER: 'Member' };
 
@@ -45,7 +46,7 @@ export async function mailInvitation(args: {
   role: string;
   expiresAt: Date;
 }): Promise<boolean> {
-  const inviteUrl = invitationLink(args.application, args.rawToken, args.inviteUrl);
+  const inviteUrl = invitationLink(args.application, emailedInviteToken(args.rawToken), args.inviteUrl);
   if (inviteUrl === '') return false;
   if (!(await mayMailUnattended(applicationEmailScope(args.application), args.to))) return false;
   const outcome = await emailService.dispatch({

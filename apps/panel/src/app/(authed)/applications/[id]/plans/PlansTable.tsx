@@ -18,6 +18,29 @@ import { PlanPricesSection, type PlanPriceFlash } from './PlanPricesSection';
 import { requiredPlanNotOnSaleText, skippedStepText } from '@/lib/plan-ladder';
 
 /** Compact human label for an entitlement chip. */
+/**
+ * What a plan gives by its kind alone, shown when nothing else is listed as included.
+ *
+ * @example
+ * planGivesByKind({ kind: 'LICENSE', licenseKind: 'SEATS', licenseSeatsAllowed: 2 }); // 'Key for 2 computers'
+ */
+function planGivesByKind(
+  p: Pick<PlanRow, 'kind' | 'licenseKind' | 'licenseSeatsAllowed' | 'licenseDurationDays' | 'creditsAmount'> & {
+    licenseUpdateDays?: number | null;
+  },
+): string | null {
+  if (p.kind === 'LICENSE') {
+    const updates = p.licenseUpdateDays ? `, ${p.licenseUpdateDays === 365 ? 'a year' : `${p.licenseUpdateDays} days`} of updates` : '';
+    if (p.licenseKind === 'SEATS' && p.licenseSeatsAllowed) {
+      return `Key for ${p.licenseSeatsAllowed} ${p.licenseSeatsAllowed === 1 ? 'computer' : 'computers'}${updates}`;
+    }
+    if (p.licenseKind === 'TIMED' && p.licenseDurationDays) return `Key for ${p.licenseDurationDays} days`;
+    return `Key that does not expire${updates}`;
+  }
+  if (p.kind === 'CREDIT' && p.creditsAmount) return `${p.creditsAmount} credits`;
+  return null;
+}
+
 function entitlementLabel(e: PlanEntitlementRow): string {
   switch (e.kind) {
     case 'FEATURE':
@@ -109,7 +132,7 @@ export function PlansTable({
           <TH align="right">Price</TH>
           <TH>Interval</TH>
           <TH>Status</TH>
-          <TH align="right"> </TH>
+          <TH align="right" pinned> </TH>
         </TR>
       </THead>
       <TBody>
@@ -145,7 +168,7 @@ export function PlansTable({
                   </span>
                 )}
               </TD>
-              <TD className="text-xs">
+              <TD className="whitespace-nowrap text-xs">
                 <Badge tone="brand" mono>{(p.kind ?? 'SUBSCRIPTION').toLowerCase()}</Badge>
                 {p.kind === 'LICENSE' && p.licenseKind && (
                   <span className="ml-1.5 text-[var(--color-muted-fg)]">· {p.licenseKind.toLowerCase()}</span>
@@ -173,7 +196,7 @@ export function PlansTable({
                     <span className="text-[11px] text-[var(--color-faint-fg)]">+{ents.length - 4}</span>
                   )}
                   {ents.length === 0 && (
-                    <span className="text-[11px] text-[var(--color-faint-fg)]">None</span>
+                    <span className="whitespace-nowrap text-[11px] text-[var(--color-faint-fg)]">{planGivesByKind(p) ?? 'None'}</span>
                   )}
                 </div>
               </TD>
@@ -218,9 +241,16 @@ export function PlansTable({
                     className="inline-flex flex-col items-start gap-0.5"
                     title={p.checkout.blockers.map((b) => b.message).join(' ')}
                   >
-                    <Badge tone="danger" dot>cannot be bought</Badge>
+                    {p.checkout.blockers.every((b) => b.code === 'NO_BILLING_PROVIDER') ? (
+                      // Nothing is wrong with the plan: it waits for the one step the notice above names.
+                      <Badge tone="warning" dot>not on sale yet</Badge>
+                    ) : (
+                      <Badge tone="danger" dot>cannot be bought</Badge>
+                    )}
                     <span className="block max-w-[9rem] truncate text-[10px] text-[var(--color-muted-fg)]">
-                      {p.checkout.blockers[0]?.message ?? 'No provider will accept this plan.'}
+                      {p.checkout.blockers[0]?.code === 'NO_BILLING_PROVIDER'
+                        ? 'No payment provider'
+                        : (p.checkout.blockers[0]?.message ?? 'No provider will accept this plan.')}
                     </span>
                   </span>
                 ) : p.active ? (
@@ -229,8 +259,8 @@ export function PlansTable({
                   <Badge tone="neutral" dot>archived</Badge>
                 )}
               </TD>
-              <TD align="right">
-                <div className="flex items-center justify-end gap-3">
+              <TD align="right" pinned>
+                <div className="flex items-center justify-end gap-3 whitespace-nowrap">
                   <Modal
                     modalKey="editSlug"
                     modalValue={p.slug}
@@ -238,7 +268,7 @@ export function PlansTable({
                     title={`Edit plan: ${p.name}`}
                     description="Rename the plan, correct its default price while no provider holds it, and manage its prices in other currencies. The slug, the short name your code passes to checkout, cannot change."
                     trigger="Edit"
-                    triggerClassName="inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+                    triggerClassName="inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   >
                     <PlanBlockers
                       blockers={blockers}
@@ -269,6 +299,7 @@ export function PlansTable({
                         // such answer, and is read from its own registration.
                         priceEditable: defaultPrice?.amountEditable ?? p.registrationStatus !== 'REGISTERED',
                         requiresPlan: p.requiresPlan,
+                        ...(p.kind === 'LICENSE' && { licenseTrialDays: p.licenseTrialDays ?? null }),
                       }}
                       otherPlans={rows.filter((r) => r.id !== p.id).map((r) => ({ slug: r.slug, name: r.name }))}
                       action={editPlan.bind(null, applicationId, { slug: p.slug, currency: planCurrency, paid: defaultPrice !== null })}
@@ -297,7 +328,7 @@ export function PlansTable({
                     title={`What's included: ${p.name}`}
                     description="What a buyer gets with this plan. Features and usage allowances are read from this list every time, so a change here reaches current subscribers at once. Credits are granted when a subscription starts and again on each renewal, and a licence is issued when it starts."
                     trigger="What's included"
-                    triggerClassName="inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
+                    triggerClassName="inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]"
                   >
                     <div className="space-y-4">
                       {ents.length > 0 ? (
@@ -346,7 +377,7 @@ export function PlansTable({
                       <ActionForm action={registerPlan.bind(null, applicationId, p.slug)} className="inline">
                         <SubmitButton
                           pendingLabel="Registering…"
-                          className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
+                          className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
                         >
                           Register
                         </SubmitButton>
@@ -357,7 +388,7 @@ export function PlansTable({
                       <SubmitButton
                         pendingLabel="Checking…"
                         title="Gives a licence to every current buyer of this plan who does not have one yet."
-                        className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
+                        className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
                       >
                         Issue missing licences
                       </SubmitButton>
@@ -372,7 +403,7 @@ export function PlansTable({
                     <ActionForm action={registerPlan.bind(null, applicationId, p.slug)} className="inline">
                       <SubmitButton
                         pendingLabel="Registering…"
-                        className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
+                        className="inline-block py-1.5 rounded text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:opacity-60"
                       >
                         Retry registration
                       </SubmitButton>

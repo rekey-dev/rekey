@@ -95,6 +95,20 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     ],
     reason: `someone asked to sign in to ${n.html} with this email address.`,
   }),
+  // The subject is kept in `email_logs`, so it never carries the code: this one signs its holder in.
+  signin_code: (n) => ({
+    subject: `Your sign-in code for ${n.text}`,
+    preheader: 'Enter this code to sign in. It works once and expires in 10 minutes.',
+    blocks: [
+      heading(`Sign in to ${n.html}`),
+      p('Enter this code on the page or in the app that asked for it, to sign in as <strong>{{userEmail}}</strong>:'),
+      code('{{code}}'),
+      note('This code expires at {{expiresAt}} and works once. Never share it: nobody from support will ask for it.'),
+      divider,
+      note("If you didn't try to sign in, you can safely ignore this email. Nobody can sign in without this code."),
+    ],
+    reason: `someone asked to sign in to ${n.html} with this email address.`,
+  }),
   workspace_invitation: (n) => ({
     subject: `{{inviterName}} invited you to {{invitationTitle}} on ${n.text}`,
     preheader: 'Accept the invitation to join {{invitationTitle}}.',
@@ -308,6 +322,69 @@ const CONTENT: Record<EmailEventKey, Copy> = {
     ],
     reason: `you have a {{planName}} subscription with ${n.html}.`,
   }),
+  license_ready: (n) => ({
+    subject: `Your ${n.text} licence key`,
+    preheader: 'Your {{planName}} licence key is inside.',
+    blocks: [
+      heading('Your licence key'),
+      p(`Thank you for buying ${n.html}. Enter this key in the app to unlock it.`),
+      {
+        kind: 'details',
+        rows: [
+          { label: 'Plan', html: '{{planName}}' },
+          { label: 'Licence key', html: '{{licenseKey}}', mono: true },
+        ],
+      },
+      button('portalUrl', 'Manage your licence'),
+      divider,
+      note('Keep this key to yourself: anyone who has it can use your licence. If it gets out, you can replace it from your account.'),
+    ],
+    reason: `you bought {{planName}} from ${n.html} with this email address.`,
+  }),
+  billing_trial_ending: (n) => ({
+    subject: `Your ${n.text} trial ends on {{trialEndsOn}}`,
+    preheader: 'Your {{planName}} trial ends on {{trialEndsOn}}.',
+    blocks: [
+      heading('Your trial is about to end'),
+      p('Your trial of <strong>{{planName}}</strong> ends on <strong>{{trialEndsOn}}</strong>.'),
+      p('{{whatHappens}}'),
+      button('portalUrl', 'Manage your plan'),
+    ],
+    reason: `you started a trial of {{planName}} from ${n.html} with this email address.`,
+  }),
+  billing_subscription_canceled: (n) => ({
+    subject: `Your ${n.text} plan is cancelled`,
+    preheader: 'Your {{planName}} plan is cancelled.',
+    blocks: [
+      heading('Your plan is cancelled'),
+      p('Your <strong>{{planName}}</strong> plan has been cancelled. {{accessEnds}}'),
+      button('portalUrl', 'View your account'),
+      divider,
+      note('If you did not ask for this, reply to this email.'),
+    ],
+    reason: `you have a {{planName}} plan from ${n.html} under this email address.`,
+  }),
+  billing_refund_issued: (n) => ({
+    subject: `Your ${n.text} refund of {{amount}}`,
+    preheader: '{{amount}} is on its way back to you.',
+    blocks: [
+      heading('Your refund is on its way'),
+      p('We have refunded <strong>{{amount}}</strong> for <strong>{{planName}}</strong>. It goes back to the payment method you used, and banks usually take 5 to 10 days to show it.'),
+      button('portalUrl', 'View your payments'),
+    ],
+    reason: `you paid for {{planName}} from ${n.html} with this email address.`,
+  }),
+  billing_renewal_reminder: (n) => ({
+    subject: `Your ${n.text} plan renews on {{renewsOn}}`,
+    preheader: '{{planName}} renews on {{renewsOn}} for {{amount}}.',
+    blocks: [
+      heading('Your plan renews soon'),
+      p('Your <strong>{{planName}}</strong> plan renews on <strong>{{renewsOn}}</strong> for <strong>{{amount}}</strong>, charged to the payment method on your account.'),
+      p('There is nothing to do if you want to keep it. To change your card or cancel, open your account before then.'),
+      button('portalUrl', 'Manage your plan'),
+    ],
+    reason: `you have a yearly {{planName}} plan from ${n.html} under this email address.`,
+  }),
   // The one operator-addressed template here. It reports money received that
   // Rekey could not match to anything, so it names an amount and asks for a
   // decision rather than reassuring anybody. No CTA button: the action lives
@@ -334,6 +411,47 @@ const CONTENT: Record<EmailEventKey, Copy> = {
       alert(`${n.html} will not refund this on its own. Left unresolved, a customer who paid and received nothing is likely to raise a chargeback rather than ask.`),
     ],
     reason: `you are an owner or admin of the workspace on ${n.html} that received this payment.`,
+  }),
+  billing_payment_disputed: (n) => ({
+    subject: 'Payment dispute {{status}}: {{amount}}',
+    preheader: "A customer's bank disputed {{amount}} at {{provider}}.",
+    blocks: [
+      heading('Payment dispute {{status}}'),
+      p("A customer's bank disputed a payment of <strong>{{amount}}</strong> taken through <strong>{{provider}}</strong>."),
+      {
+        kind: 'details',
+        rows: [
+          { label: 'Amount', html: '<strong>{{amount}}</strong>' },
+          { label: 'Customer', html: '{{endUserEmail}}' },
+          { label: 'Reason given', html: '{{disputeReason}}' },
+          { label: 'Respond by', html: '{{respondBy}}' },
+          { label: 'Dispute ID', html: '{{providerDisputeId}}', mono: true },
+          { label: 'Payment ID', html: '{{providerPaymentId}}', mono: true },
+        ],
+      },
+      p('{{nextStep}}'),
+    ],
+    reason: `you are an owner or admin of the workspace on ${n.html} that took this payment.`,
+  }),
+  webhook_endpoint_failing: (n) => ({
+    subject: 'Webhooks for {{productName}} are failing',
+    preheader: 'Deliveries given up on in the last 24 hours: {{failedCount}}.',
+    blocks: [
+      heading('Your webhook endpoint is not accepting events'),
+      p('Rekey retried for about five hours and then gave up on events for <strong>{{productName}}</strong>. Whatever your server does with them, such as unlocking a purchase, has not happened for those customers.'),
+      {
+        kind: 'details',
+        rows: [
+          { label: 'Endpoint', html: '{{endpointUrl}}', mono: true },
+          { label: 'Given up on in the last 24 hours', html: '<strong>{{failedCount}}</strong>' },
+          { label: 'Last answer', html: '{{lastAnswer}}' },
+        ],
+      },
+      p('Fix your server first, then retry the failed deliveries. They are not sent again on their own.'),
+      button('webhooksUrl', 'See the failed deliveries'),
+      note('You get this email at most once a day for each endpoint. Switch the endpoint off to stop it.'),
+    ],
+    reason: `you are an owner or admin of the workspace on ${n.html} that owns this product.`,
   }),
 };
 

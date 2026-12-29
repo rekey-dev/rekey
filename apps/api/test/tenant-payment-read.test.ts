@@ -105,6 +105,7 @@ describe('reading one payment as an operator', () => {
       currency: 'USD',
       status: 'SUCCEEDED',
       refundedAmount: 0,
+      taxAmount: null,
       verification: 'unverified',
       provider: 'stripe',
       refundable: true,

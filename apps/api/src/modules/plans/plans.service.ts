@@ -197,6 +197,10 @@ export interface CreatePlanInput {
   licenseKind?: LicenseKind;
   licenseSeatsAllowed?: number;
   licenseDurationDays?: number;
+  /** LICENSE plans: days of new releases a purchase includes. Omitted means every release. */
+  licenseUpdateDays?: number;
+  /** LICENSE plans: days one machine may run the app free, with no account. */
+  licenseTrialDays?: number;
   // USAGE-kind config, required when kind = USAGE.
   meterSlug?: string;
   // CREDIT-kind config, required when kind = CREDIT.
@@ -269,6 +273,37 @@ function planListWhere(applicationId: string, includeInactive: boolean): Prisma.
   };
 }
 
+/**
+ * An update window is for a key the buyer keeps: a PERPETUAL or SEATS licence
+ * plan. A TIMED key already ends on a date, and the other plan kinds issue no
+ * key of their own.
+ */
+function assertUpdateDaysApply(
+  plan: { kind: PlanKind; licenseKind: LicenseKind | null; slug: string },
+  days: number | null,
+): number | null {
+  if (days === null || days === 0) return null;
+  if (plan.kind !== 'LICENSE' || plan.licenseKind === 'TIMED') {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'PLAN_UPDATE_WINDOW_NOT_APPLICABLE',
+      message: `Plan "${plan.slug}" does not sell a licence the buyer keeps, so it has no update window to set.`,
+      fix: 'Drop `licenseUpdateDays`. It applies to LICENSE plans whose `licenseKind` is PERPETUAL or SEATS.',
+    });
+  }
+  return days;
+}
+
+function assertMachineTrialApplies(plan: { kind: PlanKind; slug: string }, days: number | null): number | null {
+  if (days === null || plan.kind === 'LICENSE') return days;
+  throw new RekeyError({
+    statusCode: 400,
+    code: 'PLAN_LICENSE_TRIAL_NOT_APPLICABLE',
+    message: `Plan "${plan.slug}" does not sell a licence, so it cannot offer a trial without an account.`,
+    fix: 'Drop `licenseTrialDays`. It applies to LICENSE plans; a SUBSCRIPTION plan takes `trialDays`.',
+  });
+}
+
 export const plansService = {
   /**
    * `includeInactive` is the operator view; the default is the PUBLIC
@@ -334,6 +369,10 @@ export const plansService = {
 
     // Per-kind validation. Each kind requires its own bundle of fields;
     // surfacing the gap here prevents broken plans from being checked out.
+    if (input.licenseUpdateDays !== undefined) {
+      assertUpdateDaysApply({ kind, licenseKind: input.licenseKind ?? null, slug: input.slug }, input.licenseUpdateDays);
+    }
+    if (input.licenseTrialDays !== undefined) assertMachineTrialApplies({ kind, slug: input.slug }, input.licenseTrialDays);
     if (kind === 'LICENSE') {
       if (!input.licenseKind) {
         throw new RekeyError({
@@ -456,6 +495,8 @@ export const plansService = {
           ...(input.licenseKind !== undefined && { licenseKind: input.licenseKind }),
           ...(input.licenseSeatsAllowed !== undefined && { licenseSeatsAllowed: input.licenseSeatsAllowed }),
           ...(input.licenseDurationDays !== undefined && { licenseDurationDays: input.licenseDurationDays }),
+          ...(input.licenseUpdateDays !== undefined && { licenseUpdateDays: input.licenseUpdateDays }),
+          ...(input.licenseTrialDays !== undefined && { licenseTrialDays: input.licenseTrialDays }),
           ...(input.meterSlug !== undefined && { meterSlug: input.meterSlug }),
           ...(input.creditsAmount !== undefined && { creditsAmount: input.creditsAmount }),
           trialDays,
@@ -599,6 +640,7 @@ export const plansService = {
       name?: string;
       licenseSeatsAllowed?: number | null;
       licenseDurationDays?: number | null;
+      licenseUpdateDays?: number | null;
       creditsAmount?: number | null;
       localPrices?: PlanLocalPrices;
       /** Rank among the ranked plans. Null takes the plan out of the ranking. */
@@ -622,6 +664,9 @@ export const plansService = {
         }),
         ...(patch.licenseDurationDays !== undefined && {
           licenseDurationDays: patch.licenseDurationDays,
+        }),
+        ...(patch.licenseUpdateDays !== undefined && {
+          licenseUpdateDays: assertUpdateDaysApply(plan, patch.licenseUpdateDays),
         }),
         ...(patch.creditsAmount !== undefined && { creditsAmount: patch.creditsAmount }),
         ...(patch.localPrices !== undefined && { localPrices: patch.localPrices }),
@@ -673,6 +718,10 @@ export const plansService = {
       trialDays?: number;
       /** Rank among the ranked plans. Null takes the plan out of the ranking. */
       priority?: number | null;
+      /** LICENSE plans: days of new releases a purchase includes. Null means every release. */
+      licenseUpdateDays?: number | null;
+      /** LICENSE plans: days one machine may run the app free, with no account. Null means no such trial. */
+      licenseTrialDays?: number | null;
       /** Whether a buyer's country may select one of this plan's other prices. */
       localPrices?: PlanLocalPrices;
       /** Slug of a plan a buyer must hold before checkout sells this one. Null clears it. */
@@ -770,6 +819,12 @@ export const plansService = {
         ...(patch.interval !== undefined && { interval: patch.interval }),
         ...(nextTrialDays !== undefined && { trialDays: nextTrialDays }),
         ...(patch.priority !== undefined && { priority: patch.priority }),
+        ...(patch.licenseUpdateDays !== undefined && {
+          licenseUpdateDays: assertUpdateDaysApply(plan, patch.licenseUpdateDays),
+        }),
+        ...(patch.licenseTrialDays !== undefined && {
+          licenseTrialDays: assertMachineTrialApplies(plan, patch.licenseTrialDays),
+        }),
         ...(patch.localPrices !== undefined && { localPrices: patch.localPrices }),
         ...(requiresPlanId !== undefined && {
           requiresPlan: requiresPlanId === null ? { disconnect: true } : { connect: { id: requiresPlanId } },

@@ -21,6 +21,7 @@ import { applyCheckoutApproved, applyCheckoutCompleted } from './apply-checkout.
 import { applySubscriptionGranted } from './apply-granted.js';
 import { applyPaymentFailed } from './apply-payment-failed.js';
 import { applyPaymentSucceeded } from './apply-payment.js';
+import { applyPaymentDisputed } from './apply-dispute.js';
 import { applyPaymentRefunded } from './apply-refund.js';
 import { applySubscriptionPeriodAdvanced, applySubscriptionStatusMirror } from './apply-status.js';
 import type { ApplyContext } from './apply-shared.js';
@@ -31,6 +32,7 @@ export { applySubscriptionGranted } from './apply-granted.js';
 export { applyPaymentFailed } from './apply-payment-failed.js';
 export { applyPaymentSucceeded } from './apply-payment.js';
 export { applyPaymentRefunded } from './apply-refund.js';
+export { applyPaymentDisputed } from './apply-dispute.js';
 export { applySubscriptionPeriodAdvanced } from './apply-status.js';
 
 /**
@@ -53,6 +55,8 @@ export async function applyBillingEvent(ev: DomainBillingEvent, ctx: ApplyContex
       return applyPaymentFailed(ev, ctx);
     case 'payment.refunded':
       return applyPaymentRefunded(ev, ctx);
+    case 'payment.disputed':
+      return applyPaymentDisputed(ev, ctx);
     case 'subscription.activated':
     case 'subscription.canceled':
     case 'subscription.past_due':

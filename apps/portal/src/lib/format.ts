@@ -78,6 +78,41 @@ export function formatPlanPrice(plan: PricePlan): string {
   return `${plan.price.formatted}${cadence(plan)}`;
 }
 
+/** The part of a catalogue plan that says what a buyer gets. */
+export interface GivingPlan {
+  kind?: string;
+  licenseKind?: string | null;
+  licenseSeatsAllowed?: number | null;
+  licenseDurationDays?: number | null;
+  licenseUpdateDays?: number | null;
+  trialDays?: number | null;
+}
+
+/**
+ * One line under a plan's name saying what buying it gives, from what the
+ * plan itself states. Null when there is nothing to add to the price.
+ *
+ * @example
+ * planGives({ kind: 'LICENSE', licenseKind: 'SEATS', licenseSeatsAllowed: 2 }); // 'A licence key for 2 computers. Pay once.'
+ * planGives({ kind: 'SUBSCRIPTION', trialDays: 14 }); // 'Free for 14 days, then billed.'
+ */
+export function planGives(plan: GivingPlan): string | null {
+  if (plan.kind === 'LICENSE') {
+    const updates = plan.licenseUpdateDays
+      ? ` Includes ${plan.licenseUpdateDays === 365 ? 'a year' : `${plan.licenseUpdateDays} days`} of new versions; the key keeps working after that.`
+      : '';
+    if (plan.licenseKind === 'SEATS' && plan.licenseSeatsAllowed) {
+      return `A licence key for ${plan.licenseSeatsAllowed} ${plan.licenseSeatsAllowed === 1 ? 'computer' : 'computers'}. Pay once.${updates}`;
+    }
+    if (plan.licenseKind === 'TIMED' && plan.licenseDurationDays) {
+      return `A licence key that works for ${plan.licenseDurationDays} days.`;
+    }
+    return `A licence key that does not expire. Pay once.${updates}`;
+  }
+  if (plan.kind === 'SUBSCRIPTION' && plan.trialDays) return `Free for ${plan.trialDays} days, then billed.`;
+  return null;
+}
+
 /**
  * The price shown after a plan's name in a list, or null when it would only
  * repeat the name, as for a free plan called "Free".

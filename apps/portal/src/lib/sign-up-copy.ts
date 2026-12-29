@@ -94,6 +94,25 @@ export function signUpErrorCopy(code: string, retryAfterSeconds?: number): SignU
   };
 }
 
+/**
+ * What a closed sign-up says to someone holding an invitation: the address
+ * they typed is not the invited one.
+ *
+ * @example
+ * invitedAddressCopy('j***@example.com');
+ */
+export function invitedAddressCopy(invitedEmail: string): SignUpError {
+  return {
+    field: 'email',
+    message: `Use the address your invitation was sent to, ${invitedEmail}.`,
+    offerSignIn: false,
+  };
+}
+
+export function isSignUpClosed(code: string): boolean {
+  return code === 'SIGNUP_DISABLED' || code === 'SIGNUP_REQUIRES_SECRET_KEY';
+}
+
 /** The API answer that means "check your inbox": a new address and a taken one alike. */
 export function isSignUpSent(code: string): boolean {
   return code === 'EMAIL_NOT_VERIFIED';

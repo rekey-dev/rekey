@@ -72,7 +72,7 @@ describe("a customer's licence machines", () => {
     const { items, page } = res.json().data as { items: Array<Record<string, unknown>>; page: { total: number } };
     expect(page.total).toBe(2);
     expect(Object.keys(items[0]!).sort()).toEqual(
-      ['fingerprintHint', 'firstSeenAt', 'id', 'label', 'lastSeenAt', 'status'].sort(),
+      ['appVersion', 'fingerprintHint', 'firstSeenAt', 'id', 'label', 'lastSeenAt', 'os', 'status'].sort(),
     );
     const laptop = items.find((i) => i.label === 'Work laptop')!;
     expect(laptop).toMatchObject({ status: 'ACTIVE', fingerprintHint: 'machin…' });

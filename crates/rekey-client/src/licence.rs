@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
@@ -12,6 +12,7 @@ use crate::error::Error;
 
 // A float because the server compares the parsed number, so `1.0` is version 1 there too.
 const FORMAT_VERSION: f64 = 1.0;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// One signing key set the server may use: an Ed25519 key and an ML-DSA-65
 /// key sharing a `kid`. Keys are base64url without padding, raw or DER
@@ -100,6 +101,49 @@ impl Licence {
 
     pub fn value(&self, key: &str) -> Option<EntitlementValue> {
         self.entitlements.get(key).cloned()
+    }
+
+    /// True when a build made at `built_at` is inside the licence's update
+    /// window: on or before `updates_until`, or any build when there is none.
+    /// [`Rekey::check`](crate::Rekey::check) does not test this.
+    ///
+    /// # Example
+    /// ```
+    /// use std::time::SystemTime;
+    /// use rekey_client::Licence;
+    ///
+    /// fn notice(licence: &Licence, built_at: SystemTime) -> Option<&'static str> {
+    ///     (!licence.covers_build(built_at)).then_some("Your licence covers an earlier version.")
+    /// }
+    /// ```
+    pub fn covers_build(&self, built_at: SystemTime) -> bool {
+        self.updates_until.is_none_or(|until| built_at <= until)
+    }
+
+    /// True once a day has passed since `issued_at`, which is how often an
+    /// online app should call [`Rekey::refresh`](crate::Rekey::refresh).
+    /// False while `now` is before `issued_at`.
+    ///
+    /// # Example
+    /// ```no_run
+    /// use std::time::SystemTime;
+    /// # use rekey_client::{Error, Rekey, State};
+    /// # fn example(rekey: &Rekey) -> Result<(), Error> {
+    /// if let State::Licensed(licence) = rekey.check()? {
+    ///     if licence.refresh_due(SystemTime::now()) {
+    ///         match rekey.refresh() {
+    ///             Ok(_) => {}
+    ///             Err(Error::Network { .. }) => {} // Offline: the stored file still works.
+    ///             Err(err) => return Err(err),
+    ///         }
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn refresh_due(&self, now: SystemTime) -> bool {
+        now.duration_since(self.issued_at)
+            .is_ok_and(|age| age >= REFRESH_INTERVAL)
     }
 }
 

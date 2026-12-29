@@ -46,6 +46,8 @@ import { BillingConfigSchema, ENTITLING_SUBSCRIPTION_STATUSES, isEntitlingStatus
 import { creditsService } from '../credits/credits.service.js';
 import { logCreditsGranted } from './money-events.js';
 import { licensesService, refundedPaymentOf } from '../licenses/licenses.service.js';
+import { endsWithSubscription, isTiedToSubscription } from '../licenses/licence-ends-with-subscription.js';
+import { sendLicenceReadyEmail } from '../licenses/licence-ready-email.js';
 
 /**
  * Free-tier fallback (#36): the Application's `billingConfig.defaultPlanSlug`
@@ -60,11 +62,20 @@ import { licensesService, refundedPaymentOf } from '../licenses/licenses.service
  * row nominated before that check, or a plan repriced after nomination, would
  * otherwise give every signed-in user a paid plan's entitlements for nothing.
  */
-async function loadDefaultPlan(applicationId: string): Promise<PlanWithDefaultPrice | null> {
-  const app = await prisma.application.findUnique({
-    where: { id: applicationId },
-    select: { billingConfig: true, tenantId: true },
-  });
+export interface KnownApplication {
+  id: string;
+  billingConfig: unknown;
+  tenantId: string;
+}
+
+async function loadDefaultPlan(applicationId: string, known?: KnownApplication): Promise<PlanWithDefaultPrice | null> {
+  const app =
+    known && known.id === applicationId
+      ? known
+      : await prisma.application.findUnique({
+          where: { id: applicationId },
+          select: { billingConfig: true, tenantId: true },
+        });
   if (!app) return null;
   const parsed = BillingConfigSchema.safeParse(app.billingConfig);
   const slug = parsed.success ? parsed.data.defaultPlanSlug : undefined;
@@ -126,6 +137,38 @@ function reportIgnoredDefaultPlan(tenantId: string, plan: PlanWithDefaultPrice):
  * issues nothing; once a later purchase makes the subscription entitle again,
  * provisioning for it issues a new licence.
  */
+/**
+ * A subscription plan's licence lasts as long as the subscription. A TIMED
+ * one already does, by its own expiry, and a licence plan is a purchase the
+ * buyer keeps.
+ */
+export function tiesLicenceToSubscription(plan: Pick<Plan, 'kind'>, licenseKind: string): boolean {
+  return plan.kind === 'SUBSCRIPTION' && licenseKind !== 'TIMED';
+}
+
+const DAY_MS = 86_400_000;
+
+/** Days of new releases a purchase of `plan` includes, or null when the licence gets every release. */
+function updateWindowDays(plan: Pick<Plan, 'kind' | 'licenseUpdateDays'>, licenseKind: string): number | null {
+  return plan.kind === 'LICENSE' && licenseKind !== 'TIMED' && plan.licenseUpdateDays ? plan.licenseUpdateDays : null;
+}
+
+/**
+ * When a TIMED licence ends, counted from `from`. The plan's own length when
+ * it has one. A plan without one still has to hand a paying customer a key
+ * that works, so it runs to the end of the period they paid for, or for a
+ * year when the purchase has no period.
+ */
+export function timedLicenceEnd(
+  plan: Pick<Plan, 'licenseDurationDays'>,
+  sub: Pick<Subscription, 'currentPeriodEnd'>,
+  from: Date,
+): Date {
+  if (plan.licenseDurationDays) return new Date(from.getTime() + plan.licenseDurationDays * DAY_MS);
+  if (sub.currentPeriodEnd) return sub.currentPeriodEnd > from ? sub.currentPeriodEnd : from;
+  return new Date(from.getTime() + 365 * DAY_MS);
+}
+
 function issuedLicence(held: readonly License[], sub: Subscription, paymentId: string | undefined): License | null {
   const unrefunded = held.find((licence) => refundedPaymentOf(licence) === null);
   if (unrefunded !== undefined) return unrefunded;
@@ -205,6 +248,9 @@ export function stillEntitling(now: Date) {
       // carries a provider id and so passes the term check below untouched;
       // this is what ends it when the renewal never comes.
       { OR: [{ accessEndsAt: null }, { accessEndsAt: { gt: now } }] },
+      // A failed payment grants access for a limited time, not for as long
+      // as the provider keeps retrying the card.
+      { OR: [{ status: { not: 'PAST_DUE' as const } }, { pastDueAccessEndsAt: null }, { pastDueAccessEndsAt: { gt: now } }] },
       // A term that has elapsed stops entitling, but only where the term is
       // the last word on the matter.
       //
@@ -459,6 +505,19 @@ export const entitlementsService = {
         });
       }
     }
+    // A usage allowance counts against a meter. Saving one for a meter that
+    // did not exist used to succeed and then fail at the first usage report
+    // with USAGE_METER_NOT_FOUND, far from the cause; the meter is made here.
+    if (args.kind === 'USAGE' && key !== '') {
+      const owner = await prisma.plan.findUnique({ where: { id: args.planId }, select: { applicationId: true } });
+      if (owner) {
+        await prisma.usageMeter.upsert({
+          where: { applicationId_slug: { applicationId: owner.applicationId, slug: key } },
+          create: { applicationId: owner.applicationId, slug: key, name: key, unit: 'unit' },
+          update: {},
+        });
+      }
+    }
     return prisma.planEntitlement.upsert({
       where: { planId_kind_key: { planId: args.planId, kind: args.kind, key } },
       create: {
@@ -623,6 +682,8 @@ export const entitlementsService = {
     paymentId?: string;
     /** Issue missing licences only, granting nothing else: for a purchase made before its plan issued one. */
     licencesOnly?: boolean;
+    /** Grant credits only: for a payment at the price of a plan the subscription has since left. */
+    creditsOnly?: boolean;
   }): Promise<void> {
     const sub = args.subscription;
     const [plan, application, endUser] = await Promise.all([
@@ -708,6 +769,7 @@ export const entitlementsService = {
             : 'Subscription credits renewal';
     for (const e of entitlements) {
       if (args.licencesOnly && e.kind !== 'LICENSE') continue;
+      if (args.creditsOnly && e.kind !== 'CREDIT') continue;
       if (e.kind === 'CREDIT' && e.quantity && e.quantity > 0) {
         if (legacyCredit !== null && legacyCredit.delta === e.quantity) {
           legacyCredit = null;
@@ -761,6 +823,27 @@ export const entitlementsService = {
         // Issuing what is missing must never roll a held licence's term forward.
         if (existing && args.licencesOnly) continue;
         if (existing) {
+          // Buying a licence plan again is how a holder renews their updates:
+          // the key stays, and the window moves on by the plan's length from
+          // where it ends, or from today when it has already ended. Once per
+          // purchase, so a replayed webhook does not add a second year.
+          const updateDays = updateWindowDays(plan, existing.kind);
+          // A purchase always carries its own reference; 'initial' is a
+          // payment event that named none, which is the first purchase again.
+          if (updateDays !== null && period !== 'initial' && existing.revokedAt === null && existing.updatesUntil !== null) {
+            const meta = (existing.metadata ?? {}) as Record<string, unknown>;
+            const anchor = `ent:${sub.id}:UPDATES:${period}`;
+            if (meta.lastUpdatesPurchase !== anchor && meta.issuedByPurchase !== anchor) {
+              const from = existing.updatesUntil > new Date() ? existing.updatesUntil : new Date();
+              await prisma.license.update({
+                where: { id: existing.id },
+                data: {
+                  updatesUntil: new Date(from.getTime() + updateDays * DAY_MS),
+                  metadata: { ...meta, lastUpdatesPurchase: anchor } as Prisma.InputJsonValue,
+                },
+              });
+            }
+          }
           // A TIMED license must be EXTENDED on renewal, the buyer is charged
           // every period, so its term has to roll forward. Push `expiresAt` out
           // by the plan's duration from `max(currentExpiry, now)` (so a late
@@ -772,11 +855,16 @@ export const entitlementsService = {
           // uses, so a same-period replay (e.g. invoice.paid + the synonymous
           // invoice.payment_succeeded) never double-extends, while the next
           // billing period (a distinct `currentPeriodEnd`) rolls the term once.
-          if (
-            existing.kind === 'TIMED' &&
-            plan.licenseDurationDays &&
-            existing.revokedAt === null
-          ) {
+          // A key handed out before licences ended with their subscription
+          // takes the rule on at its next renewal, so nobody who has already
+          // stopped paying loses a key on upgrade.
+          if (tiesLicenceToSubscription(plan, existing.kind) && !isTiedToSubscription(existing)) {
+            await prisma.license.update({
+              where: { id: existing.id },
+              data: { metadata: endsWithSubscription((existing.metadata ?? {}) as Record<string, unknown>) as Prisma.InputJsonValue },
+            });
+          }
+          if (existing.kind === 'TIMED' && existing.revokedAt === null) {
             const meta = (existing.metadata ?? {}) as Record<string, unknown>;
             const anchor = `ent:${sub.id}:LICENSE:${period}`;
             if (meta.lastProvisionedPeriod !== anchor) {
@@ -784,7 +872,7 @@ export const entitlementsService = {
                 existing.expiresAt && existing.expiresAt > new Date()
                   ? existing.expiresAt
                   : new Date();
-              const extended = new Date(base.getTime() + plan.licenseDurationDays * 86_400_000);
+              const extended = timedLicenceEnd(plan, sub, base);
               await prisma.license.update({
                 where: { id: existing.id },
                 data: {
@@ -797,18 +885,22 @@ export const entitlementsService = {
           }
           continue;
         }
-        const expiresAt =
-          e.licenseKind === 'TIMED' && plan.licenseDurationDays
-            ? new Date(Date.now() + plan.licenseDurationDays * 86_400_000)
-            : undefined;
+        const expiresAt = e.licenseKind === 'TIMED' ? timedLicenceEnd(plan, sub, new Date()) : undefined;
         const seatsAllowed = e.licenseKind === 'SEATS' && e.quantity ? e.quantity : undefined;
         // Stamp this period's anchor on a TIMED license at issue time, so a
         // later same-period renewal event (which finds `existing`) treats the
         // term as already covering this period and doesn't re-extend it. Later
         // periods carry a distinct anchor and do extend.
+        const updateDays = updateWindowDays(plan, e.licenseKind);
         const issueMetadata =
-          e.licenseKind === 'TIMED' ? { lastProvisionedPeriod: `ent:${sub.id}:LICENSE:${period}` } : undefined;
-        await licensesService.issue({
+          e.licenseKind === 'TIMED'
+            ? { lastProvisionedPeriod: `ent:${sub.id}:LICENSE:${period}` }
+            : tiesLicenceToSubscription(plan, e.licenseKind)
+              ? endsWithSubscription({})
+              : updateDays !== null
+                ? { issuedByPurchase: `ent:${sub.id}:UPDATES:${period}` }
+                : undefined;
+        const issued = await licensesService.issue({
           application,
           endUser, // owner/holder, always set
           planId: plan.id,
@@ -816,9 +908,12 @@ export const entitlementsService = {
           entitlementKey: e.key,
           ...(sub.beneficiaryOrgId !== null && { organizationId: sub.beneficiaryOrgId }),
           ...(expiresAt !== undefined && { expiresAt }),
+          ...(updateDays !== null && { updatesUntil: new Date(Date.now() + updateDays * DAY_MS) }),
           ...(seatsAllowed !== undefined && { seatsAllowed }),
           ...(issueMetadata !== undefined && { metadata: issueMetadata }),
+          source: 'purchase',
         });
+        sendLicenceReadyEmail(application, endUser.email, { planName: plan.name, licenseKey: issued.rawKey });
       }
       // FEATURE → resolved at read time. USAGE → hard cap enforced at
       // usage.record time (includedQuotaFor); nothing to materialize here.
@@ -888,7 +983,12 @@ export const entitlementsService = {
   async resolveGrants(
     applicationId: string,
     endUserId: string,
-    opts?: { organizationId?: string },
+    opts?: {
+      organizationId?: string;
+      application?: KnownApplication | undefined;
+      /** The plan of the licence being checked, so a key with no purchase behind it still carries its plan's features. */
+      licencePlanId?: string | undefined;
+    },
   ): Promise<{
     features: Record<string, boolean | number | string>;
     entitlements: ResolvedEntitlement[];
@@ -953,6 +1053,16 @@ export const entitlementsService = {
     for (const s of subs) {
       all.push(...applyOverrides(byPlan.get(s.planId) ?? [], s.entitlementOverrides));
     }
+    // A key issued by hand, or brought over from another seller, names a
+    // licence plan with no purchase behind it. Its holder has that plan's
+    // features all the same. A subscription plan is left out: what it gives
+    // lasts only as long as a subscription does.
+    if (opts?.licencePlanId && !subs.some((s) => s.planId === opts.licencePlanId)) {
+      const plan = await prisma.plan.findUnique({ where: { id: opts.licencePlanId } });
+      if (plan && plan.applicationId === applicationId && plan.kind === 'LICENSE') {
+        all.push(...(await this.resolveForPlan(plan)).filter((e) => e.kind === 'FEATURE'));
+      }
+    }
     // Free-tier fallback (#36): the Application's default plan applies on top of
     // what the subject's subscriptions grant, for feature gating without a $0
     // checkout. FEATURE only, CREDIT/LICENSE are stateful and need a real
@@ -976,7 +1086,7 @@ export const entitlementsService = {
     if (!suppressesFreeTier(subs)) {
       const def = opts?.organizationId
         ? await loadClaimedDefaultPlan(applicationId, opts.organizationId)
-        : await loadDefaultPlan(applicationId);
+        : await loadDefaultPlan(applicationId, opts?.application);
       if (def) {
         // Keys an OVERRIDE answered, and that RESOLVE to something.
         //

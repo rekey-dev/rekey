@@ -16,6 +16,7 @@ import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { recordMoneyPathBillingEvent, type BillingLogLogger } from '../billing-log/index.js';
 import { kickDeliveries } from '../webhooks/webhook.service.js';
+import { emailRefund } from './customer-billing-emails.js';
 import { enqueuePaymentEvent } from './webhooks/billing-events.js';
 import { restoreReversedCommission, reverseCommission } from '../referrals/commission-ledger.js';
 import { isolatedFromMoneyPath } from '../referrals/isolated.js';
@@ -133,6 +134,8 @@ export interface RefundFact {
   providerEventId?: string | undefined;
   /** A chargeback or a reversal the provider took, not a refund anyone issued. Ends nothing the payment bought. */
   chargeback?: boolean | undefined;
+  /** The chargeback is final: the dispute was lost or accepted. A full one ends the purchase like a full refund. */
+  disputeLost?: boolean | undefined;
 }
 
 export type RefundWriteOutcome =
@@ -215,6 +218,7 @@ export async function writeRefund(
         countedAfter,
         added,
         chargeback: fact.chargeback === true,
+        disputeLost: fact.disputeLost === true,
         failedAfterSettling,
         actor: actorOf(fact),
         provider: payment.provider,
@@ -308,7 +312,7 @@ export async function writeRefund(
     () => reverseCommission(tx, payment, { id: refund.id, totalRefunded: total, chargeback: fact.chargeback === true }),
     log,
   );
-  const deliveryIds = await enqueuePaymentEvent(tx, 'payment.refunded', payment.id, refund);
+  const deliveryIds = await enqueuePaymentEvent(tx, 'payment.refunded', payment.id, refund, fact.chargeback === true);
   deliveryIds.push(...(await outcomeOf(refund, settledSum([...rows, refund]) + unexplained, total, true)));
   return { kind: 'recorded', refund, total, deliveryIds };
 }
@@ -529,6 +533,13 @@ export const refundsService = {
       });
     }
     kickDeliveries(written.outcome.deliveryIds);
+    if (written.outcome.refund.status !== 'FAILED') {
+      void emailRefund(
+        payment.id,
+        { amount: written.outcome.refund.amount, currency: written.outcome.refund.currency, total: written.after.refundedAmount },
+        input.log,
+      );
+    }
     return { refund: toRefundDto(written.outcome.refund), payment: written.after };
   },
 

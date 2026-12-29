@@ -42,7 +42,8 @@ export async function accountCredentialRoutes(app: FastifyInstance): Promise<voi
         summary: "Email a six-digit code to the current user's verified address",
         description:
           'Proves the caller can read the mailbox before an account change a session alone must not make: ' +
-          '`set_password` for POST /auth/set-password, `delete_account` for DELETE /users/me. The code ' +
+          '`set_password` for POST /auth/set-password, `delete_account` for DELETE /users/me, `change_email` ' +
+          'for POST /users/me/email. The code ' +
           'works once, for 10 minutes; five wrong tries end it; a new request replaces it. It is never returned ' +
           'in the response.',
         security: [
@@ -72,8 +73,8 @@ export async function accountCredentialRoutes(app: FastifyInstance): Promise<voi
             403: `${IMPERSONATION_403} Or EMAIL_NOT_VERIFIED: the account's address is not confirmed, so a code sent to it proves nothing.`,
             409:
               'PASSWORD_ALREADY_SET: `set_password` asked for an account that already has a password; or ' +
-              'EMAIL_CODE_NOT_ACCEPTED: `delete_account` asked for an account with a password or an authenticator, ' +
-              'which confirms deletion with that. Nothing was sent.',
+              'EMAIL_CODE_NOT_ACCEPTED: `delete_account` or `change_email` asked for an account with a password ' +
+              'or an authenticator, which confirms the change with that. Nothing was sent.',
             429: `${AUTHENTICATED_ERRORS[429]} Or AUTH_EMAIL_RECIPIENT_CAPPED: this address has had the most auth emails allowed for now.`,
             503: 'EMAIL_CODE_NOT_SENT: the Application could not send the email; nothing was sent.',
           }),
@@ -83,12 +84,13 @@ export async function accountCredentialRoutes(app: FastifyInstance): Promise<voi
     async (req) => {
       const body = EmailCodeBody.parse(req.body);
       if (body.purpose === 'set_password') await assertFirstPasswordAllowed(req.application!, req.endUser!.id);
-      if (body.purpose === 'delete_account' && (await hasPasswordOrAuthenticator(req.endUser!.id))) {
+      if (body.purpose !== 'set_password' && (await hasPasswordOrAuthenticator(req.endUser!.id))) {
+        const route = body.purpose === 'delete_account' ? 'DELETE /api/v1/users/me' : 'POST /api/v1/users/me/email';
         throw new RekeyError({
           statusCode: 409,
           code: 'EMAIL_CODE_NOT_ACCEPTED',
-          message: 'This account confirms its deletion with its password or authenticator, so no code was sent.',
-          fix: 'Send `password`, or `code` from the authenticator, to DELETE /api/v1/users/me instead.',
+          message: 'This account confirms this change with its password or authenticator, so no code was sent.',
+          fix: `Send \`password\`, or \`code\` from the authenticator, to ${route} instead.`,
         });
       }
       const result = await sendEmailedCode({

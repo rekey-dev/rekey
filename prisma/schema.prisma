@@ -793,6 +793,7 @@ model Application {
   oauthIdentities     OAuthIdentity[]
   licenses            License[]
   licenseActivations  LicenseActivation[]
+  licenseTrials       LicenseTrial[]
   devices             Device[]
   releases            Release[]
   releaseStorage      ReleaseStorage?
@@ -827,6 +828,7 @@ model Application {
   freeTierClaims      FreeTierClaim[]
   orgFreeTierClaims   OrganizationFreeTierClaim[]
   checkoutSessions    CheckoutSession[]
+  guestCheckouts      GuestCheckout[]
   appDataCollections  AppDataCollection[]
   appDataDocuments    AppDataDocument[]
   referralPrograms       ReferralProgram[]
@@ -2109,6 +2111,7 @@ model EndUser {
   trialRedemptions        TrialRedemption[]
   freeTierClaims          FreeTierClaim[]
   checkoutSessions        CheckoutSession[]
+  guestCheckouts          GuestCheckout[]
   appDataDocuments        AppDataDocument[]
   referralPartners        ReferralPartner[]
   referredBy              ReferralAttribution[] @relation("ReferralReferee")
@@ -2262,6 +2265,8 @@ model License {
   keyPrefix     String        @map("key_prefix")
   keyHash       String        @unique @map("key_hash")
   expiresAt     DateTime?     @map("expires_at")
+  // The last release date this licence may install. Null means every release.
+  updatesUntil  DateTime?     @map("updates_until")
   seatsAllowed  Int?          @map("seats_allowed")
   /// Which of the plan's LICENSE entitlements issued this licence.
   ///
@@ -2276,6 +2281,12 @@ model License {
   entitlementKey String       @default("") @map("entitlement_key")
   // Notes the customer keeps about this license. Not user-facing.
   metadata      Json          @default("{}")
+  /// Set on every licence issued together in one batch (a reseller's order, a
+  /// site licence handed out key by key), so the batch can be listed, exported
+  /// and revoked as one. Null for a licence issued on its own or by a purchase.
+  batchId       String?       @map("batch_id")
+  /// The operator's own name for the batch, e.g. "Acme reseller, March".
+  batchLabel    String?       @map("batch_label")
   createdAt     DateTime      @default(now()) @map("created_at")
   updatedAt     DateTime      @updatedAt @map("updated_at")
   revokedAt     DateTime?     @map("revoked_at")
@@ -2285,6 +2296,7 @@ model License {
   organization Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   plan         Plan?             @relation(fields: [planId], references: [id], onDelete: SetNull)
   activations  LicenseActivation[]
+  keyCopy      LicenseKeyCopy?
 
   // keyHash lookups ride the @unique's index (see ApiKey.keyHash note).
   @@index([applicationId])
@@ -2296,7 +2308,23 @@ model License {
   // a revoked licence and its replacement share it, and making it unique would
   // turn a re-issue into a P2002 out of a webhook.
   @@index([applicationId, planId, entitlementKey])
+  @@index([applicationId, batchId])
   @@map("licenses")
+}
+
+/// The licence's current key, encrypted with ENCRYPTION_KEY, so its holder can
+/// read it again from their account instead of replacing it (which ends every
+/// activation). In its own table so that no read of a licence carries it: only
+/// the reveal path asks for this row. Absent for a licence issued before 4.0,
+/// which is replaced as before.
+model LicenseKeyCopy {
+  licenseId  String   @id @map("license_id")
+  ciphertext String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  license License @relation(fields: [licenseId], references: [id], onDelete: Cascade)
+
+  @@map("license_key_copies")
 }
 
 model LicenseActivation {
@@ -2312,6 +2340,9 @@ model LicenseActivation {
   lastSeenAt         DateTime @default(now()) @map("last_seen_at")
   // Human-readable hint from the activator (hostname, app version, etc.).
   label              String?
+  // What the app last said about itself on verify or refresh. Display only.
+  appVersion         String?  @map("app_version")
+  os                 String?
   // The Device row the same fingerprint resolved to under the license holder,
   // when one exists. Lets the device list and the seat list agree about which
   // machine is which; null for activations recorded before devices existed.
@@ -2331,6 +2362,29 @@ model LicenseActivation {
   @@index([applicationId, machineFingerprint])
   @@index([deviceId])
   @@map("license_activations")
+}
+
+/// A free trial of a licence plan on one machine, with no account behind it.
+/// One per machine and product for good, so the row outlives the trial.
+model LicenseTrial {
+  id            String   @id @default(cuid())
+  applicationId String   @map("application_id")
+  planId        String   @map("plan_id")
+  fingerprint   String
+  label         String?
+  /// Keyed hash of the address that started it, for the daily cap per address.
+  ipHash        String?  @map("ip_hash")
+  startedAt     DateTime @default(now()) @map("started_at")
+  expiresAt     DateTime @map("expires_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  plan        Plan        @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, fingerprint])
+  @@index([applicationId, startedAt])
+  @@index([applicationId, ipHash, startedAt])
+  @@index([planId])
+  @@map("license_trials")
 }
 
 // ============================================================================
@@ -2552,6 +2606,10 @@ model RefreshToken {
   // view. No FK for the same reason as OAuthAuthCode.organizationId: SetNull
   // on organization delete would silently re-scope the grant to personal.
   grantOrganizationId String? @map("grant_organization_id")
+  // For `kind: "mcp"` only: the MCP server the grant is for, carried across
+  // rotations like `scope`. Null means Rekey's hosted account tools, which is
+  // all a grant made before this column existed could reach.
+  resource      String?
   // Set when this token is rotated — points at the new token issued in its place.
   replacedById  String?   @map("replaced_by_id")
   // Device fingerprint captured at issue time. Used by /me/sessions to
@@ -2812,6 +2870,12 @@ model Plan {
   // issue time. (Absolute expiresAt isn't useful here — pre-purchases
   // would already be expired.)
   licenseDurationDays Int?        @map("license_duration_days")
+  // LICENSE plans: how long after purchase the buyer may install new
+  // releases. Null means every release, for as long as the key works.
+  licenseUpdateDays  Int?         @map("license_update_days")
+  // LICENSE plans: how long a machine may run the app free, with no account.
+  // Null means no such trial.
+  licenseTrialDays   Int?         @map("license_trial_days")
   // ── USAGE-kind config ───────────────────────────────────────────
   // Set when kind = USAGE. The meter must exist in the same Application's
   // catalog. We don't enforce a FK here because meters can be archived
@@ -2855,6 +2919,8 @@ model Plan {
   requiresPlan  Plan?          @relation("PlanRequiresPlan", fields: [requiresPlanId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   requiredBy    Plan[]         @relation("PlanRequiresPlan")
   subscriptions Subscription[]
+  guestCheckouts GuestCheckout[]
+  licenseTrials LicenseTrial[]
   licenses      License[]
   entitlements  PlanEntitlement[]
   trialRedemptions TrialRedemption[]
@@ -2895,6 +2961,7 @@ model PlanPrice {
   defaultFor  Plan[]      @relation("PlanDefaultPrice")
   subscriptions    Subscription[]
   checkoutSessions CheckoutSession[]
+  guestCheckouts   GuestCheckout[]
   payments         Payment[]
   creditLedger     CreditLedger[]
   couponRedemptions CouponRedemption[]
@@ -3014,6 +3081,10 @@ model Subscription {
   // `billingConfig.externalExpiryGraceDays`. Not `cancelAt`: nobody cancelled,
   // and an immediate cancellation must still be able to end it sooner.
   accessEndsAt     DateTime?       @map("access_ends_at")
+  // When a PAST_DUE subscription stops granting access, set as it goes past
+  // due from `billingConfig.pastDueGraceDays`. Read only while PAST_DUE; the
+  // row itself stays PAST_DUE so a late payment still brings it back.
+  pastDueAccessEndsAt DateTime?    @map("past_due_access_ends_at")
   /** Why the subscriber cancelled, when they said: one of CANCEL_REASONS. */
   cancelReason     String?         @map("cancel_reason")
   /** The subscriber's own words. Nulled by erasure. */
@@ -3131,6 +3202,58 @@ model CheckoutSession {
   @@index([expiresAt])
   @@index([endUserId, createdAt])
   @@map("checkout_sessions")
+}
+
+enum GuestCheckoutStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  // Paid, but nothing was issued: `unappliedReason` says why and the payment is
+  // an unapplied case.
+  UNAPPLIED
+}
+
+/// A checkout opened without an account. It names nobody until the provider
+/// says it was paid; `endUserId` is set then, from the payer's address.
+model GuestCheckout {
+  id                 String              @id @default(cuid())
+  applicationId      String              @map("application_id")
+  planId             String              @map("plan_id")
+  planPriceId        String?             @map("plan_price_id")
+  couponId           String?             @map("coupon_id")
+  endUserId          String?             @map("end_user_id")
+  provider           String
+  // Null only while the provider is being asked for the session.
+  providerSessionId  String?             @map("provider_session_id")
+  paymentMode        PaymentMode         @map("payment_mode")
+  currency           String
+  unitAmount         Int                 @map("unit_amount")
+  discountAmount     Int                 @default(0) @map("discount_amount")
+  chargeAmount       Int                 @map("charge_amount")
+  successUrl         String              @map("success_url")
+  cancelUrl          String              @map("cancel_url")
+  buyerCountry       String?             @map("buyer_country")
+  buyerCountrySource String?             @map("buyer_country_source")
+  status             GuestCheckoutStatus @default(PENDING)
+  unappliedReason    String?             @map("unapplied_reason")
+  expiresAt          DateTime            @map("expires_at")
+  completedAt        DateTime?           @map("completed_at")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+
+  application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  plan        Plan        @relation(fields: [planId], references: [id], onDelete: Cascade)
+  planPrice   PlanPrice?  @relation(fields: [planPriceId], references: [id], onDelete: SetNull)
+  coupon      Coupon?     @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  endUser     EndUser?    @relation(fields: [endUserId], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, provider, providerSessionId])
+  @@index([status, expiresAt])
+  @@index([couponId, status])
+  @@index([planId])
+  @@index([planPriceId])
+  @@index([endUserId])
+  @@map("guest_checkouts")
 }
 
 model Payment {
@@ -3471,6 +3594,8 @@ model CreditLedger {
   @@index([createdAt])
   @@index([paymentId])
   @@index([planPriceId])
+  @@index([endUserId])
+  @@index([organizationId])
   @@map("credit_ledger")
 }
 
@@ -3523,6 +3648,7 @@ model Coupon {
 
   application Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   redemptions CouponRedemption[]
+  guestCheckouts GuestCheckout[]
   amounts     CouponAmount[]
 
   @@unique([applicationId, code])
@@ -4257,6 +4383,9 @@ model OAuthAuthCode {
   // deleted fails that check and the grant stops working. SetNull would turn
   // the grant into a personal one nobody consented to.
   organizationId String?  @map("organization_id")
+  // The MCP server of the Application's own this grant is for (RFC 8707
+  // `resource`, canonical form). Null means Rekey's hosted account tools.
+  resource      String?
   expiresAt     DateTime  @map("expires_at")
   consumedAt    DateTime? @map("consumed_at")
   createdAt     DateTime  @default(now()) @map("created_at")

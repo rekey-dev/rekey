@@ -46,6 +46,11 @@ const WRITE_TIER_RULINGS: Readonly<Record<string, Ruling>> = {
   block_device: { tier: 'write', why: 'Refuses a device. Grants nothing.' },
   unblock_device: { tier: 'write', why: 'Undoes a block. Signing in still needs the end-user credentials.' },
   close_support_case: { tier: 'write', why: 'Ends support capabilities. Grants nothing.' },
+  revoke_end_user_sessions: { tier: 'write', why: 'Ends sessions. Signing in again still needs the end-user credentials.' },
+  unlock_end_user: { tier: 'write', why: 'Clears a lockout. Signing in still needs the end-user credentials.' },
+  release_license_activation: { tier: 'write', why: 'Frees a seat on a license that is already paid for. Issues no license and no key.' },
+  retry_webhook_delivery: { tier: 'write', why: 'Sends an event again to the endpoint it was already going to. Changes no destination.' },
+  send_test_webhook_event: { tier: 'write', why: 'Sends a placeholder event to an endpoint that already exists. Changes no destination and carries no data.' },
   create_usage_meter: { tier: 'write', why: 'Billing configuration.' },
   put_plan_entitlement: { tier: 'write', why: 'Billing configuration.' },
   create_plan: { tier: 'write', why: 'Billing configuration.' },
@@ -394,7 +399,7 @@ describe('operator MCP write tier cannot reach admin tier', () => {
       { method: 'POST', url: '/api/v1/tenant/workspace/invitations', payload: { email: 'rest-owner@example.com', role: 'OWNER' }, refusal: [401, 'TENANT_SESSION_INVALID'] },
       { method: 'PATCH', url: `/api/v1/tenant/workspace/members/${membership.id}`, payload: { role: 'OWNER' }, refusal: [401, 'TENANT_SESSION_INVALID'] },
       { method: 'PATCH', url: `/api/v1/tenant/applications/${f.appId}/auth-config`, payload: { appUrl: 'https://attacker.example' }, refusal: [403, 'OPERATOR_TOKEN_NOT_ACCEPTED'] },
-      { method: 'POST', url: `/api/v1/tenant/applications/${f.appId}/webhooks`, payload: { url: 'https://attacker.example/hook', events: ['*'] }, refusal: [401, 'TENANT_SESSION_INVALID'] },
+      { method: 'POST', url: `/api/v1/tenant/applications/${f.appId}/webhooks`, payload: { url: 'https://attacker.example/hook', events: ['*'] }, refusal: [403, 'OPERATOR_TOKEN_NOT_ACCEPTED'] },
     ] as const;
     for (const { refusal, ...attempt } of attempts) {
       const res = await app.inject({ ...attempt, headers: { authorization: `Bearer ${pat}` } });

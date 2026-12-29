@@ -49,6 +49,8 @@ describe('the plan catalogue', () => {
       'licenseDurationDays',
       'licenseKind',
       'licenseSeatsAllowed',
+      'licenseTrialDays',
+      'licenseUpdateDays',
       'meterSlug',
       'name',
       'price',

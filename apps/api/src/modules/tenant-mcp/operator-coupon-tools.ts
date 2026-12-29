@@ -53,6 +53,10 @@ const terms = {
     .max(200)
     .optional()
     .describe('PERCENT only. Limit the coupon to prices in these currencies. Empty or left out: any currency.'),
+  duration: z
+    .enum(['once', 'repeating', 'forever'])
+    .optional()
+    .describe('How many payments of a subscription it comes off: `once` (the default) the first, `repeating` those of the first `durationMonths` months, `forever` all of them. The last two need PERCENT and Stripe.'),
   planSlugs: z
     .array(z.string().min(1).max(40))
     .optional()
@@ -65,6 +69,7 @@ const CreateCouponArgs = z
     code: CodeArg,
     discountType: z.enum(['PERCENT', 'AMOUNT']),
     ...terms,
+    durationMonths: z.number().int().optional().describe('Required with `duration` `repeating`, 1 to 36.'),
     startsAt: z.string().datetime().optional().describe('ISO 8601. The coupon is refused before it.'),
     endsAt: z.string().datetime().optional().describe('ISO 8601. The coupon is refused after it.'),
     maxRedemptions: z.number().int().min(1).max(INT_MAX).optional().describe('Across every buyer and currency.'),
@@ -82,6 +87,7 @@ const UpdateCouponArgs = z
     amounts: terms.amounts.describe(
       'AMOUNT only. Replaces the whole set, so send every currency the coupon should keep.',
     ),
+    durationMonths: z.number().int().nullable().optional().describe('Required with `duration` `repeating`, 1 to 36.'),
     endsAt: z.string().datetime().nullable().optional().describe('ISO 8601. The coupon is refused after it. null removes the end.'),
     maxRedemptions: z
       .number()
@@ -149,6 +155,8 @@ export const operatorCouponTools: OperatorTool[] = [
         basisPoints: coupon.basisPoints,
         amounts: coupon.amounts,
         currencies: coupon.currencies,
+        duration: coupon.duration,
+        durationMonths: coupon.durationMonths,
       });
       return coupon;
     },
@@ -158,7 +166,7 @@ export const operatorCouponTools: OperatorTool[] = [
     description:
       `Change a coupon: switch it on or off, or change its discount, currencies, plans, end date or redemption caps. ${COUPON_SHAPE} Send ` +
       'at least one field. `amounts` replaces the whole set. `discountType` cannot be changed. A checkout already ' +
-      'open keeps the discount it was opened with. `endsAt`, `maxRedemptions` and `maxRedemptionsPerUser` each take a ' +
+      'open keeps the discount it was opened with, and so does a subscription already bought. `endsAt`, `maxRedemptions` and `maxRedemptionsPerUser` each take a ' +
       'value or null, which removes the end date or the cap. A cap below the redemptions already held (settled ones ' +
       'plus checkouts still open) is refused with COUPON_LIMIT_BELOW_REDEEMED, whose `fix` names the lowest cap ' +
       'accepted. Every change is written to the billing log as coupon.changed. Returns the coupon after the change.',

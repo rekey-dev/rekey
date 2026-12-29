@@ -85,7 +85,7 @@ export function registerPlansCommand(program: Command): void {
 
   plans
     .command('create')
-    .description('Create a Plan')
+    .description('Create a subscription plan, or with --kind LICENSE a licence plan that is paid for once')
     .requiredOption('--app <id>', 'Application id')
     .requiredOption('--slug <slug>')
     .requiredOption('--name <name>')
@@ -94,12 +94,12 @@ export function registerPlansCommand(program: Command): void {
     .option('--interval <interval>', 'MONTH | YEAR', 'MONTH')
     // Hidden, not deleted: a script written against the old contract gets the
     // explanation in the action instead of commander's bare "unknown option".
-    .addOption(
-      new Option('--kind <kind>', 'SUBSCRIPTION only on this route').default('SUBSCRIPTION').hideHelp(),
-    )
-    .addOption(new Option('--license-kind <kind>', 'Not supported here').hideHelp())
-    .addOption(new Option('--license-duration-days <int>', 'Not supported here').hideHelp())
-    .addOption(new Option('--license-seats-allowed <int>', 'Not supported here').hideHelp())
+    .option('--kind <kind>', 'SUBSCRIPTION | LICENSE. A LICENSE plan needs an operator token', 'SUBSCRIPTION')
+    .option('--license-kind <kind>', 'With --kind LICENSE: PERPETUAL | TIMED | SEATS, defaults to PERPETUAL')
+    .option('--license-duration-days <int>', 'With --license-kind TIMED: how many days a key works')
+    .option('--license-update-days <int>', 'With --license-kind PERPETUAL or SEATS: days of new versions a purchase includes (365 = a year)')
+    .option('--license-seats-allowed <int>', 'With --license-kind SEATS: how many computers a key covers')
+    .option('--license-trial-days <int>', 'With --kind LICENSE: days each computer may run the app free, with no account or key')
     .addOption(new Option('--meter-slug <slug>', 'Not supported here').hideHelp())
     .addOption(new Option('--credits-amount <int>', 'Not supported here').hideHelp())
     .action(async function (
@@ -114,6 +114,8 @@ export function registerPlansCommand(program: Command): void {
         kind: string;
         licenseKind?: string;
         licenseDurationDays?: string;
+        licenseUpdateDays?: string;
+        licenseTrialDays?: string;
         licenseSeatsAllowed?: string;
         meterSlug?: string;
         creditsAmount?: string;
@@ -151,11 +153,69 @@ export function registerPlansCommand(program: Command): void {
           fix: 'Use SUBSCRIPTION, LICENSE, USAGE, or CREDIT.',
         });
       }
+      if (opts.kind === 'LICENSE') {
+        const licenseKind = opts.licenseKind ?? 'PERPETUAL';
+        if (!['PERPETUAL', 'TIMED', 'SEATS'].includes(licenseKind)) {
+          fail(ctx, {
+            code: 'CLI_PLANS_LICENSE_KIND_INVALID',
+            message: `--license-kind must be PERPETUAL, TIMED or SEATS. Got "${licenseKind}".`,
+            fix: 'Use PERPETUAL for a key that never expires, TIMED with --license-duration-days, or SEATS with --license-seats-allowed.',
+          });
+        }
+        const wholeNumber = (value: string | undefined, flag: string, needed: boolean): number | undefined => {
+          if (value === undefined) {
+            if (needed) {
+              fail(ctx, {
+                code: 'CLI_PLANS_LICENSE_OPTION_MISSING',
+                message: `--license-kind ${licenseKind} needs ${flag}.`,
+                fix: `Add ${flag} with a whole number of 1 or more.`,
+              });
+            }
+            return undefined;
+          }
+          if (!/^[1-9]\d*$/.test(value.trim())) {
+            fail(ctx, {
+              code: 'CLI_PLANS_LICENSE_OPTION_INVALID',
+              message: `${flag} must be a whole number of 1 or more. Got "${value}".`,
+              fix: `Pass ${flag} as a number such as 2 or 365.`,
+            });
+          }
+          return Number(value);
+        };
+        const days = wholeNumber(opts.licenseDurationDays, '--license-duration-days', licenseKind === 'TIMED');
+        const seats = wholeNumber(opts.licenseSeatsAllowed, '--license-seats-allowed', licenseKind === 'SEATS');
+        const updateDays = wholeNumber(opts.licenseUpdateDays, '--license-update-days', false);
+        const trialDays = wholeNumber(opts.licenseTrialDays, '--license-trial-days', false);
+        const licence = await operatorRequest<PlanDto>({
+          ctx,
+          method: 'POST',
+          path: appPath(opts.app, '/plans'),
+          body: {
+            slug: opts.slug,
+            name: opts.name,
+            kind: 'LICENSE',
+            licenseKind,
+            ...(amountInt > 0 && { price: { currency: opts.currency.toUpperCase(), amount: amountInt } }),
+            ...(days !== undefined && { licenseDurationDays: days }),
+            ...(seats !== undefined && { licenseSeatsAllowed: seats }),
+            ...(updateDays !== undefined && { licenseUpdateDays: updateDays }),
+            ...(trialDays !== undefined && { licenseTrialDays: trialDays }),
+          },
+          scope: 'applications:write',
+        });
+        ok(ctx, licence, (d) => {
+          const price = d.prices.find((each) => each.isDefault);
+          process.stdout.write(`✓ ${d.slug} [${d.kind} ${licenseKind}]  ${price ? `${formatMoney(price.amount, price.currency)} once` : 'free'}\n`);
+        });
+        return;
+      }
       const unsupported: string[] = [];
       if (opts.kind !== 'SUBSCRIPTION') unsupported.push(`--kind ${opts.kind}`);
       for (const [value, flag] of [
         [opts.licenseKind, '--license-kind'],
         [opts.licenseDurationDays, '--license-duration-days'],
+        [opts.licenseUpdateDays, '--license-update-days'],
+        [opts.licenseTrialDays, '--license-trial-days'],
         [opts.licenseSeatsAllowed, '--license-seats-allowed'],
         [opts.meterSlug, '--meter-slug'],
         [opts.creditsAmount, '--credits-amount'],
@@ -166,10 +226,10 @@ export function registerPlansCommand(program: Command): void {
         fail(ctx, {
           code: 'CLI_PLANS_KIND_UNSUPPORTED',
           message:
-            '`rekey plans create` builds SUBSCRIPTION plans only, so it cannot honour ' +
+            '`rekey plans create` builds SUBSCRIPTION and LICENSE plans, so it cannot honour ' +
             `${unsupported.join(', ')}.`,
           fix:
-            'Create LICENSE, USAGE and CREDIT plans in the panel (Application to Plans), or with ' +
+            'Licence options go with --kind LICENSE. Create USAGE and CREDIT plans in the panel (your product, Plans), or with ' +
             'POST /api/v1/tenant/applications/:id/plans and an operator token, which implements ' +
             'every kind.',
         });

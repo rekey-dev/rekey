@@ -2,13 +2,24 @@ import * as React from 'react';
 import type { Metadata } from 'next';
 import Link from '@/components/Link';
 import { redirect } from 'next/navigation';
-import { errorQuery, publicPost, PanelApiError } from '@/lib/api';
+import { errorQuery, publicGet, publicPost, PanelApiError } from '@/lib/api';
 import { API_URL_MISSING_MESSAGES } from '@/lib/error-code';
 import { SubmitButton } from '@/components/SubmitButton';
 import { AuthCard } from '@/components/AuthCard';
 import { Banner } from '@/components/Banner';
+import { NoOperatorEmail } from './no-operator-email';
 
 export const metadata: Metadata = { title: 'Reset your password · Rekey' };
+
+/** Unknown counts as able: an API that cannot answer this still answers the form. */
+async function serverSendsOperatorEmail(): Promise<boolean> {
+  try {
+    const { operatorEmail } = await publicGet<{ operatorEmail: string }>('/api/v1/tenant/auth/operator-email');
+    return operatorEmail !== 'not_configured';
+  } catch {
+    return true;
+  }
+}
 
 async function request(formData: FormData): Promise<void> {
   'use server';
@@ -53,6 +64,8 @@ export default async function ForgotPasswordPage({
   // Only codes we have copy for render a banner, an unrecognized `?error=`
   // value shows nothing rather than an unexplained "something went wrong".
   const error = typeof params.error === 'string' ? ERR[params.error] : undefined;
+
+  if (!(await serverSendsOperatorEmail())) return <NoOperatorEmail />;
 
   return (
     <AuthCard action={request} title="Reset password" spacing="sm">

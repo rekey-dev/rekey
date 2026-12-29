@@ -155,7 +155,7 @@ const primaryBtn =
   'rounded-md bg-[var(--color-primary)] px-3 py-2 text-sm font-medium text-[var(--color-primary-fg)] hover:bg-[var(--color-primary-hover)] disabled:opacity-60';
 const plainBtn =
   'rounded-md border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] disabled:opacity-60';
-const linkBtn = 'text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-60';
+const linkBtn = 'text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 disabled:opacity-60';
 
 const levelOptions = SUPPORT_LEVELS.map((l) => (
   <option key={l} value={l}>

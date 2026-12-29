@@ -9,6 +9,8 @@ import type { PortalConfig } from './config';
 /** What a section may ask of the signed-in customer. */
 export interface PortalNavSession {
   user: { email: string; activeOrganizationId?: string | null };
+  /** The customer holds at least one licence key, of any status. */
+  holdsLicences?: boolean;
 }
 
 export interface PortalNavItem {
@@ -24,6 +26,7 @@ export interface PortalNavItem {
  */
 export const PORTAL_NAV: readonly PortalNavItem[] = [
   { href: '', label: 'Overview', show: () => true },
+  { href: '/licenses', label: 'Licences', show: (_config, session) => session.holdsLicences === true },
   { href: '/devices', label: 'Devices', show: (config) => config.auth.devices },
   { href: '/security', label: 'Security', show: () => true },
   { href: '/profile', label: 'Profile', show: () => true },

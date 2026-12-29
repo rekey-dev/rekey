@@ -276,6 +276,7 @@ impl Rekey {
         installed_version: &str,
         max_age: Option<Duration>,
     ) -> Result<Update, Error> {
+        self.remember_app_version(installed_version);
         match self.release_manifest(target, max_age)? {
             Some(manifest) => manifest.update_for(installed_version, &self.fingerprint()?),
             None => Ok(Update::None),

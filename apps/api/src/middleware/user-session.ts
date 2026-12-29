@@ -16,7 +16,13 @@
 
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { RekeyError } from '../lib/error.js';
-import { verifyUserAccessTokenAnyAlg, type UserSessionClaims } from '../lib/jwt.js';
+import {
+  slotlessSessionOf,
+  verifyUserAccessTokenAnyAlg,
+  type SlotlessSession,
+  type UserSessionClaims,
+} from '../lib/jwt.js';
+import { websiteClaim } from '../lib/website-caller.js';
 import { prisma } from '../lib/prisma.js';
 import { authService, type PublicEndUser } from '../modules/auth/auth.service.js';
 import { accessTokenEndedByStamp } from '../lib/session-stamp.js';
@@ -66,11 +72,11 @@ declare module 'fastify' {
     /** Whether the signed-in user has a password, read with the session. Never the hash itself. */
     endUserHasPassword?: boolean;
     /**
-     * True when the user token is an `eu_portal` token: a hosted-portal session
-     * on a device-bound app, holding no device slot. A route that re-mints the
-     * session passes it on so the new pair stays a portal session.
+     * Set when the user token belongs to a session that holds no device slot
+     * on a device-bound app: the hosted portal's, or a listed website's. A
+     * route that re-mints the session passes it on so the new pair stays one.
      */
-    portalSession?: boolean;
+    slotlessSession?: SlotlessSession | null;
     /**
      * The session (refresh-token family, `RefreshToken.sessionId`) this
      * request's user token was minted for, from its `sid` claim. Undefined for
@@ -125,7 +131,7 @@ export async function requireUserSession(
     presented,
     request.application.id,
     request.application.tokenGeneration,
-    { acceptPortal: request.internalCaller },
+    { acceptPortal: request.internalCaller, acceptWebsite: websiteClaim(request)?.allowed === true },
   );
   if (!claims) {
     throw new RekeyError({
@@ -203,7 +209,7 @@ export async function requireUserSession(
   request.endUser = endUser;
   request.endUserHasPassword = hasPassword;
   request.sessionStamp = sessionsInvalidBefore;
-  request.portalSession = claims.typ === 'eu_portal';
+  request.slotlessSession = slotlessSessionOf(claims.typ);
   if (claims.sid) request.userSessionId = claims.sid;
   if (claims.dev) request.deviceId = claims.dev;
 

@@ -223,13 +223,14 @@ async function scrubPayloads(
 /**
  * Erase one end-user. Caller MUST have already authorized + confirmed the user
  * belongs to `applicationId` (the route does this). `actor` (the operator,
- * or the end user deleting their own account) is recorded on the tombstone
+ * the end user deleting their own account, or `system` with the API key id for
+ * the customer's backend) is recorded on the tombstone
  * for the audit trail.
  */
 export async function eraseEndUser(args: {
   applicationId: string;
   endUserId: string;
-  actor: { type: 'operator' | 'end_user'; id: string };
+  actor: { type: 'operator' | 'end_user' | 'system'; id: string };
 }): Promise<EraseResult> {
   const { applicationId, endUserId, actor } = args;
 
@@ -347,6 +348,14 @@ export async function eraseEndUser(args: {
       },
       select: { id: true, releasedAt: true },
     });
+    // A trial has no account, but one started on a machine of theirs carries
+    // the name they gave it. The row stays, or the machine would get a second.
+    if (fingerprints.length > 0) {
+      await tx.licenseTrial.updateMany({
+        where: { applicationId, fingerprint: { in: fingerprints } },
+        data: { label: null, ipHash: null },
+      });
+    }
     const now = new Date();
     for (const a of activations) {
       // Released as well as tombstoned: a seat held by a machine nobody can
@@ -357,6 +366,8 @@ export async function eraseEndUser(args: {
         data: {
           machineFingerprint: `erased:${a.id}`,
           label: null,
+          appVersion: null,
+          os: null,
           deviceId: null,
           ...(a.releasedAt === null && { releasedAt: now }),
         },
@@ -578,7 +589,7 @@ export async function eraseEndUser(args: {
       UPDATE security_events SET metadata = metadata - 'reason'
       WHERE application_id = ${applicationId}
         AND subject_end_user_id = ${endUserId}
-        AND type IN ('end_user.banned', 'end_user.device_blocked')
+        AND type IN ('end_user.banned', 'end_user.device_blocked', 'end_user.email_changed_by_operator')
         AND metadata ? 'reason'`;
 
     // Support cases: rows KEPT as the record of what operators did, the open

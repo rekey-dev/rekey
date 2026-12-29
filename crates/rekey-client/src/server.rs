@@ -8,6 +8,7 @@ use crate::error::Error;
 // Activation is the existing verify call, which answers with the licence file.
 pub(crate) const ISSUE_PATH: &str = "/api/v1/licenses/verify";
 pub(crate) const REFRESH_PATH: &str = "/api/v1/licenses/refresh";
+pub(crate) const TRIAL_PATH: &str = "/api/v1/licenses/trial";
 pub(crate) const RELEASE_PATH: &str = "/api/v1/licenses/deactivate";
 
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -27,12 +28,24 @@ pub(crate) fn agent(timeout: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
-/// The three calls the client makes to the server. Each returns the licence
+/// The calls the client makes to the server. Each returns the licence
 /// file as JSON text, or nothing for a release. Issue may succeed without a
 /// file: the seat is taken, but the machine is blocked or the server could not sign.
 pub(crate) trait LicenceServer: Send + Sync {
-    fn issue(&self, key: &str, fingerprint: &str) -> Result<Option<String>, Error>;
-    fn refresh(&self, key: &str, fingerprint: &str) -> Result<String, Error>;
+    fn issue(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        label: Option<&str>,
+        app_version: Option<&str>,
+    ) -> Result<Option<String>, Error>;
+    fn refresh(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        app_version: Option<&str>,
+    ) -> Result<String, Error>;
+    fn start_trial(&self, plan_slug: &str, fingerprint: &str) -> Result<String, Error>;
     fn release(&self, key: &str, fingerprint: &str) -> Result<(), Error>;
 }
 
@@ -62,6 +75,19 @@ struct ServerError {
     message: String,
 }
 
+fn key_and_machine(key: &str, fingerprint: &str) -> Value {
+    json!({ "key": key, "machineFingerprint": fingerprint })
+}
+
+/// The app's version and OS, which the operator sees beside this machine.
+fn with_app_details(mut body: Value, app_version: Option<&str>) -> Value {
+    body["os"] = std::env::consts::OS.into();
+    if let Some(version) = app_version {
+        body["appVersion"] = version.into();
+    }
+    body
+}
+
 impl HttpLicenceServer {
     pub(crate) fn new(api_url: &str, publishable_key: &str) -> Self {
         HttpLicenceServer {
@@ -71,8 +97,7 @@ impl HttpLicenceServer {
         }
     }
 
-    fn post(&self, path: &str, key: &str, fingerprint: &str) -> Result<Outcome, Error> {
-        let body = json!({ "key": key, "machineFingerprint": fingerprint }).to_string();
+    fn post(&self, path: &str, body: &Value) -> Result<Outcome, Error> {
         let network = |err: ureq::Error| Error::Network {
             detail: err.to_string(),
         };
@@ -81,7 +106,7 @@ impl HttpLicenceServer {
             .post(format!("{}{path}", self.api_url))
             .header("Authorization", format!("Bearer {}", self.publishable_key))
             .header("Content-Type", "application/json")
-            .send(body)
+            .send(body.to_string())
             .map_err(network)?;
         let status = response.status().as_u16();
         let text = response.body_mut().read_to_string().map_err(network)?;
@@ -115,32 +140,53 @@ impl HttpLicenceServer {
         }
     }
 
-    fn post_for_file(
-        &self,
-        path: &str,
-        key: &str,
-        fingerprint: &str,
-    ) -> Result<Option<String>, Error> {
+    fn post_for_file(&self, path: &str, body: &Value) -> Result<Option<String>, Error> {
         Ok(self
-            .post(path, key, fingerprint)?
+            .post(path, body)?
             .license_file
             .map(|file| file.to_string()))
     }
-}
 
-impl LicenceServer for HttpLicenceServer {
-    fn issue(&self, key: &str, fingerprint: &str) -> Result<Option<String>, Error> {
-        self.post_for_file(ISSUE_PATH, key, fingerprint)
-    }
-
-    fn refresh(&self, key: &str, fingerprint: &str) -> Result<String, Error> {
-        self.post_for_file(REFRESH_PATH, key, fingerprint)?
+    fn post_for_required_file(&self, path: &str, body: &Value) -> Result<String, Error> {
+        self.post_for_file(path, body)?
             .ok_or_else(|| Error::MalformedLicence {
                 detail: "the server answered ok without a file".to_string(),
             })
     }
+}
+
+impl LicenceServer for HttpLicenceServer {
+    fn issue(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        label: Option<&str>,
+        app_version: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        let mut body = with_app_details(key_and_machine(key, fingerprint), app_version);
+        if let Some(label) = label {
+            body["label"] = label.into();
+        }
+        self.post_for_file(ISSUE_PATH, &body)
+    }
+
+    fn refresh(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        app_version: Option<&str>,
+    ) -> Result<String, Error> {
+        let body = with_app_details(key_and_machine(key, fingerprint), app_version);
+        self.post_for_required_file(REFRESH_PATH, &body)
+    }
+
+    fn start_trial(&self, plan_slug: &str, fingerprint: &str) -> Result<String, Error> {
+        let body = json!({ "planSlug": plan_slug, "fingerprint": fingerprint });
+        self.post_for_required_file(TRIAL_PATH, &body)
+    }
 
     fn release(&self, key: &str, fingerprint: &str) -> Result<(), Error> {
-        self.post(RELEASE_PATH, key, fingerprint).map(|_| ())
+        self.post(RELEASE_PATH, &key_and_machine(key, fingerprint))
+            .map(|_| ())
     }
 }

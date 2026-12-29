@@ -8,6 +8,10 @@
  * Format on disk: `v1.<iv-hex>.<authTag-hex>.<ciphertext-hex>`. The version
  * prefix lets us rotate the algorithm later without breaking old rows.
  *
+ * `ENCRYPTION_KEY_PREVIOUS`, set only while the key is being replaced, is tried
+ * after the current key. GCM authenticates every value, so the wrong key always
+ * fails and never yields garbage. Writes use the current key only.
+ *
  * Without a key, which only the test suite can reach, values are written as
  * `plain.<json-hex>`. Such rows written by older releases still decrypt.
  */
@@ -17,9 +21,14 @@ import { env } from '../config/env.js';
 
 const ALGO = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96 bits, recommended for GCM
+const AUTH_TAG_LENGTH = 16;
 
 function key(): Buffer | null {
   return env.ENCRYPTION_KEY ? Buffer.from(env.ENCRYPTION_KEY, 'hex') : null;
+}
+
+function previousKey(): Buffer | null {
+  return env.ENCRYPTION_KEY_PREVIOUS ? Buffer.from(env.ENCRYPTION_KEY_PREVIOUS, 'hex') : null;
 }
 
 /**
@@ -53,13 +62,42 @@ export function decryptJson<T = unknown>(stored: string): T {
   if (!k) {
     throw new Error('ENCRYPTION_KEY is not set, so Rekey cannot decrypt v1 ciphertext.');
   }
+  const previous = previousKey();
+  if (!previous) return openV1<T>(stored, k);
+  try {
+    return openV1<T>(stored, k);
+  } catch {
+    return openV1<T>(stored, previous);
+  }
+}
+
+function openV1<T>(stored: string, k: Buffer): T {
   const [, ivHex, tagHex, ctHex] = stored.split('.');
   if (!ivHex || !tagHex || !ctHex) throw new Error('Malformed v1 ciphertext');
-  const iv = Buffer.from(ivHex, 'hex');
-  const tag = Buffer.from(tagHex, 'hex');
-  const ct = Buffer.from(ctHex, 'hex');
-  const decipher = createDecipheriv(ALGO, k, iv);
-  decipher.setAuthTag(tag);
-  const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+  const decipher = createDecipheriv(ALGO, k, Buffer.from(ivHex, 'hex'), { authTagLength: AUTH_TAG_LENGTH });
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  const plain = Buffer.concat([decipher.update(Buffer.from(ctHex, 'hex')), decipher.final()]);
   return JSON.parse(plain.toString('utf8')) as T;
+}
+
+/**
+ * The same value encrypted under the current key, or null when it already is.
+ * Throws when neither key opens it.
+ *
+ * @example
+ *   const next = reencryptUnderCurrentKey(row.ciphertext);
+ *   if (next) await save(next);
+ */
+export function reencryptUnderCurrentKey(stored: string): string | null {
+  const k = key();
+  if (!k) throw new Error('ENCRYPTION_KEY is not set, so there is no key to encrypt under.');
+  if (stored.startsWith('v1.')) {
+    try {
+      openV1(stored, k);
+      return null;
+    } catch {
+      return encryptJson(decryptJson(stored));
+    }
+  }
+  return encryptJson(decryptJson(stored));
 }

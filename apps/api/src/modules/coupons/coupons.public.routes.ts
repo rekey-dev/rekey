@@ -10,7 +10,7 @@ import { requireUserSession } from '../../middleware/user-session.js';
 import { requireBillingEnabled } from '../../middleware/billing-enabled.js';
 import { ok, errs, ref } from '../../lib/openapi.js';
 import { COUNTRY_INPUT, resolveBuyerCountry } from '../billing/buyer-country.js';
-import { resolveCheckoutDiscount } from '../billing/checkout-discount.js';
+import { couponToApply, resolveCheckoutDiscount } from '../billing/checkout-discount.js';
 import { loadCheckoutPreviewRows, previewCheckoutPrice, previewCheckoutProvider } from '../billing/checkout-preview.js';
 import { requiredPlanStatus } from '../billing/checkout-required-plan.js';
 import { assertCheckoutSubject } from '../billing/checkout-subject.js';
@@ -146,7 +146,8 @@ export async function couponsPublicRoutes(app: FastifyInstance): Promise<void> {
               'the currency the checkout would charge (`details.chargedCurrency`); or COUPON_NO_DISCOUNT: ' +
               'it takes nothing off this price; or COUPON_FULL_DISCOUNT_UNSUPPORTED: it covers the whole ' +
               'price of a one-time purchase; or BILLING_DISCOUNT_UNSUPPORTED: the provider the checkout ' +
-              'would use cannot apply a discount on this kind of purchase; or ' +
+              'would use cannot apply a discount on this kind of purchase; or COUPON_DURATION_UNSUPPORTED: ' +
+              'it cannot take this coupon off more than the first payment; or ' +
               'BILLING_CURRENCY_NOT_ALLOWED: `currency` was sent with a publishable key; or ' +
               'BILLING_PLAN_CURRENCY_UNAVAILABLE: the plan has no price in `currency`; or ' +
               'BILLING_NO_PROVIDER_FOR_CURRENCY: no provider the checkout could use charges `currency`.',
@@ -225,7 +226,7 @@ export async function couponsPublicRoutes(app: FastifyInstance): Promise<void> {
         plan: priced,
         provider: await previewCheckoutProvider(preview),
         isOneTime: isOneTimePlan(plan),
-        coupon: { couponId: result.coupon.id, code: result.coupon.code, discountAmount: result.discountAmount },
+        coupon: couponToApply(result),
         endUserId: req.endUser!.id,
       });
       const currency = priced.currency.toUpperCase();

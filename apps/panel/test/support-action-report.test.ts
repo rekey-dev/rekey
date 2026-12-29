@@ -48,12 +48,13 @@ const shared = path.join(euDir, 'shared.ts');
  * they were submitted from, so nothing else navigates and the redirect is the
  * only thing that could have delivered the answer.
  */
-const OVERVIEW_ACTIONS = ['sendPasswordReset', 'sendVerification'];
+const OVERVIEW_ACTIONS = ['sendPasswordReset', 'sendVerification', 'changeEmail'];
 
 function actionFormHeads(source: string): string[] {
   const text = blankBlockComments(source);
   const heads: string[] = [];
-  for (const match of text.matchAll(/<ActionForm\b/g)) {
+  // RevealActionForm submits through ActionForm, so its redirect is committed the same way.
+  for (const match of text.matchAll(/<(?:Reveal)?ActionForm\b/g)) {
     let i = match.index + match[0].length;
     let depth = 0;
     for (; i < text.length; i += 1) {

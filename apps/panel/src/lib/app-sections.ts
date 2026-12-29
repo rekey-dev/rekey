@@ -62,6 +62,7 @@ export const SEG_SCOPE: Record<string, Scope | null> = {
   billing: 'billing:read',
   plans: 'billing:read',
   payments: 'billing:read',
+  subscriptions: 'billing:read',
   dunning: 'billing:read',
   'unapplied-payments': 'billing:read',
   'billing-log': 'billing:read',
@@ -123,6 +124,7 @@ export const BILLING_GATED_SEGS: readonly string[] = [
   'revenue',
   'plans',
   'payments',
+  'subscriptions',
   'dunning',
   'unapplied-payments',
   'billing-log',
@@ -186,6 +188,7 @@ export const APP_SECTION_GROUPS: AppSectionGroup[] = [
     label: 'Payments',
     sections: [
       { seg: 'payments', label: 'Payments', keywords: 'billing charges refunds invoices' },
+      { seg: 'subscriptions', label: 'Subscriptions', keywords: 'billing renewals renewing trials cancelling churn past due subscribers' },
       { seg: 'revenue', label: 'Revenue', keywords: 'billing overview mrr chart' },
       { seg: 'unapplied-payments', label: 'Unapplied', keywords: 'billing unmatched payments' },
       { seg: 'dunning', label: 'Failed-payment recovery', keywords: 'billing dunning failed payments retries' },
@@ -256,10 +259,10 @@ export const APP_SECTION_GROUPS: AppSectionGroup[] = [
       {
         seg: 'auth',
         label: 'Sign-in methods',
-        keywords: 'developers authentication methods password sign-in mfa magic link passkeys',
+        keywords: 'developers authentication methods password sign-in mfa magic link passkeys devices device binding website',
         heading: 'Sign-in and access',
       },
-      { seg: 'oauth', label: 'Sign-in providers', keywords: 'developers authentication oauth google microsoft github social' },
+      { seg: 'oauth', label: 'Sign-in providers', keywords: 'developers authentication oauth google microsoft github social redirect uri desktop' },
       // Both role catalogs on one page: splitting them put the word "roles" on
       // two pages meaning different things, with no place to see the difference.
       { seg: 'roles', label: 'Roles', keywords: 'developers users permissions organization roles team account' },

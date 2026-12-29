@@ -210,6 +210,32 @@ describe('the consent screen', () => {
     expect(await redirectOf(() => consent())).toBe(`/acme/login?return=authorize%3A${ID}`);
   });
 
+  it('names an MCP server of the application and its host, and says nothing of the account', async () => {
+    state.signedIn = true;
+    const resource = {
+      uri: 'https://mcp.acme.example/mcp',
+      name: 'Acme <b>Notes</b>',
+      description: 'Your notes, from any assistant.',
+      scopes: [{ name: 'notes:read', description: 'Read your notes' }],
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json(200, { ...PREVIEW, scope: 'notes:read', resource }));
+    const html = await consent();
+    expect(html).toContain('Let this app use Acme &lt;b&gt;Notes&lt;/b&gt; as you?');
+    expect(html).toContain('>mcp.acme.example</span>');
+    expect(html).toContain('Your notes, from any assistant.');
+    expect(html).toContain('<li>Read your notes</li>');
+    expect(html).toContain('can do is decided by Acme Tools.');
+    expect(html).not.toContain('<b>');
+    expect(html).not.toMatch(/account details|without changing them|access to your/);
+  });
+
+  it('says what is allowed when the MCP server lists no permissions', async () => {
+    state.signedIn = true;
+    const resource = { uri: 'https://mcp.acme.example/mcp', name: 'Acme Notes', description: null, scopes: [] };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json(200, { ...PREVIEW, scope: '', resource }));
+    expect(await consent()).toContain('<li>Use Acme Notes as you</li>');
+  });
+
   it('shows the app, the client as a label, the destination, the scopes and the account', async () => {
     state.signedIn = true;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(200, PREVIEW));

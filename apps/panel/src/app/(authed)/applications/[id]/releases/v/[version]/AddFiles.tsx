@@ -15,8 +15,10 @@ import {
 } from '@/lib/release-form';
 import { safeFileName, signedFileName } from '@rekey.dev/shared-types';
 import { detectInstaller, readSignatureText } from '@/lib/release-file-detect';
+import { noAnswerReason, type UploadCheck } from '@/lib/release-upload-check';
 import { sha512Base64 } from '@/lib/sha512';
 import { FILE_COLUMNS, FilesHead } from './FilesHead';
+import { UploadCorsRule } from '../../UploadCorsRule';
 
 /** What is sent to ask for somewhere to upload one file: the file, and the release it is for. */
 export interface UploadRequest {
@@ -48,7 +50,7 @@ type Progress =
   | { step: 'reading' | 'uploading'; progress: number | null }
   | { step: 'adding' }
   | { step: 'done' }
-  | { step: 'failed'; message: string };
+  | { step: 'failed'; message: string; blockedByBucket?: boolean };
 
 type Item =
   | {
@@ -169,6 +171,7 @@ export function AddFiles({
   start,
   add,
   attach,
+  explainNoAnswer,
   setupHref,
   rows,
   fileCount = 0,
@@ -181,6 +184,8 @@ export function AddFiles({
   start: (file: UploadRequest) => Promise<StartedUpload>;
   add: (body: CreateReleaseBody) => Promise<StepResult>;
   attach: (releaseId: string, signature: string) => Promise<StepResult>;
+  /** Asked when the storage gave the browser no answer. */
+  explainNoAnswer: () => Promise<UploadCheck | null>;
   setupHref: string;
   /** The version's files, as table rows rendered on the server. */
   rows?: React.ReactNode;
@@ -241,13 +246,13 @@ export function AddFiles({
     set({ step: 'uploading', progress: null });
     const status = await putFile(item.file, started, signal, (progress) => set({ step: 'uploading', progress }));
     if (status < 200 || status >= 300) {
-      set({
-        step: 'failed',
-        message:
-          status === 0
-            ? 'The upload did not reach the storage. Check your connection and try again. If it never works, the bucket does not allow uploads from this address: whoever runs the storage sets its CORS rule.'
-            : `The storage refused the file (HTTP ${status}). Try again.`,
-      });
+      if (status === 0) {
+        // With the connection gone, asking fails too.
+        const { message, showRule } = noAnswerReason(await explainNoAnswer().catch(() => null), window.location.origin);
+        set({ step: 'failed', message, blockedByBucket: showRule });
+      } else {
+        set({ step: 'failed', message: `The storage refused the file (HTTP ${status}). Try again.` });
+      }
       return;
     }
     set({ step: 'adding' });
@@ -323,6 +328,9 @@ export function AddFiles({
           </TBody>
         </Table>
       )}
+      {items.some((item) => item.kind !== 'skipped' && item.progress.step === 'failed' && item.progress.blockedByBucket === true) && (
+        <UploadCorsRule open />
+      )}
 
       <div
         onDragOver={(e) => {
@@ -348,7 +356,7 @@ export function AddFiles({
         {disabled ? (
           <p>
             Uploads need storage. Connect your own S3-compatible bucket in{' '}
-            <Link href={setupHref} className="text-[var(--color-primary)] hover:underline">
+            <Link href={setupHref} className="text-[var(--color-primary)] underline underline-offset-2">
               Settings, Downloads and updates
             </Link>
             , or ask whoever runs this Rekey server to turn on managed storage.
@@ -363,7 +371,7 @@ export function AddFiles({
             <p>
               {empty ? 'With' : 'Drop more installers here, with'} their <span className="font-mono">.sig</span> or{' '}
               <span className="font-mono">.asc</span> signatures if you have them, or{' '}
-              <label htmlFor={inputId} className="cursor-pointer text-[var(--color-primary)] hover:underline">
+              <label htmlFor={inputId} className="cursor-pointer text-[var(--color-primary)] underline underline-offset-2">
                 choose files
               </label>
               .
@@ -509,6 +517,7 @@ function QueuedRow({
             {progress.message}
           </span>
         )}
+
       </TD>
       <TD align="right" muted mono className="whitespace-nowrap">
         {item.kind === 'installer' ? formatFileSize(item.file.size) : ''}

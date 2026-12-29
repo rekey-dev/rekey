@@ -18,7 +18,8 @@ import { Banner } from '@/components/Banner';
 import { Icon } from '@/components/Icon';
 import { FilterChips } from '@/components/FilterChips';
 import { DEFAULT_PAGE_SIZE, Pager, readOffset, readPageSize } from '@/components/Pager';
-import { retryAllFailed, retryDelivery } from './actions';
+import { KNOWN_WEBHOOK_EVENTS } from '@rekey.dev/shared-types';
+import { retryAllFailed, retryDelivery, sendTestEvent, updateEndpoint } from './actions';
 import { RETRY_ALL_CAP } from './retry-all-cap';
 
 interface EndpointRow {
@@ -165,6 +166,15 @@ function Field({
   );
 }
 
+const EDIT_ERR: Record<string, string> = {
+  missing: 'A URL and at least one event are required.',
+  WEBHOOK_URL_UNSAFE:
+    'That URL is not allowed. Use a public https:// URL. Private addresses are blocked unless the server sets WEBHOOK_ALLOW_PRIVATE_TARGETS=true; a development server also accepts http://localhost.',
+  URL_NOT_HTTPS: 'That URL is plain http. This deployment only delivers to https:// URLs.',
+  TENANT_ROLE_INSUFFICIENT: 'Only owners and admins can manage webhook endpoints.',
+  VALIDATION_ERROR: 'That URL or event list was not accepted. Check the URL and try again.',
+};
+
 export default async function WebhookDetailPage({
   params,
   searchParams,
@@ -175,6 +185,11 @@ export default async function WebhookDetailPage({
   const { id, endpointId } = await params;
   const sp = await searchParams;
   const retried = typeof sp.retried === 'string';
+  const tested = typeof sp.tested === 'string';
+  const testError = typeof sp.testError === 'string' ? sp.testError : null;
+  const edited = typeof sp.edited === 'string';
+  const editError = typeof sp.editError === 'string' ? sp.editError : null;
+  const editUrl = typeof sp.editUrl === 'string' ? sp.editUrl : null;
   const retriedAll = typeof sp.retriedAll === 'string' ? sp.retriedAll : null;
   const retriedAllOf = typeof sp.of === 'string' ? sp.of : null;
   const retriedAllCapped = sp.capped === '1';
@@ -245,12 +260,28 @@ export default async function WebhookDetailPage({
         <Banner tone="error">
           Nothing is being sent to this endpoint. Its URL is plain http, and this deployment only
           delivers over https. Each delivery below is recorded with the error URL_NOT_HTTPS. Change
-          the URL to https:// over the API (PATCH on this endpoint) and retry the deliveries, or add
-          a new https:// endpoint and delete this one.
+          the URL to https:// under &quot;Address and events&quot; below, then retry the deliveries.
         </Banner>
       )}
 
       {retried && <SavedBanner params={['retried']} message="Retry queued." />}
+      {edited && <SavedBanner params={['edited']} message="Endpoint saved. The signing secret is unchanged." />}
+      {editError && (
+        <Banner tone="error">{EDIT_ERR[editError] ?? 'The endpoint could not be saved. Try again.'}</Banner>
+      )}
+      {tested && (
+        <SavedBanner
+          params={['tested']}
+          message="Test event sent. It is the newest delivery below; reload in a moment to see what your server answered."
+        />
+      )}
+      {testError && (
+        <Banner tone="error">
+          {testError === 'WEBHOOK_ENDPOINT_DISABLED'
+            ? 'This endpoint is switched off, so nothing is sent to it. Switch it on, then send the test event again.'
+            : 'The test event could not be sent. Try again.'}
+        </Banner>
+      )}
       {retriedAll !== null && (
         <SavedBanner
           params={['retriedAll', 'of', 'capped', 'paused']}
@@ -264,6 +295,48 @@ export default async function WebhookDetailPage({
         />
       )}
 
+      <Card>
+        <details open={editError !== null}>
+          <summary className="cursor-pointer text-sm font-semibold text-[var(--color-fg)]">Address and events</summary>
+          <ActionForm action={updateEndpoint.bind(null, id, endpointId, view)} className="mt-3 space-y-3">
+            <label className="block space-y-1.5">
+              <span className="text-sm font-medium">URL</span>
+              <input
+                type="url"
+                name="url"
+                required
+                defaultValue={editUrl ?? endpoint.url}
+                {...(endpointPage.httpsRequired && { pattern: 'https://.+', title: 'The URL must start with https://' })}
+                className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--color-accent)_40%,transparent)]"
+              />
+              <span className="block text-xs text-[var(--color-muted-fg)]">
+                The new address receives your customers&apos; data from the next event on. The signing secret and
+                the delivery history stay as they are.
+              </span>
+            </label>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Events</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="wildcard" value="1" defaultChecked={endpoint.events.includes('*')} />
+                <span>All events, including ones added later</span>
+              </label>
+              <div className="rounded-md border border-[var(--color-border)] px-3 py-2">
+                <p className="text-xs text-[var(--color-muted-fg)]">Or only these (untick the box above to use this list):</p>
+                <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {KNOWN_WEBHOOK_EVENTS.map((e) => (
+                    <label key={e} className="flex items-center gap-2 font-mono text-xs">
+                      <input type="checkbox" name="events" value={e} defaultChecked={endpoint.events.includes(e)} />
+                      <span>{e}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </fieldset>
+            <SubmitButton pendingLabel="Saving…">Save</SubmitButton>
+          </ActionForm>
+        </details>
+      </Card>
+
       <Card className="flex items-baseline justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-[var(--color-fg)]">Signing secret</h3>
@@ -276,6 +349,24 @@ export default async function WebhookDetailPage({
             Rotate secret
           </ConfirmButton>
         </RevealActionForm>
+      </Card>
+
+      <Card className="flex items-baseline justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-[var(--color-fg)]">Check your server</h3>
+          <p className="text-xs text-[var(--color-muted-fg)]">
+            Sends one event of type <span className="font-mono">webhook.test</span>, signed like a real one. Nothing
+            happened: your server should answer 200 and ignore it.
+          </p>
+        </div>
+        <ActionForm action={sendTestEvent.bind(null, id, endpointId, view)}>
+          <SubmitButton
+            pendingLabel="Sending…"
+            className="whitespace-nowrap rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm font-medium hover:bg-[var(--color-surface-muted)] disabled:opacity-60"
+          >
+            Send test event
+          </SubmitButton>
+        </ActionForm>
       </Card>
 
       <section className="space-y-3">
@@ -354,7 +445,7 @@ export default async function WebhookDetailPage({
                         <ActionForm action={retryDelivery.bind(null, id, endpointId, d.id, view)} className="inline">
                           <SubmitButton
                             pendingLabel="Queuing…"
-                            className="inline-block py-1.5 text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-60"
+                            className="inline-block py-1.5 text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 disabled:opacity-60"
                           >
                             Retry
                           </SubmitButton>

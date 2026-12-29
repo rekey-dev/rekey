@@ -18,6 +18,7 @@
 import { formatMoney } from '@rekey.dev/shared-types';
 import { prisma } from '../../lib/prisma.js';
 import { enqueueBillingEvent, type BillingEventInput } from '../billing-log/index.js';
+import type { GuestNotAppliedReason } from './money-events.js';
 import { refundsService } from './refunds.service.js';
 import { emailService } from '../email/email.service.js';
 import { RekeyError } from '../../lib/error.js';
@@ -74,7 +75,7 @@ async function attributeByProviderSubId(
  * decision to make and not something to broadcast to every contractor holding
  * a scoped grant.
  */
-async function operatorRecipients(applicationId: string): Promise<string[]> {
+export async function operatorRecipients(applicationId: string): Promise<string[]> {
   const app = await prisma.application.findUnique({
     where: { id: applicationId },
     select: { tenantId: true, name: true },
@@ -112,7 +113,7 @@ export async function openUnappliedPaymentCase(
     providerPaymentId: string | null;
     providerSubscriptionId: string | null;
     /** Why the payment was not applied, as the billing log names it. */
-    reasonCode: 'no_subscription' | 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan';
+    reasonCode: 'no_subscription' | 'currency_mismatch' | 'amount_out_of_band' | 'price_not_on_plan' | GuestNotAppliedReason;
     /** The provider event that reported the payment. */
     providerEventId?: string | undefined;
   },

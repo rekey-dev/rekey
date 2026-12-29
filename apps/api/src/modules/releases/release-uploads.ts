@@ -69,6 +69,15 @@ async function storeOf(upload: Pick<ReleaseUpload, 'applicationId' | 'storage'>)
   return (await ownStore(upload.applicationId))?.store ?? null;
 }
 
+export function storageNotConfigured(): RekeyError {
+  return new RekeyError({
+    statusCode: 409,
+    code: 'RELEASE_STORAGE_NOT_CONFIGURED',
+    message: 'There is nowhere to upload to: this deployment has no managed release storage and the Application has no bucket of its own.',
+    fix: 'Set your own bucket with PUT /api/v1/tenant/applications/{id}/release-storage, or register the release with an artifactUrl to a file you host.',
+  });
+}
+
 function refuseTooLarge(size: number): void {
   const maxFile = maxReleaseFileBytes();
   if (size <= maxFile) return;
@@ -133,14 +142,7 @@ export interface IssuedUpload {
  */
 export async function issueReleaseUpload(applicationId: string, input: ReleaseUploadInput, now = new Date()): Promise<IssuedUpload> {
   const place = await uploadPlaceFor(applicationId);
-  if (!place) {
-    throw new RekeyError({
-      statusCode: 409,
-      code: 'RELEASE_STORAGE_NOT_CONFIGURED',
-      message: 'There is nowhere to upload to: this deployment has no managed release storage and the Application has no bucket of its own.',
-      fix: 'Set your own bucket with PUT /api/v1/tenant/applications/{id}/release-storage, or register the release with an artifactUrl to a file you host.',
-    });
-  }
+  if (!place) throw storageNotConfigured();
   refuseTooLarge(input.size);
   const fileName = safeFileName(input.fileName);
   const format = input.format ?? formatOfArtifact(`https://file.invalid/${fileName}`);

@@ -6,6 +6,7 @@
  */
 
 import type { EndUserDto } from '@rekey.dev/shared-types';
+import type { RekeyBrowserClient } from './client.js';
 import { useRekeyContext } from './context.js';
 
 /**
@@ -32,13 +33,30 @@ export function useUser(): {
 }
 
 /**
- * Manual session refresh. Usually called after a sign-in / sign-out
- * round-trip the customer's server handles, so the provider re-fetches
- * the latest user state.
+ * The provider's API client, the user's access token, and a manual refresh.
+ *
+ * `getAccessToken()` resolves a token that is not about to expire when the
+ * provider has `refreshUrl` or `getToken`, and the `accessToken` prop as it is
+ * otherwise. Calls made through this `client` are also retried once with a
+ * fresh token when the API refuses an expired one.
+ *
+ * `refresh()` re-fetches the user, usually after a sign-in or sign-out
+ * round-trip the customer's server handled.
+ *
+ * @example
+ * ```tsx
+ * const { client, getAccessToken } = useRekey();
+ * async function loadPayments() {
+ *   const token = await getAccessToken();
+ *   return token ? client.listPayments(token) : null;
+ * }
+ * ```
  */
 export function useRekey(): {
   refresh: () => Promise<void>;
+  getAccessToken: () => Promise<string | null>;
+  client: RekeyBrowserClient;
 } {
   const ctx = useRekeyContext();
-  return { refresh: ctx.refresh };
+  return { refresh: ctx.refresh, getAccessToken: ctx.getAccessToken, client: ctx.client };
 }

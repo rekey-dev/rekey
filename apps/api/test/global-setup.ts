@@ -24,6 +24,8 @@
 import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PrismaClient } from '@prisma/client';
+import { testWorkerCount, workerDatabaseUrl } from './worker-database-url.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const apiDir = path.resolve(here, '..');
@@ -65,6 +67,34 @@ function assertDisposable(url: string): void {
 
 function redact(url: string): string {
   return url.replace(/:[^:@]+@/, ':***@');
+}
+
+/**
+ * Give every worker after the first a copy of the migrated database. A copy
+ * takes about a second, against a minute to migrate each one from nothing.
+ */
+async function copyDatabaseForWorkers(dbUrl: string, workers: number): Promise<void> {
+  if (workers <= 1) return;
+  const source = new URL(dbUrl).pathname.replace(/^\//, '');
+  const admin = new PrismaClient({ datasources: { db: { url: dbUrl.replace(`/${source}`, '/postgres') } } });
+  try {
+    for (let worker = 2; worker <= workers; worker++) {
+      const name = new URL(workerDatabaseUrl(dbUrl, worker)).pathname.replace(/^\//, '');
+      assertDisposable(workerDatabaseUrl(dbUrl, worker));
+      await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.$executeRawUnsafe(`CREATE DATABASE "${name}" TEMPLATE "${source}"`);
+    }
+  } catch (err) {
+    throw new Error(
+      `[test] could not create a database for each of the ${workers} test workers. The role in ` +
+        'TEST_DATABASE_URL needs CREATEDB, and nothing else may be connected to the test database ' +
+        'while it is copied. Run with TEST_WORKERS=1 to use one database and one worker.\n' +
+        `Original error: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  } finally {
+    await admin.$disconnect();
+  }
 }
 
 export default async function setup(): Promise<void> {
@@ -117,4 +147,8 @@ export default async function setup(): Promise<void> {
       { cause: err },
     );
   }
+
+  const workers = testWorkerCount();
+  console.log(`[test] ${workers} worker${workers === 1 ? '' : 's'}`);
+  await copyDatabaseForWorkers(dbUrl, workers);
 }

@@ -86,7 +86,7 @@ interface AgentRow {
   invitation?: InvitationRow;
 }
 
-const linkCls = 'text-xs font-medium text-[var(--color-primary)] hover:underline';
+const linkCls = 'text-xs font-medium text-[var(--color-primary)] underline underline-offset-2';
 
 export default async function TeamSupportAgentsPage({
   searchParams,

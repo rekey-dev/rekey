@@ -78,11 +78,14 @@ export function StickyFormFooter({
   label = 'Save changes',
   pendingLabel = 'Saving…',
   hint,
+  secondary,
 }: {
   label?: string;
   pendingLabel?: string;
   /** Optional line shown on the left when there is nothing to save. */
   hint?: React.ReactNode;
+  /** A second submit button. Its `name` and `value` reach the action, so it can tell which was pressed. */
+  secondary?: { label: string; name: string; value: string };
 }): React.JSX.Element {
   const anchorRef = React.useRef<HTMLDivElement>(null);
   const [dirty, setDirty] = React.useState(false);
@@ -188,7 +191,10 @@ export function StickyFormFooter({
             (hint ?? 'No unsaved changes.')
           )}
         </p>
-        <FooterSubmit label={label} pendingLabel={pendingLabel} dirty={dirty} />
+        <div className="flex flex-wrap items-center gap-2">
+          <FooterSubmit label={label} pendingLabel={pendingLabel} dirty={dirty} />
+          {secondary && <SecondarySubmit {...secondary} />}
+        </div>
       </div>
     </div>
   );
@@ -223,6 +229,22 @@ function FooterSubmit({
       }`}
     >
       {pending ? pendingLabel : label}
+    </button>
+  );
+}
+
+/** Follows the main button in the DOM: Enter in a field presses the first submit button of the form. */
+function SecondarySubmit({ label, name, value }: { label: string; name: string; value: string }): React.JSX.Element {
+  const pending = useActionPending();
+  return (
+    <button
+      type="submit"
+      name={name}
+      value={value}
+      disabled={pending}
+      className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)] disabled:cursor-not-allowed disabled:opacity-60"
+    >
+      {label}
     </button>
   );
 }

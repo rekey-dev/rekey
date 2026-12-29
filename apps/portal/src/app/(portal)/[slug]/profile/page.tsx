@@ -9,19 +9,24 @@ import {
   DELETE_CODE_SENT,
   DELETE_CODE_SENT_COPY,
   DELETE_CONFIRMATION,
+  dataDownloadErrorCopy,
+  dataDownloadPath,
+  EMAIL_CHANGE_CODE_SENT,
+  EMAIL_CHANGE_CODE_SENT_COPY,
   EMAIL_CHANGE_SENT,
   EMAIL_CHANGE_SENT_COPY,
   deleteAccountErrorCopy,
   deleteAccountMessage,
   emailChangeErrorCopy,
 } from '@/lib/profile-copy';
-import { requestEmailChangeAction } from '@/lib/email-change-actions';
+import { requestEmailChangeAction, sendEmailChangeCodeAction } from '@/lib/email-change-actions';
 import { parseRetryAfter, VERIFICATION_SENT_COPY, verificationResendErrorCopy } from '@/lib/auth-error-copy';
 import { resendVerificationAction } from '@/lib/actions';
 import { SubmitButton } from '@/components/submit-button';
 import { deleteAccountAction, saveProfileAction, sendDeleteCodeAction } from '@/lib/profile-actions';
 import { twoFactorStatus } from '@/lib/security';
 import { Banner } from '@/components/banner';
+import { buttonClasses } from '@/components/button';
 import { Card } from '@/components/card';
 import { ConfirmSubmit } from '@/components/confirm-submit';
 import { ProfileForm } from '@/components/profile-form';
@@ -51,6 +56,7 @@ export default async function ProfilePage({
   const appName = config.branding.displayName || config.name;
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const emailError = typeof sp.email_error === 'string' ? sp.email_error : undefined;
+  const dataError = typeof sp.data_error === 'string' ? sp.data_error : undefined;
   const resendError = typeof sp.resend_error === 'string' ? sp.resend_error : undefined;
   const [record, fields, twoFactor] = await Promise.all([
     customerRecord(config, session.accessToken),
@@ -58,8 +64,9 @@ export default async function ProfilePage({
     twoFactorStatus(config, session.accessToken),
   ]);
   const email = record?.email ?? session.user.email;
-  // Deleting is confirmed with the password when there is one to ask for,
-  // otherwise with an emailed code; an authenticator code works either way.
+  // Deleting, and asking to change the address, are confirmed with the password
+  // when there is one to ask for, otherwise with an emailed code; an
+  // authenticator code works either way.
   const asksPassword = config.auth.password && session.user.hasPassword === true;
   const emailCodeOffered = twoFactor !== null && !twoFactor.enabled && !asksPassword;
 
@@ -100,13 +107,49 @@ export default async function ProfilePage({
             <Banner tone="error">{emailChangeErrorCopy(emailError, parseRetryAfter(sp.retry))}</Banner>
           </div>
         )}
-        <details className="group mt-4 border-t border-[var(--color-border)] pt-4" open={emailError !== undefined}>
+        {sp.done === EMAIL_CHANGE_CODE_SENT && (
+          <div className="mt-3">
+            <Banner tone="success">{EMAIL_CHANGE_CODE_SENT_COPY}</Banner>
+          </div>
+        )}
+        <details
+          className="group mt-4 border-t border-[var(--color-border)] pt-4"
+          open={emailError !== undefined || sp.done === EMAIL_CHANGE_CODE_SENT}
+        >
           <summary className="cursor-pointer text-sm font-medium text-[var(--color-fg)]">Change email address</summary>
+          {emailCodeOffered && (
+            <form action={sendEmailChangeCodeAction.bind(null, slug)} className="mt-3 space-y-2">
+              <p className={mutedCls}>First we email your current address a code, to confirm it is you.</p>
+              <SubmitButton variant="secondary" pendingLabel="Sending…">
+                Email me a code
+              </SubmitButton>
+            </form>
+          )}
           <form action={requestEmailChangeAction.bind(null, slug)} className="mt-3 space-y-3">
             <label className="block space-y-1.5">
               <span className="portal-label">New email address</span>
               <input name="newEmail" type="email" required autoComplete="email" maxLength={254} className={inputCls} />
             </label>
+            {asksPassword && (
+              <label className="block space-y-1.5">
+                <span className="portal-label">Your password</span>
+                <input name="password" type="password" autoComplete="current-password" className={inputCls} />
+              </label>
+            )}
+            {twoFactor?.enabled && (
+              <label className="block space-y-1.5">
+                <span className="portal-label">
+                  {asksPassword ? 'Or a code from your authenticator app' : 'A code from your authenticator app'}
+                </span>
+                <input name="code" type="text" inputMode="numeric" autoComplete="one-time-code" className={inputCls} />
+              </label>
+            )}
+            {emailCodeOffered && (
+              <label className="block space-y-1.5">
+                <span className="portal-label">The code from the email</span>
+                <input name="emailCode" type="text" inputMode="numeric" autoComplete="one-time-code" className={inputCls} />
+              </label>
+            )}
             <p className={mutedCls}>We email the new address a link. Opening it changes your address and signs you out everywhere.</p>
             <SubmitButton variant="secondary" pendingLabel="Sending…">
               Send link
@@ -131,6 +174,21 @@ export default async function ProfilePage({
       )}
 
       <Card>
+        <h2 className={headingCls}>Your data</h2>
+        <p className={`mb-3 ${mutedCls}`}>
+          A file with your profile, sign-ins, devices, licences, subscriptions, payments and teams.
+        </p>
+        {dataError && (
+          <div className="mb-3">
+            <Banner tone="error">{dataDownloadErrorCopy(dataError, parseRetryAfter(sp.retry))}</Banner>
+          </div>
+        )}
+        <a href={dataDownloadPath(slug)} className={buttonClasses('secondary')}>
+          Download my data
+        </a>
+      </Card>
+
+      <Card>
         <h2 className="mb-1 text-sm font-semibold text-[var(--color-danger)]">Delete account</h2>
         <p className={`mb-3 ${mutedCls}`}>Erases your account and personal details. This cannot be undone.</p>
         {sp.done === DELETE_CODE_SENT && (
@@ -150,7 +208,6 @@ export default async function ProfilePage({
           <ConfirmSubmit
             variant="danger"
             label="Delete account"
-            triggerName="Delete your account"
             title="Delete your account?"
             message={`${deleteAccountMessage(appName)} A subscription that is still billing has to be cancelled first.`}
             confirmLabel="Delete my account"

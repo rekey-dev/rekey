@@ -31,10 +31,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
-import { requireTenantSession } from '../../middleware/tenant-session.js';
+import { requireSessionOrOptedInToken } from '../../middleware/operator-auth.js';
 import { ensureAppAccess } from '../../lib/app-access.js';
 import { webhookService } from './webhook.service.js';
 import { KNOWN_WEBHOOK_EVENTS } from './events.js';
+import { failedDeliveryCounts } from './failed-deliveries.js';
 import { plainHttpRefused } from '../../lib/ssrf-guard.js';
 import { ok, okPage, errs, ref } from '../../lib/openapi.js';
 import { PaginationQuery, parsePagination, paged, paginationJsonSchema } from '../../lib/pagination.js';
@@ -80,7 +81,7 @@ const UpdateBody = z.object({
 // secrets, so mutations are 'write' (APP_ADMIN grant or workspace
 // OWNER/ADMIN); listings/deliveries are 'read'.
 
-/** Every route here sits behind `requireTenantSession` (plugin `onRequest` hook). */
+/** Every route here needs an operator session; the two that set `operatorToken` also take an access token. */
 const TENANT_SESSION_ERRORS = {
   401:
     'TENANT_SESSION_MISSING: no `Authorization: Bearer <accessToken>` header; or ' +
@@ -127,6 +128,20 @@ const WebhookEndpointSchema = {
   required: ['id', 'url', 'events', 'enabled', 'createdAt'],
 } as const;
 
+const ListedWebhookEndpointSchema = {
+  ...WebhookEndpointSchema,
+  properties: {
+    ...WebhookEndpointSchema.properties,
+    failedLast24h: {
+      type: 'integer',
+      description:
+        'Deliveries Rekey gave up on in the past 24 hours, after the last retry. One retried by hand stops ' +
+        'counting; test events never count.',
+    },
+  },
+  required: [...WebhookEndpointSchema.required, 'failedLast24h'],
+} as const;
+
 async function ensureEndpointInApp(applicationId: string, endpointId: string): Promise<void> {
   const ep = await prisma.webhookEndpoint.findUnique({
     where: { id: endpointId },
@@ -143,15 +158,15 @@ async function ensureEndpointInApp(applicationId: string, endpointId: string): P
 }
 
 export async function tenantWebhookRoutes(app: FastifyInstance): Promise<void> {
-  app.addHook('onRequest', requireTenantSession);
+  app.addHook('onRequest', requireSessionOrOptedInToken);
 
   app.get(
     '/:id/webhooks',
     {
-      config: { access: { scope: 'developer:read' } },
+      config: { access: { scope: 'developer:read' }, operatorToken: true },
       schema: {
         tags: ['Tenant · Webhooks'],
-        security: [{ tenantSession: [] }],
+        security: [{ tenantSession: [] }, { operatorPat: [] }],
         summary: 'List webhook endpoints for an Application',
         description:
           'Requires **read** access to this Application, OWNER/ADMIN, or a MEMBER holding ' +
@@ -162,7 +177,7 @@ export async function tenantWebhookRoutes(app: FastifyInstance): Promise<void> {
             {
               type: 'object',
               properties: {
-                items: { type: 'array', items: WebhookEndpointSchema, description: 'The rows of this page.' },
+                items: { type: 'array', items: ListedWebhookEndpointSchema, description: 'The rows of this page.' },
                 page: ref('PageMeta'),
                 httpsRequired: {
                   type: 'boolean',
@@ -193,6 +208,7 @@ export async function tenantWebhookRoutes(app: FastifyInstance): Promise<void> {
         webhookService.listEndpoints(id, { take, skip }),
         webhookService.countEndpoints(id),
       ]);
+      const failed = await failedDeliveryCounts(endpoints.map((e) => e.id));
       return {
         success: true,
         data: {
@@ -203,6 +219,7 @@ export async function tenantWebhookRoutes(app: FastifyInstance): Promise<void> {
               events: e.events,
               enabled: e.enabled,
               createdAt: e.createdAt.toISOString(),
+              failedLast24h: failed.get(e.id) ?? 0,
             })),
             total,
             take,
@@ -436,6 +453,46 @@ export async function tenantWebhookRoutes(app: FastifyInstance): Promise<void> {
             'Update your consumer immediately with the new secret. Existing in-flight deliveries are signed with the new value already; old signatures will fail to verify.',
         },
       };
+    },
+  );
+
+  app.post(
+    '/:id/webhooks/:endpointId/test',
+    {
+      config: { access: { scope: 'developer:write' } },
+      schema: {
+        tags: ['Tenant · Webhooks'],
+        security: [{ tenantSession: [] }],
+        summary: 'Send a test event to the endpoint',
+        description:
+          'Sends one `webhook.test` event to this endpoint now, signed and delivered like any other, ' +
+          'whatever events the endpoint subscribes to. It describes nothing that happened: a receiver ' +
+          'answers 2xx and ignores it. The attempt and the answer appear in the endpoint\'s deliveries.\n\n' +
+          'Requires **write** access to this Application, OWNER/ADMIN, or a MEMBER with an ' +
+          '`APP_ADMIN` grant on it.',
+        response: {
+          200: ok(
+            {
+              type: 'object',
+              properties: { deliveryId: { type: 'string' } },
+              required: ['deliveryId'],
+            },
+            'The test event was queued.',
+          ),
+          ...errs({
+            ...APP_WRITE_ERRORS,
+            404: `${APP_WRITE_ERRORS[404]}; or ${ENDPOINT_NOT_FOUND_DESC}`,
+            409: 'WEBHOOK_ENDPOINT_DISABLED: the endpoint is switched off.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { id, endpointId } = EndpointParam.parse(req.params);
+      await ensureAppAccess(req, id, 'write');
+      await ensureEndpointInApp(id, endpointId);
+      const deliveryId = await webhookService.sendTestEvent(id, endpointId);
+      return { success: true, data: { deliveryId: deliveryId! } };
     },
   );
 

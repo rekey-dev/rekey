@@ -1,0 +1,173 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Rekey on one EC2 server: the API, operator panel and customer portal with
+  Postgres and Redis, behind Traefik with Let's Encrypt certificates.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: Addresses }
+        Parameters: [ApiHost, PanelHost, PortalHost, AcmeEmail]
+      - Label: { default: Server }
+        Parameters: [InstanceType, VolumeSizeGb, VpcId, SubnetId]
+      - Label: { default: Access }
+        Parameters: [KeyName, SshCidr]
+      - Label: { default: Version }
+        Parameters: [RekeyVersion, RekeyRepository]
+
+Parameters:
+  ApiHost:
+    Type: String
+    Description: Hostname for the API, e.g. api.example.com. Point it at the server's address once the stack is created.
+    AllowedPattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$'
+  PanelHost:
+    Type: String
+    Description: Hostname for the operator panel, e.g. panel.example.com.
+    AllowedPattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$'
+  PortalHost:
+    Type: String
+    Description: Hostname for the customer portal, e.g. portal.example.com.
+    AllowedPattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$'
+  AcmeEmail:
+    Type: String
+    Description: Where Let's Encrypt writes about expiring certificates.
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.medium, t3.large, t3.xlarge, m6i.large, m6i.xlarge]
+    Description: 4 GB of memory is the least the first build fits in.
+  VolumeSizeGb:
+    Type: Number
+    Default: 40
+    MinValue: 30
+    Description: Disk for the images, the database and uploaded files.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: The network to put the server in. Your default VPC works.
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: A public subnet in that VPC.
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Optional. An EC2 key pair for SSH. Leave empty to use Session Manager only.
+  SshCidr:
+    Type: String
+    Default: ''
+    Description: Optional. Address range allowed to SSH, e.g. 203.0.113.4/32. Leave empty to keep port 22 closed.
+  RekeyVersion:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9._/-]*$'
+    Description: Tag or branch of Rekey to install, e.g. v4.0.0. Leave empty for the latest release.
+  RekeyRepository:
+    Type: String
+    Default: https://github.com/rekey-dev/rekey.git
+    AllowedPattern: '^https://[A-Za-z0-9._/-]+$'
+    Description: Git repository to install from. Change it to install your fork.
+  UbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Ubuntu 24.04. Leave as is.
+
+Conditions:
+  HasKey: !Not [!Equals [!Ref KeyName, '']]
+  HasSsh: !Not [!Equals [!Ref SshCidr, '']]
+
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Rekey web traffic
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: HTTP for certificate issue and redirect }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+
+  SshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSsh
+    Properties:
+      GroupId: !Ref SecurityGroup
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref SshCidr
+      Description: SSH
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  Address:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+
+  Server:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmi
+      InstanceType: !Ref InstanceType
+      KeyName: !If [HasKey, !Ref KeyName, !Ref 'AWS::NoValue']
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds: [!Ref SecurityGroup]
+      MetadataOptions:
+        HttpTokens: required
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref VolumeSizeGb
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: false
+      Tags:
+        - { Key: Name, Value: !Ref 'AWS::StackName' }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          exec > /var/log/rekey-install.log 2>&1
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -y
+          apt-get install -y ca-certificates curl git openssl
+          git clone '${RekeyRepository}' /opt/rekey
+          if [ -n '${RekeyVersion}' ]; then git -C /opt/rekey checkout '${RekeyVersion}'; fi
+          API_HOST='${ApiHost}' PANEL_HOST='${PanelHost}' PORTAL_HOST='${PortalHost}' \
+          ACME_EMAIL='${AcmeEmail}' REKEY_REPO='${RekeyRepository}' REKEY_VERSION='${RekeyVersion}' \
+            bash /opt/rekey/deploy/vm/install.sh
+
+  AddressAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt Address.AllocationId
+      InstanceId: !Ref Server
+
+Outputs:
+  ServerAddress:
+    Description: Create an A record to this address for each of the three hostnames.
+    Value: !Ref Address
+  PanelUrl:
+    Description: The operator panel, about ten minutes after the DNS records exist.
+    Value: !Sub https://${PanelHost}
+  InstallLog:
+    Description: Where the install wrote its progress on the server.
+    Value: /var/log/rekey-install.log
+  Connect:
+    Description: Open a shell on the server without SSH.
+    Value: !Sub aws ssm start-session --target ${Server}

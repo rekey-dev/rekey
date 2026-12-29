@@ -47,7 +47,7 @@ import {
 } from './credentials.service.js';
 import { costsNothing } from './free-plan.js';
 import { isOneTimePlan } from './plan-kind.js';
-import { decideCheckoutDiscount } from './checkout-discount.js';
+import { couponToApply, decideCheckoutDiscount } from './checkout-discount.js';
 import { couponsService } from '../coupons/coupons.service.js';
 import { requiredPlanStatus } from './checkout-required-plan.js';
 
@@ -134,7 +134,7 @@ async function previewCoupon(args: {
       plan: priced,
       provider: args.picked,
       isOneTime: isOneTimePlan(args.plan),
-      coupon: { couponId: quoted.coupon.id, code: quoted.coupon.code, discountAmount: quoted.discountAmount },
+      coupon: couponToApply(quoted),
     });
     const currency = priced.currency.toUpperCase();
     return {

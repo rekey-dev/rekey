@@ -5,6 +5,7 @@
 
 import type { CouponDto, CouponWithStatsDto, PublicCouponDto } from '@rekey.dev/shared-types';
 import type { CouponDiscountTotals } from './coupon-stats.js';
+import { durationOf, operatorMetadata } from './coupon-duration.js';
 import { coveredCurrencies, termsOf, type CouponRecord } from './coupon-terms.js';
 
 /**
@@ -24,13 +25,14 @@ export function serializeCoupon(coupon: CouponRecord): CouponDto {
     amounts: terms.amounts,
     currencies: terms.currencies,
     coveredCurrencies: coveredCurrencies(coupon),
+    ...durationOf(coupon),
     planSlugs: coupon.planSlugs,
     active: coupon.active,
     startsAt: coupon.startsAt?.toISOString() ?? null,
     endsAt: coupon.endsAt?.toISOString() ?? null,
     maxRedemptions: coupon.maxRedemptions,
     maxRedemptionsPerUser: coupon.maxRedemptionsPerUser,
-    metadata: coupon.metadata as Record<string, unknown>,
+    metadata: operatorMetadata(coupon.metadata),
     createdAt: coupon.createdAt.toISOString(),
     updatedAt: coupon.updatedAt.toISOString(),
   };
@@ -52,5 +54,5 @@ export function serializeCouponWithStats(coupon: CouponRecord, totals: CouponDis
  * ask for.
  */
 export function serializePublicCoupon(coupon: CouponRecord): PublicCouponDto {
-  return { code: coupon.code, discountType: coupon.discountType, basisPoints: termsOf(coupon).basisPoints };
+  return { code: coupon.code, discountType: coupon.discountType, basisPoints: termsOf(coupon).basisPoints, ...durationOf(coupon) };
 }

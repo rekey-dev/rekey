@@ -1,6 +1,6 @@
 {
   "name": "@rekey.dev/node",
-  "version": "3.0.1",
+  "version": "4.0.0-rc.1",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
@@ -15,6 +15,21 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./desktop": {
+      "types": "./dist/desktop.d.ts",
+      "import": "./dist/desktop.js",
+      "default": "./dist/desktop.js"
+    },
+    "./auth-handler": {
+      "types": "./dist/auth-handler.d.ts",
+      "import": "./dist/auth-handler.js",
+      "default": "./dist/auth-handler.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js",
+      "default": "./dist/mcp.js"
     },
     "./package.json": "./package.json"
   },

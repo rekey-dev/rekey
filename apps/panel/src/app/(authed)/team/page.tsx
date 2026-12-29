@@ -274,7 +274,7 @@ export default async function TeamPeoplePage({
                           <SubmitButton
                             title="Sends a new link. Any link you sent before stops working."
                             pendingLabel="Sending…"
-                            className="text-xs font-medium text-[var(--color-primary)] hover:underline disabled:opacity-60"
+                            className="text-xs font-medium text-[var(--color-primary)] underline underline-offset-2 disabled:opacity-60"
                           >
                             {inv.status === 'expired' ? 'Send again' : 'Resend'}
                           </SubmitButton>

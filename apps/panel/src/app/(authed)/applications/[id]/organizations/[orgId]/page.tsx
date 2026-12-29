@@ -531,7 +531,7 @@ export default async function OrganizationDetailPage({
       {metadataPretty && (
         <section className="space-y-2">
           <SectionHeader title="Extra data for your app" />
-          <pre className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 font-mono text-xs">
+          <pre tabIndex={0} className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 font-mono text-xs">
             {metadataPretty}
           </pre>
         </section>

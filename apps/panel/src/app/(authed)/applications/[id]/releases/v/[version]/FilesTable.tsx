@@ -10,10 +10,10 @@ import { FilesHead } from './FilesHead';
 import { SignatureDialog } from './SignatureDialog';
 
 const linkButton =
-  'inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
+  'inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
 function CheckState({ file }: { file: ReleaseRow }): React.JSX.Element {
-  if (file.upload === null) return <Badge>Not checked (hosted)</Badge>;
+  if (file.upload === null) return <Badge title="Rekey does not read files you host, so it has no checksum of its own to compare.">Hosted by you</Badge>;
   if (file.upload.status === 'VERIFIED') return <Badge tone="success">Checked</Badge>;
   if (file.upload.status === 'PENDING') return <Badge tone="info">Checking</Badge>;
   return (
@@ -29,6 +29,13 @@ function CheckState({ file }: { file: ReleaseRow }): React.JSX.Element {
 function SignatureState({ file, othersSigned }: { file: ReleaseRow; othersSigned: boolean }): React.JSX.Element {
   const { signature, signatureCheck } = file;
   if (signatureCheck) {
+    if (file.upload === null && signatureCheck.status === 'unverifiable') {
+      return (
+        <Badge tone="success" title={signatureCheck.reason}>
+          Signed with your key
+        </Badge>
+      );
+    }
     const { label, tone } = SIGNATURE_CHECK[signatureCheck.status];
     return (
       <Badge tone={tone} title={signatureCheck.reason}>

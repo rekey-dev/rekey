@@ -9,6 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { RekeyError } from '../../lib/error.js';
 import { errs } from '../../lib/openapi.js';
+import { linkOrigin } from '../../lib/public-api-origin.js';
 import { licenseRateLimit } from '../../lib/rate-limit.js';
 import { requirePublishableOrSecretKey, requireScope } from '../../middleware/api-key-auth.js';
 import { requireBillingEnabled } from '../../middleware/billing-enabled.js';
@@ -125,7 +126,7 @@ export async function releasesTauriUpdateRoutes(app: FastifyInstance): Promise<v
       const offered = files[0]?.version;
       if (offered === undefined || compareVersions(offered, params.currentVersion) <= 0) return reply.code(204).send();
 
-      const origin = `${req.protocol}://${req.host}`;
+      const origin = linkOrigin(req);
       const platforms = tauriPlatforms(files, target, (release) => {
         const token = downloadTokenFor(access, release.id);
         return `${origin}${FEED_DOWNLOAD_PATH}/${token}/${artifactFileName(release)}`;

@@ -164,6 +164,7 @@ const payment = (over: Partial<PaymentRow>): PaymentRow => ({
   amount: 1900,
   currency: 'USD',
   refundedAmount: 0,
+  taxAmount: null,
   verification: 'verified',
   status: 'SUCCEEDED',
   provider: 'stripe',

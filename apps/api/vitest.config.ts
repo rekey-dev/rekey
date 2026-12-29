@@ -1,15 +1,20 @@
 import { defineConfig } from 'vitest/config';
+import { testWorkerCount } from './test/worker-database-url.js';
+
+const workers = testWorkerCount();
 
 export default defineConfig({
   test: {
     include: ['src/**/__tests__/**/*.test.ts', 'test/**/*.test.ts'],
     environment: 'node',
     globals: false,
-    // Tests share one Postgres database. Truncating in beforeEach is fine
-    // for our scale; running serially keeps that truncation predictable.
+    // Each worker has its own Postgres database (see test/worker-database.ts),
+    // so files run side by side; within a file tests still run in order and
+    // truncate between cases. TEST_WORKERS=1 goes back to one at a time.
     pool: 'forks',
-    poolOptions: { forks: { singleFork: true } },
-    setupFiles: ['./test/setup.ts'],
+    poolOptions: { forks: workers === 1 ? { singleFork: true } : { minForks: workers, maxForks: workers } },
+    fileParallelism: workers > 1,
+    setupFiles: ['./test/worker-database.ts', './test/setup.ts'],
     // Operator OAuth credentials for the tenant-oauth tests. Set here so they
     // land in process.env before config/env.ts is first imported (t3-env parses
     // once). Fake values, the tests inject a mock provider via the registry.

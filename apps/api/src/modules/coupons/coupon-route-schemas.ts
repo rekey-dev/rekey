@@ -40,6 +40,14 @@ const TERMS_JSON_PROPERTIES = {
     items: { type: 'string', minLength: 3, maxLength: 3 },
     description: 'PERCENT only. Limit the coupon to prices in these ISO 4217 currencies. Empty or left out: any currency.',
   },
+  duration: {
+    type: 'string',
+    enum: ['once', 'repeating', 'forever'],
+    description:
+      'How many payments of a subscription the coupon comes off: `once` (the default) the first, `repeating` those of the first ' +
+      '`durationMonths` months, `forever` all of them. `repeating` and `forever` need a PERCENT coupon and a provider that supports them (Stripe). ' +
+      'A one-time purchase has one payment, so it changes nothing there.',
+  },
   planSlugs: { type: 'array', items: { type: 'string' }, description: 'Limit the coupon to these plans. Empty or left out: any plan.' },
 } as const;
 
@@ -59,6 +67,7 @@ export const CREATE_COUPON_BODY_JSON_SCHEMA = {
       description: 'PERCENT takes `basisPoints`. AMOUNT takes `amounts`. It cannot be changed later.',
     },
     ...TERMS_JSON_PROPERTIES,
+    durationMonths: { type: 'integer', description: 'Required with `duration` `repeating`, 1 to 36, counted from the start of the subscription.' },
     startsAt: { type: 'string', format: 'date-time', description: 'The coupon is refused before this instant.' },
     endsAt: { type: 'string', format: 'date-time', description: 'The coupon is refused after this instant.' },
     maxRedemptions: {
@@ -86,6 +95,7 @@ export const UPDATE_COUPON_BODY_JSON_SCHEMA = {
   properties: {
     active: { type: 'boolean', description: '`false` stops the coupon being accepted. Reversible.' },
     ...TERMS_JSON_PROPERTIES,
+    durationMonths: { type: 'integer', nullable: true, description: 'Required with `duration` `repeating`, 1 to 36, counted from the start of the subscription.' },
     amounts: { ...AMOUNTS_JSON_SCHEMA, description: `${AMOUNTS_JSON_SCHEMA.description} Replaces the whole set.` },
     endsAt: {
       type: 'string',
@@ -120,11 +130,15 @@ export const CREATE_COUPON_DESCRIPTION =
 
 export const UPDATE_COUPON_DESCRIPTION =
   'Send at least one field. `amounts` replaces the whole set, so send every currency the coupon should keep. ' +
-  'A checkout already open keeps the discount it was opened with. `discountType` cannot be changed. ' +
+  'A checkout already open, and a subscription already bought, keep the discount they were opened with. `discountType` cannot be changed. ' +
   '`endsAt`, `maxRedemptions` and `maxRedemptionsPerUser` each take a value or `null`, which removes the end date or the cap. ' +
   'Every change is written to the billing log as `coupon.changed`, with the terms before and after.';
 
+export const DURATION_409 =
+  'COUPON_DURATION_UNSUPPORTED: `duration` is not `once` and no payment provider switched on for this Application can take a discount off more than the first payment';
+
 export const UPDATE_COUPON_409 =
+  `${DURATION_409}; or ` +
   'COUPON_LIMIT_BELOW_REDEEMED: `maxRedemptions` is below the redemptions the coupon already holds, or ' +
   '`maxRedemptionsPerUser` is below what one buyer already holds. Settled redemptions and checkouts still open both count. ' +
   '`details.redeemed` is the count.';
@@ -134,6 +148,7 @@ const TERMS_ERRORS =
   'a chargeable amount in its currency, or `amounts` names a currency twice; or COUPON_AMOUNTS_REQUIRED: an AMOUNT ' +
   'coupon has no amounts; or COUPON_CURRENCY_INVALID: a currency is not one a price can be in; or ' +
   'COUPON_DISCOUNT_SHAPE_INVALID: a field that belongs to the other discount type was sent; or ' +
+  'COUPON_DURATION_INVALID: `repeating` without `durationMonths` from 1 to 36, `durationMonths` with another duration, or a fixed amount for more than one payment; or ' +
   'BILLING_FIELD_REMOVED: the body sends `amountOff` or `currency`, which were replaced by `basisPoints` and `amounts`';
 
 export const CREATE_COUPON_400 =
@@ -158,6 +173,8 @@ export function createCouponInput(applicationId: string, rawBody: unknown, actor
     basisPoints: body.basisPoints,
     amounts: body.amounts,
     currencies: body.currencies,
+    duration: body.duration,
+    durationMonths: body.durationMonths,
     ...(body.planSlugs !== undefined && { planSlugs: body.planSlugs }),
     ...(body.startsAt !== undefined && { startsAt: new Date(body.startsAt) }),
     ...(body.endsAt !== undefined && { endsAt: new Date(body.endsAt) }),

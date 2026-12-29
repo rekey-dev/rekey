@@ -9,6 +9,142 @@ npm i @rekey.dev/nextjs
 # or: pnpm add @rekey.dev/nextjs / yarn add @rekey.dev/nextjs
 ```
 
+## One route file
+
+The quick path: one file answers provider sign-in, emailed links, token refresh,
+sign-out and "who is signed in". Set the variables from [Setup](#setup), then:
+
+```ts
+// app/api/auth/[...rekey]/route.ts
+import { createRekeyAuthHandler } from '@rekey.dev/nextjs/server';
+
+export const { GET, POST } = createRekeyAuthHandler({
+  afterSignIn: '/dashboard',
+  errorPath: '/sign-in',
+  mfaPath: '/sign-in/code',
+});
+```
+
+```ts
+// middleware.ts
+import { rekeyMiddleware } from '@rekey.dev/nextjs/middleware';
+
+export default rekeyMiddleware({
+  authHandlerPath: '/api/auth',
+  publicRoutes: ['/', '/sign-in', '/sign-up'],
+});
+
+export const config = {
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\..*).*)'],
+};
+```
+
+```tsx
+// app/layout.tsx
+import type { ReactNode } from 'react';
+import { RekeyProvider } from '@rekey.dev/react';
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <RekeyProvider
+          apiUrl={process.env.NEXT_PUBLIC_REKEY_URL!}
+          publishableKey={process.env.NEXT_PUBLIC_REKEY_PUBLIC_KEY!}
+          refreshUrl="/api/auth/refresh"
+        >
+          {children}
+        </RekeyProvider>
+      </body>
+    </html>
+  );
+}
+```
+
+```tsx
+// app/sign-in/page.tsx
+export default function SignIn() {
+  return (
+    <>
+      <a href="/api/auth/oauth/google?returnTo=/dashboard">Continue with Google</a>
+      <a href="/api/auth/oauth/github?returnTo=/dashboard">Continue with GitHub</a>
+      <form action="/api/auth/sign-out" method="post">
+        <button>Sign out</button>
+      </form>
+    </>
+  );
+}
+```
+
+Use `<a>`, not `<Link>`: these are not pages, and `<Link>` would fetch them early.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/auth/oauth/:provider` | Starts a provider sign-in, with `state` and PKCE. Takes `?returnTo=/path`. |
+| `GET /api/auth/callback/:provider` | Checks `state`, exchanges the code, sets the session cookies and redirects. |
+| `GET /api/auth/magic-link?token=…` | Signs in from an emailed link. Takes `&returnTo=/path`. |
+| `GET /api/auth/verify-email?token=…` | Confirms an address, then goes to `afterVerify` with `?verified=true`, or `?verified=false&error=CODE`. |
+| `POST /api/auth/refresh` | Rotates the session and answers `{ accessToken, expiresAt }`. Only for pages of your own site. |
+| `GET /api/auth/refresh` | Where the middleware sends a stale page load. The same as [`rekeyRefreshHandler`](#quickstart). |
+| `GET /api/auth/session` | `{ user }`, `null` when signed out. Never a token. |
+| `POST /api/auth/sign-out` | Revokes the session and clears the cookies. A form is redirected to `afterSignOut`; a `fetch` gets JSON. |
+
+A sign-in goes to `returnTo` when it is a path on your own site, otherwise to
+`afterSignIn`. A failed one goes to `errorPath?error=CODE`, where `CODE` is one
+of Rekey's [error codes](../../docs/errors.md), or `OAUTH_STATE_MISMATCH`,
+`OAUTH_CANCELED`, `MFA_REQUIRED` or `MAGIC_LINK_TOKEN_MISSING` from the route.
+Mounted somewhere else? Set `basePath`.
+
+**Set the provider's redirect URI** to
+`https://example.com/api/auth/callback/google`, in the provider's console and in
+Rekey (Panel, your product, Sign-in providers). If a provider lists several, set
+`baseUrl: 'https://example.com'` so the sign-in names this one. Every sign-in
+uses PKCE, so a custom OpenID Connect issuer that does not advertise `S256`
+answers `OAUTH_PKCE_UNSUPPORTED`; start those with `rekey.auth.startOAuth`.
+
+**Emailed links** point at the route when you ask for them. The address must be
+one of your app's own ([auth.md](../../docs/auth.md)):
+
+```ts
+import { rekey } from '@/lib/rekey';
+
+export async function emailSignInLink(email: string): Promise<void> {
+  await rekey.auth.requestMagicLink({
+    email,
+    signInUrl: 'https://example.com/api/auth/magic-link?token={token}',
+  });
+}
+```
+
+A link works once and is spent when it is opened. The route ignores prefetches
+and `HEAD` requests, but a mail scanner that opens links with a plain `GET` can
+use one up before the person does. If your users sit behind one, point
+`signInUrl` at a page of yours whose button does the sign-in.
+
+**Two-factor.** When the user has MFA, the browser goes to `mfaPath` and the
+challenge waits five minutes in an httpOnly cookie. Your page posts the code to
+a Server Action. Leave `mfaPath` out and such a sign-in fails with `MFA_REQUIRED`.
+
+```ts
+// app/sign-in/code/actions.ts
+'use server';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { MFA_CHALLENGE_COOKIE, mfaVerify } from '@rekey.dev/nextjs/server';
+
+export async function verifyCode(formData: FormData) {
+  const jar = await cookies();
+  const mfaChallengeToken = jar.get(MFA_CHALLENGE_COOKIE)?.value;
+  if (!mfaChallengeToken) redirect('/sign-in');
+  await mfaVerify({ mfaChallengeToken, code: String(formData.get('code')) });
+  jar.delete(MFA_CHALLENGE_COOKIE);
+  redirect('/dashboard');
+}
+```
+
+Password sign-in stays a Server Action, `signIn()`, as in the
+[Quickstart](#quickstart). Everything below is for wiring the pieces yourself.
+
 ## Setup
 
 Two credentials, two homes. The **secret key** powers the server (`auth()`, API routes); the **publishable key** powers browser login/register — it's public by design and safe to ship in client JS.
@@ -41,7 +177,7 @@ before wiring keys.
 | Import | Runtime | Credential | Use case |
 | --- | --- | --- | --- |
 | `@rekey.dev/nextjs/middleware` | **Edge** | none (cookie presence) | Gate routes in `middleware.ts` (cheap, no network). |
-| `@rekey.dev/nextjs/server` | **Node** | secret key | `auth()`, `signIn()`, `signUp()`, `createSession()`, `rekeyRefreshHandler()`, `subscribeToList()` + your `@rekey.dev/node` API calls. |
+| `@rekey.dev/nextjs/server` | **Node** | secret key | `auth()`, `signIn()`, `signUp()`, `createSession()`, `createRekeyAuthHandler()`, `rekeyRefreshHandler()`, `subscribeToList()` + your `@rekey.dev/node` API calls. |
 | `@rekey.dev/nextjs/client` | **Browser** | publishable key | `rekeyBrowser()` — sign-in/up, magic-link, passkey, license verify, plans from a Client Component, no backend round-trip. |
 | `@rekey.dev/nextjs/cookies` | **anywhere** | none | `ACCESS_COOKIE` / `REFRESH_COOKIE` / `*_OPTS` / `cookieSecureFrom()`. Zero dependencies — import cookie names from **here**, not from the root barrel. |
 | `@rekey.dev/nextjs/errors` | **anywhere** | none | `classifySignInError()` + its types. Zero dependencies, safe from a Client Component rendering a failure a server action returned. |
@@ -342,6 +478,8 @@ After this, `middleware.ts` and `auth()` work identically to the server-action p
 
 ## Device binding
 
+A website next to a desktop app needs no device: set `REKEY_WEBSITE_URL` to this site's address, list the same address in the panel under Settings, Sign-in methods, Devices, and skip the rest of this section. See [devices.md](https://github.com/rekey-dev/rekey/blob/main/docs/devices.md#a-website-next-to-a-desktop-app).
+
 If your Application sets `authConfig.deviceBinding: 'required'`, every primary sign-in must name the machine it came from or the API answers `400 DEVICE_FINGERPRINT_REQUIRED` and issues no token. Pass `device` to `signIn`, `signUp` and `mfaVerify`:
 
 ```ts
@@ -433,7 +571,7 @@ Your `matcher` must cover the pages that post actions. A Server Action POSTs to 
 ### `@rekey.dev/nextjs/middleware`
 | Export | Description |
 | --- | --- |
-| `rekeyMiddleware({ publicRoutes?, signInUrl?, refreshUrl? })` | Middleware that lets `publicRoutes` through and redirects unauthenticated requests to `signInUrl?next=…`. Gates on cookie *presence*; validity is checked deeper via `auth()`. Refuses a Server Action whose `Origin` is not a URL with a `403`, see [Server Actions from a sandboxed iframe](#server-actions-from-a-sandboxed-iframe). |
+| `rekeyMiddleware({ publicRoutes?, signInUrl?, refreshUrl?, authHandlerPath? })` | Middleware that lets `publicRoutes` through and redirects unauthenticated requests to `signInUrl?next=…`. Gates on cookie *presence*; validity is checked deeper via `auth()`. Refuses a Server Action whose `Origin` is not a URL with a `403`, see [Server Actions from a sandboxed iframe](#server-actions-from-a-sandboxed-iframe). |
 | `rejectMalformedActionOrigin(req)` | For middleware you write yourself: a `403` response for a Server Action whose `Origin` is not a URL, or `null` when the request should proceed. Also exported from the root entry, with `MALFORMED_ACTION_ORIGIN_MESSAGE` (the response body). |
 | `MiddlewareConfig` | Type for the config object. |
 
@@ -442,6 +580,8 @@ Your `matcher` must cover the pages that post actions. A Server Action POSTs to 
 | --- | --- |
 | `auth({ device? })` | Resolve the session from cookies. Tries the access token, refreshes-and-rotates once on expiry, returns `null` only when both fail. `device` is carried into the rotation, see [Device binding](#device-binding). |
 | `refreshSession({ device? })` | Rotate and persist from a route handler or middleware, where cookie writes are allowed. |
+| `createRekeyAuthHandler(options?)` | `{ GET, POST }` for `app/api/auth/[...rekey]/route.ts`: provider sign-in, emailed links, refresh, sign-out and the current user. See [One route file](#one-route-file). |
+| `MFA_CHALLENGE_COOKIE` | The httpOnly cookie that handler keeps an MFA challenge in. |
 | `rekeyRefreshHandler({ signInUrl?, fallbackUrl?, device? })` | The refresh route `rekeyMiddleware` sends stale sessions to: `export const GET = rekeyRefreshHandler();` in `app/api/rekey/refresh/route.ts`. See [Quickstart](#quickstart) step 2. |
 | `DEFAULT_REFRESH_PATH` / `DEFAULT_SIGN_IN_PATH` | `"/api/rekey/refresh"` / `"/sign-in"`, the defaults the middleware and the refresh handler share. Also exported from `/middleware`. |
 | `signIn({ email, password, device? })` | Returns `{ kind: 'session' }` (cookies set) or `{ kind: 'mfa_required', mfaChallengeToken }` (**no cookies**: collect a code and complete via `mfaVerify`). |

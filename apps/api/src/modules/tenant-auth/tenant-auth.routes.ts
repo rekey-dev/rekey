@@ -236,6 +236,36 @@ export async function tenantAuthRoutes(app: FastifyInstance): Promise<void> {
     async () => ({ success: true, data: { mode: operatorSignupMode() } }),
   );
 
+  app.get(
+    '/operator-email',
+    {
+      schema: {
+        tags: ['Tenant · Auth'],
+        security: [],
+        summary: 'Whether this server can send email to operators (configured | not_configured)',
+        description:
+          'A fact about the server, the same for every caller and every address, so the "forgot password" ' +
+          'page can say that no link will arrive instead of claiming one was sent. In development, a ' +
+          'server that returns the token in the response instead of mailing it also reports `configured`.',
+        response: {
+          200: ok(
+            {
+              type: 'object',
+              properties: { operatorEmail: { type: 'string', enum: ['configured', 'not_configured'] } },
+              required: ['operatorEmail'],
+            },
+            'Whether operator email can be sent.',
+          ),
+          ...errs({ 429: 'RATE_LIMITED: too many requests. Honour the `Retry-After` header.' }),
+        },
+      },
+    },
+    async () => ({
+      success: true,
+      data: { operatorEmail: operatorConfirmation.ways().mail ? 'configured' : 'not_configured' },
+    }),
+  );
+
   app.post(
     '/sign-up',
     {

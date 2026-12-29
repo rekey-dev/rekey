@@ -1044,8 +1044,12 @@ export interface ApplicationRow {
      * drops. Absent on apps saved before it existed: `keep`.
      */
     deviceOverLimit?: 'keep' | 'release_oldest' | 'release_newest';
+    /** Websites whose own server may sign users in without a device. Absent on apps saved before it existed: none. */
+    websiteOrigins?: string[];
     /** Who may erase an account with DELETE /users/me. Absent on apps saved before it existed: `self_service`. */
     accountDeletion?: 'self_service' | 'server_only' | 'off';
+    /** Passkey sign-in for customers. Absent while passkeys are off. */
+    webauthn?: { rpId: string; rpOrigins: string[]; rpName?: string };
   };
   billingConfig: {
     /** Master switch. When false the whole billing surface is gated server-side. */
@@ -1081,6 +1085,11 @@ export interface ApplicationRow {
      * on its own. Absent on apps saved before it existed.
      */
     externalExpiryGraceDays?: number | null;
+    pastDueGraceDays?: number | null;
+    /** Whether Stripe works out the tax inside the price. Absent on a config saved before it existed. */
+    stripeTax?: 'off' | 'inclusive';
+    /** Whether one-time licence plans can be bought without an account. Absent on a config saved before it existed. */
+    guestCheckout?: boolean;
     provider: string;
     /**
      * The currency the Application reports in. Set with PUT
@@ -1094,6 +1103,7 @@ export interface ApplicationRow {
     {
       clientId: string;
       redirectUri: string;
+      additionalRedirectUris?: string[];
       scopes?: string[];
       tokenExchangeAudiences?: string[];
       trustIssuerEmails?: boolean;
@@ -1294,6 +1304,9 @@ export interface PlanRow {
   licenseKind: 'PERPETUAL' | 'TIMED' | 'SEATS' | null;
   licenseSeatsAllowed: number | null;
   licenseDurationDays: number | null;
+  licenseUpdateDays?: number | null;
+  /** Days one computer may run the software free, with no account. */
+  licenseTrialDays?: number | null;
   meterSlug: string | null;
   creditsAmount: number | null;
   active: boolean;
@@ -1377,6 +1390,9 @@ export interface CouponRow {
   currencies: string[];
   /** Every currency a checkout may use the coupon in. Null means any. */
   coveredCurrencies: string[] | null;
+  duration: 'once' | 'repeating' | 'forever';
+  /** Set when `duration` is `repeating`. */
+  durationMonths: number | null;
   planSlugs: string[];
   active: boolean;
   startsAt: string | null;
@@ -1421,6 +1437,22 @@ export type RefundBlockedReason =
   | 'provider_cannot_refund'
   | 'provider_not_configured';
 
+/** One row of GET /tenant/applications/:id/subscriptions. */
+export interface ProductSubscriptionRow {
+  id: string;
+  endUserId: string;
+  endUserEmail: string;
+  plan: { id: string; slug: string; name: string; kind: string; interval: string };
+  status: string;
+  /** Null for a subscription with no price of its own. */
+  price: { amount: number; currency: string } | null;
+  provider: string | null;
+  /** What happens next, at `nextEventAt`. Null when nothing is scheduled. */
+  nextEvent: 'renews' | 'ends' | 'trial_ends' | 'access_ends' | 'ended' | null;
+  nextEventAt: string | null;
+  createdAt: string;
+}
+
 /** One row of GET /tenant/applications/:id/payments; GET .../payments/:paymentId adds `fullRefundEnds` ({@link PaymentDetail}). */
 export interface PaymentRow {
   id: string;
@@ -1431,6 +1463,8 @@ export interface PaymentRow {
   currency: string;
   /** Cumulative amount refunded so far, in the smallest unit of `currency`. */
   refundedAmount: number;
+  /** The tax inside `amount`. Null when the provider worked none out. */
+  taxAmount: number | null;
   /** `unverified` for a charge recorded and not applied. It is in no revenue figure. */
   verification: 'verified' | 'unverified';
   status: PaymentStatus;
@@ -1774,7 +1808,12 @@ export interface BillingProviderCapabilities {
   periodRotationEvents: boolean;
   onlineVerify: boolean;
   /** Which checkouts take a Rekey coupon. Absent → none (Tebex runs its own coupons). */
-  discounts?: { oneTime: boolean; recurring: boolean };
+  discounts?: {
+    oneTime: boolean;
+    recurring: boolean;
+    /** A coupon can come off renewals too, not only the first payment. */
+    multiplePayments?: boolean;
+  };
 }
 
 /** One credential form field, as declared by the provider module (never a stored value). */

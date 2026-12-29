@@ -1,7 +1,7 @@
 /**
  * `rekey doctor`, diagnose configuration, connectivity and money.
  *
- *   rekey doctor [--app <id>]
+ *   rekey doctor [--app <id>] [--production]
  *
  * Each check has a `name`, a `status` (`ok`, `warn`, `fail` or `skipped`), a
  * `message`, a concrete `fix` when it is not `ok`, and the `applicationId` it
@@ -12,12 +12,16 @@
  * The money checks read with the operator token (`read` scope), one
  * Application at a time, and the billing outbox with the super-admin key.
  * See `doctor/money-checks.ts` for what each one looks for.
+ *
+ * `--production` adds the checks of a server that sells to real customers.
+ * See `doctor/production-checks.ts`.
  */
 
 import type { Command } from 'commander';
 import { ok, readGlobalOpts, type OutputContext } from '../lib/output.js';
 import type { Check, CheckStatus } from './doctor/check.js';
 import { runMoneyChecks, skippedMoneyChecks } from './doctor/money.js';
+import { runProductionChecks } from './doctor/production.js';
 
 export function registerDoctorCommand(program: Command): void {
   program
@@ -25,10 +29,22 @@ export function registerDoctorCommand(program: Command): void {
     .description(
       'Diagnose CLI configuration, reach the Rekey API, and check the money setup of every Application the operator token can see',
     )
-    .option('--app <id>', 'Run the money checks on this Application only')
-    .action(async function (this: Command, opts: { app?: string }) {
+    .option('--app <id>', 'Run the per-product checks on this product only')
+    .option('--production', 'Also check that the server and its products are ready for real customers')
+    .action(async function (this: Command, opts: { app?: string; production?: boolean }) {
       const ctx = readGlobalOpts(this);
       const checks = await runDoctorChecks(ctx, opts.app);
+      if (opts.production) {
+        const apiAnswers = checks.some((check) => check.name === 'health' && check.status === 'ok');
+        checks.push(
+          ...(await runProductionChecks({
+            apiUrl: ctx.apiUrl,
+            operatorToken: ctx.operatorToken,
+            applicationId: opts.app,
+            apiAnswers,
+          })),
+        );
+      }
       ok(ctx, { checks }, renderChecks);
       if (checks.some((c) => c.status === 'fail')) process.exit(1);
     });

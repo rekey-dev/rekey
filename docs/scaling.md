@@ -79,6 +79,36 @@ process hashes at most four passwords at a time, so sign-in tops out near 57 a
 second on ten cores and near 6 a second per core. Past four in flight, more
 sign-ins queue: at 64 in flight the p50 was 1.1 seconds.
 
+## Licence checks
+
+Measured for 4.0 on a smaller machine than the tables above: one API process,
+Postgres 16 and Redis on a 4 vCPU, 16 GB cloud container that also ran the
+load generator. `NODE_ENV=production`, rate limits on, each request from its
+own client address as real customers' computers are. 500 licences, 50 requests
+in flight, 30 seconds a run, no failed requests in any run.
+
+| Request | Requests per second | One caller, p50 | 50 in flight, p50 | p99 |
+| --- | --- | --- | --- | --- |
+| `POST /licenses/verify` (signs a licence file) | 376 | 9 ms | 130 ms | 191 ms |
+| `GET /users/:id` (secret key) | 2,740 | 2 ms | 19 ms | 27 ms |
+| `GET /auth/me` | 1,920 | 2 ms | 25 ms | 39 ms |
+| `GET /billing/entitlements` | 569 | 6 ms | 87 ms | 124 ms |
+| `POST /auth/sign-in` | not run under load | 49 ms | | |
+
+A licence check costs about 10 core-milliseconds: it reads the licence and its
+holder, confirms the computer's place, resolves what the plan gives, and signs
+the licence file with two signatures. Only a computer the licence has not seen
+before takes a lock, to count it against the limit; the figures here are for
+computers that already hold their place, which is nearly every check. 376 a
+second is 32 million checks a day from one 4 vCPU machine that is also running
+its own database.
+
+An installed app does not check on every launch. The licence file it gets back
+is good for 14 days and for 7 more of grace, so a copy needs the server about
+twice a month and works offline in between. At that rate one such machine has
+room for millions of installed copies, and what you size for is the hour after
+you ship an update, when every copy starts at once.
+
 ## The model for 50,000 daily active users
 
 Take 100 API calls per active user per day (the assumption

@@ -72,7 +72,7 @@ const LICENSE_STATUS: Readonly<Record<string, string>> = { ACTIVE: 'Active', EXP
 const LICENSE_KIND: Readonly<Record<string, string>> = {
   PERPETUAL: 'Does not expire',
   TIMED: 'For a fixed time',
-  SEATS: 'Shared seats',
+  SEATS: 'For a set number of computers',
 };
 
 export function licenseStatusWord(status: string): string {
@@ -84,7 +84,11 @@ export function licenseKindWord(kind: string): string {
 }
 
 export const LICENSE_KEY_SHOWN_ONCE =
-  'Only the start of each key is kept here, so a lost key cannot be shown again. Contact support if you need it.';
+  'Only the start of each key is listed here. See the whole key on the Licences page.';
+
+/** The same, on the Licences page itself. */
+export const LICENSE_KEY_SHOWN_ONCE_HERE =
+  'Only the start of each key is listed here. Show licence key gives you the whole key to enter in the app.';
 
 /**
  * The API's own answer, never a guess from the plan.

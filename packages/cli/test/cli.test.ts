@@ -373,7 +373,7 @@ describe('rekey CLI', () => {
   const ENV = { REKEY_URL: '', SUPER_ADMIN_KEY: 'x'.repeat(40) };
 
   it.each([
-    ['--kind', 'LICENSE'],
+    ['--kind', 'USAGE'],
     ['--kind', 'CREDIT'],
     ['--license-kind', 'PERPETUAL'],
     ['--license-duration-days', '365'],
@@ -442,7 +442,8 @@ describe('rekey CLI', () => {
     const r = await runCli(['plans', 'create', '--help']);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('--amount');
-    for (const flag of ['--license-kind', '--meter-slug', '--credits-amount']) {
+    expect(r.stdout).toContain('--license-kind');
+    for (const flag of ['--meter-slug', '--credits-amount']) {
       expect(r.stdout).not.toContain(flag);
     }
   });

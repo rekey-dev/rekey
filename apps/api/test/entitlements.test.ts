@@ -265,6 +265,29 @@ describe('Plan entitlements + provisioner', () => {
     });
   });
 
+  it('a PAST_DUE subscriber loses them once the grace period has run out, and not before', async () => {
+    const planId = await makePlan('team', { kind: 'SUBSCRIPTION' });
+    await putEntitlement('team', { kind: 'FEATURE', key: 'max_workspaces', valueType: 'INT', value: '3' });
+    const euId = await makeEndUser(`grace-${Math.random().toString(36).slice(2, 7)}@example.com`);
+    const sub = await prisma.subscription.create({
+      data: {
+        applicationId: appId,
+        endUserId: euId,
+        planId,
+        status: 'PAST_DUE',
+        provider: 'stripe',
+        pastDueAccessEndsAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    expect((await entitlementsService.resolveForEndUser(appId, euId)).features.max_workspaces).toBe(3);
+
+    await prisma.subscription.update({ where: { id: sub.id }, data: { pastDueAccessEndsAt: new Date(Date.now() - 1000) } });
+    expect((await entitlementsService.resolveForEndUser(appId, euId)).features.max_workspaces).toBeUndefined();
+
+    await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'ACTIVE' } });
+    expect((await entitlementsService.resolveForEndUser(appId, euId)).features.max_workspaces).toBe(3);
+  });
+
   it('a CANCELED subscriber does not', async () => {
     // The fix must not over-apply: cancellation is terminal and is exactly
     // where entitlement stops.

@@ -39,7 +39,7 @@ const WRITE_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['update_plan', { slug: 'pro', name: 'Pro Plus' }],
   ['set_plan_price', { planSlug: 'pro', currency: 'EUR', amount: 1800 }],
   ['remove_plan_price', { planSlug: 'pro', currency: 'INR' }],
-  ['create_coupon', { code: 'LAUNCH', discountType: 'PERCENT', basisPoints: 1500 }],
+  ['create_coupon', { code: 'LAUNCH', discountType: 'PERCENT', basisPoints: 1500, duration: 'repeating', durationMonths: 6 }],
   ['update_coupon', { code: 'welcome', active: false }],
   ['set_reporting_currency', { reportingCurrency: 'EUR' }],
 ];

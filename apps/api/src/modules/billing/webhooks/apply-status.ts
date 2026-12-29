@@ -3,6 +3,7 @@
  * subscription lifecycle events write.
  */
 
+import { pastDueAccessEnd } from '../past-due-access.js';
 import type { Prisma, Subscription } from '@prisma/client';
 import { isEntitlingStatus } from '@rekey.dev/shared-types';
 import { prisma } from '../../../lib/prisma.js';
@@ -20,6 +21,7 @@ import {
   transitionAllowed,
   type ApplyContext,
 } from './apply-shared.js';
+import { followPriceNamedBy } from '../plan-change/follow-provider-plan.js';
 import { withSenderCancelDateChecked } from './granted-rules.js';
 
 type Refusal = { level: 'info' | 'warn'; message: string };
@@ -139,7 +141,7 @@ export async function applySubscriptionStatusMirror(
   }
   const existing = await prisma.subscription.findFirst({
     where,
-    select: { id: true, provider: true },
+    select: { id: true, provider: true, applicationId: true, providerSubId: true },
   });
   if (!existing && ev.deferUntilLinked) {
     throw new Error(
@@ -176,6 +178,9 @@ export async function applySubscriptionStatusMirror(
       where: existing ? { id: existing.id } : where,
       data: {
         ...(ev.status !== undefined && { status: ev.status }),
+        ...(transitioned && existing && ev.status === 'PAST_DUE' && {
+          pastDueAccessEndsAt: await pastDueAccessEnd(tx, locked!.applicationId, new Date()),
+        }),
         ...(ev.currentPeriodEnd !== undefined && { currentPeriodEnd: ev.currentPeriodEnd }),
         ...(ev.trialEndsAt !== undefined && { trialEndsAt: ev.trialEndsAt }),
         ...(ev.cancelAt !== undefined && { cancelAt: ev.cancelAt }),
@@ -219,6 +224,9 @@ export async function applySubscriptionStatusMirror(
       // linger.
       await dunningService.closeForCanceledSubscription(existing.id);
     }
+  }
+  if (existing && ev.providerPriceId !== undefined) {
+    await followPriceNamedBy(existing, { providerEventId: ev.providerEventId, providerPriceId: ev.providerPriceId }, ctx);
   }
 }
 

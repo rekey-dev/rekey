@@ -99,7 +99,7 @@ function Fact({ term, href, children }: { term: string; href?: string; children:
       <dt className="flex items-center justify-between gap-2 text-xs text-[var(--color-muted-fg)]">
         {term}
         {href && (
-          <Link href={href} className="text-[11px] text-[var(--color-primary)] hover:underline">
+          <Link href={href} className="text-[11px] text-[var(--color-primary)] underline underline-offset-2">
             Change
           </Link>
         )}

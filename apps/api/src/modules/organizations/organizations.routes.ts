@@ -628,6 +628,40 @@ export async function organizationsAuthenticatedRoutes(app: FastifyInstance): Pr
     },
   );
 
+  app.delete(
+    '/:id',
+    {
+      preHandler: refuseWhileImpersonating('delete an organization'),
+      schema: {
+        tags: ['Public · Organizations'],
+        summary: 'Delete a team you own',
+        description:
+          'OWNER only. Removes the team, its members and its invitations. Refused while the team still holds a live plan, a working licence or unspent credits, since those would be deleted with it.',
+        security: [{ apiKey: [], userToken: [] }, { publishableKey: [], userToken: [] }],
+        response: {
+          200: ok(
+            { type: 'object', properties: { deleted: { type: 'boolean' } }, required: ['deleted'] },
+            'Whether the team was deleted.',
+          ),
+          ...errs({
+            ...ORG_AUTH_ERRORS,
+            403: `${ORG_AUTH_ERRORS[403]} Or ORGANIZATION_NOT_MEMBER: the caller is not a member; or ORGANIZATION_ROLE_INSUFFICIENT: the caller is not an OWNER.`,
+            409: 'ORGANIZATION_HAS_PAID_ITEMS: the team holds a live plan, a working licence or unspent credits.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { id } = OrgParam.parse(req.params);
+      const result = await organizationsService.deleteByOwner({
+        application: req.application!,
+        actorEndUserId: req.endUser!.id,
+        organizationId: id,
+      });
+      return { success: true, data: result };
+    },
+  );
+
   app.post(
     '/:id/leave',
     {
@@ -701,7 +735,7 @@ export async function organizationsAuthenticatedRoutes(app: FastifyInstance): Pr
         activeOrganizationId: id,
         impersonation: req.impersonation,
         sessionStamp: req.sessionStamp ?? null,
-        portalSession: req.portalSession === true,
+        slotlessSession: req.slotlessSession ?? null,
         // Re-mint on the device the current session is bound to (the `dev`
         // claim), never a new one, switching teams is not a sign-in.
         device: {
@@ -737,7 +771,7 @@ export async function organizationsAuthenticatedRoutes(app: FastifyInstance): Pr
         activeOrganizationId: null,
         impersonation: req.impersonation,
         sessionStamp: req.sessionStamp ?? null,
-        portalSession: req.portalSession === true,
+        slotlessSession: req.slotlessSession ?? null,
         device: {
           userAgent: requestClient(req).userAgent,
           ip: req.ip,

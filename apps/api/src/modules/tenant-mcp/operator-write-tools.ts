@@ -72,7 +72,7 @@ import {
 import { getModule, registryNames } from '../billing/providers/registry.js';
 import { tenantWorkspacesService } from '../tenant-workspaces/tenant-workspaces.service.js';
 import { organizationRolesService } from '../organization-roles/organization-roles.service.js';
-import { API_KEY_SCOPES, AuthConfigSchema, SIGNUP_DOMAIN_LIST_MAX, SignupRestrictionsSchema } from '@rekey.dev/shared-types';
+import { API_KEY_SCOPES, AuthConfigSchema, SIGNUP_DOMAIN_LIST_MAX, SignupRestrictionsSchema, WEBSITE_ORIGINS_MAX, WebsiteOriginSchema } from '@rekey.dev/shared-types';
 import { devicesService } from '../devices/devices.service.js';
 import { assertEndUserInApplication } from '../../lib/end-users.js';
 import {
@@ -83,6 +83,7 @@ import {
 import { assertAdminTierFor } from './admin-tier.js';
 import { z } from 'zod';
 import { defineTool } from './tool-definition.js';
+import { PasskeySettingsSchema } from '../../lib/passkey-settings.js';
 import { InvitationAppGrantsSchema } from '../tenant-workspaces/invitation-grants.js';
 import { accessContextFromTool, applicationAccess, type AppAccessNeed } from '../../lib/access-context.js';
 
@@ -844,8 +845,9 @@ export const operatorWriteTools: OperatorTool[] = [
       'Use `mcpEnabled` to turn the per-app end-user MCP server on/off, `methods` to set ' +
       "the enabled sign-in methods (e.g. ['password','oauth']), `mfa` for the MFA policy, " +
       'and `signupMode` to control public sign-up. It deliberately cannot turn this ' +
-      'application into a public OpenID Provider (`oidcEnabled`) or reopen client ' +
-      'registration (`dynamicClientRegistration`); those stay operator-console decisions. ' +
+      'application into a public OpenID Provider (`oidcEnabled`), reopen client ' +
+      'registration (`dynamicClientRegistration`) or allow sign-in with a device code ' +
+      '(`deviceAuthorizationEnabled`); those stay operator-console decisions. ' +
       'Needs admin access (the mcp:operator:admin scope).',
     write: true,
     // Security: `appUrl` and `redirectUrls` decide where magic-link and reset
@@ -944,6 +946,15 @@ export const operatorWriteTools: OperatorTool[] = [
             '"release_newest" release the surplus, by when each device was first seen, the next ' +
             'time any of the end-user\'s devices signs in or refreshes.',
         },
+        websiteOrigins: {
+          type: 'array',
+          maxItems: WEBSITE_ORIGINS_MAX,
+          items: { type: 'string', maxLength: 300 },
+          description:
+            'Websites whose own server (secret key plus an X-Rekey-Website header) may sign users in without a ' +
+            'device while deviceBinding is "required". Origins only, such as "https://example.com". Replaces the ' +
+            'whole list; empty exempts no website.',
+        },
         accountDeletion: {
           type: 'string',
           enum: ['self_service', 'server_only', 'off'],
@@ -951,6 +962,18 @@ export const operatorWriteTools: OperatorTool[] = [
             'Who may erase an account with DELETE /users/me. "self_service" (default): the end-user ' +
             'from a browser with a password or MFA code, or a secret key. "server_only": a secret key ' +
             'only. "off": nobody; only an operator erasure removes an account.',
+        },
+        webauthn: {
+          type: ['object', 'null'],
+          description:
+            'Passkey sign-in for end-users. rpId is the domain passkeys belong to, such as "example.com"; ' +
+            'rpOrigins lists the pages that may use them, each on that domain or a subdomain, https unless ' +
+            'localhost. null turns passkeys off.',
+          properties: {
+            rpId: { type: 'string', maxLength: 253 },
+            rpOrigins: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 10 },
+            rpName: { type: 'string', maxLength: 120 },
+          },
         },
         passwordBreachCheckEnabled: { type: 'boolean' },
         sendVerificationEmailOnSignUp: {
@@ -1011,8 +1034,14 @@ export const operatorWriteTools: OperatorTool[] = [
         ...(args.deviceOverLimit !== undefined && {
           deviceOverLimit: args.deviceOverLimit as 'keep' | 'release_oldest' | 'release_newest',
         }),
+        ...(args.websiteOrigins !== undefined && {
+          websiteOrigins: z.array(WebsiteOriginSchema).max(WEBSITE_ORIGINS_MAX).parse(args.websiteOrigins),
+        }),
         ...(args.accountDeletion !== undefined && {
           accountDeletion: args.accountDeletion as 'self_service' | 'server_only' | 'off',
+        }),
+        ...(args.webauthn !== undefined && {
+          webauthn: args.webauthn === null ? null : PasskeySettingsSchema.parse(args.webauthn),
         }),
         ...(args.passwordBreachCheckEnabled !== undefined && {
           passwordBreachCheckEnabled: args.passwordBreachCheckEnabled === true,
@@ -1036,6 +1065,8 @@ export const operatorWriteTools: OperatorTool[] = [
         fields: Object.keys(patch),
         ...(patch.deviceRelease !== undefined && { deviceRelease: patch.deviceRelease }),
         ...(patch.accountDeletion !== undefined && { accountDeletion: patch.accountDeletion }),
+        ...(patch.webauthn !== undefined && { passkeyDomain: patch.webauthn?.rpId ?? null }),
+        ...(patch.websiteOrigins !== undefined && { websiteOrigins: patch.websiteOrigins }),
       });
       return { id: updated.id, slug: updated.slug, authConfig: updated.authConfig };
     },

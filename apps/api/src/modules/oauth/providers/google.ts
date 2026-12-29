@@ -9,7 +9,7 @@
  * `test/security.test.ts` and `test/tenant-oauth.test.ts`.
  */
 
-import { fetchJsonWithTimeout } from './_oauth2-base.js';
+import { fetchJsonWithTimeout, pkceParams, tokenExchangeRefused } from './_oauth2-base.js';
 import type {
   BuildAuthUrlInput,
   ExchangeInput,
@@ -51,6 +51,7 @@ export class GoogleProvider implements OAuthProvider {
       state: input.state,
       access_type: 'online',
       prompt: 'select_account',
+      ...pkceParams(input.codeChallenge),
     });
     return `${AUTH_URL}?${params.toString()}`;
   }
@@ -62,6 +63,7 @@ export class GoogleProvider implements OAuthProvider {
       client_id: input.config.clientId,
       client_secret: input.config.clientSecret,
       redirect_uri: input.config.redirectUri,
+      ...(input.codeVerifier !== undefined && { code_verifier: input.codeVerifier }),
     });
     const res = await fetchJsonWithTimeout(TOKEN_URL, {
       method: 'POST',
@@ -69,7 +71,7 @@ export class GoogleProvider implements OAuthProvider {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`Google token exchange failed: HTTP ${res.status}`);
+      throw tokenExchangeRefused('Google', res);
     }
     const data = (res.data ?? {}) as { id_token?: string };
     if (!data.id_token) throw new Error('Google token response missing id_token');

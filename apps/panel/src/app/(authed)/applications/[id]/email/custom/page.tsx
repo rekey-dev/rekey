@@ -202,7 +202,7 @@ export default async function CustomTemplatesPage({
                 <TD>
                   <Link
                     href={`/applications/${id}/email/custom/${encodeURIComponent(t.key)}`}
-                    className="font-medium text-[var(--color-primary)] hover:underline"
+                    className="font-medium text-[var(--color-primary)] underline underline-offset-2"
                   >
                     {t.name}
                   </Link>

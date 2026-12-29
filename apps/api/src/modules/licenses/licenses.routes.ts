@@ -9,32 +9,57 @@
  * (POST /api/v1/licenses/verify), that's what the customer's software
  * calls at startup with the raw license key + a machine fingerprint, and
  * the signed-in end-user's own list (GET /api/v1/users/me/licenses) with each
- * licence's machines, which they can free a seat from.
+ * licence's machines, which they can free a seat from, and a new key for a
+ * licence of theirs.
  */
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { licensesService } from './licenses.service.js';
+import { licensesService, toEndUserLicense } from './licenses.service.js';
+import { recordSecurityEvent, requestContext } from '../../lib/security-events.js';
 import { licensesSelfService } from './licenses-self.service.js';
-import { isDeviceBlocked, issueLicenseFile, refreshLicenseFile } from './license-file.service.js';
+import { startLicenseTrial } from './license-trials.service.js';
+import { issueLicenseFile, refreshLicenseFile } from './license-file.service.js';
+import { subscriptionEndedAmong } from './licence-ends-with-subscription.js';
 import { requirePublishableOrSecretKey, requireScope, requireScopeByMethod } from '../../middleware/api-key-auth.js';
 import { requireBillingEnabled } from '../../middleware/billing-enabled.js';
 import { requireUserSession } from '../../middleware/user-session.js';
-import { licenseRateLimit } from '../../lib/rate-limit.js';
+import { attributedAuthClientIp, authRateLimit, licenseRateLimit } from '../../lib/rate-limit.js';
+import { refuseWhileImpersonating } from '../../middleware/impersonation.js';
 import { ok, okPage, errs, ref } from '../../lib/openapi.js';
 import { PaginationQuery, parsePagination, paged, paginationJsonSchema } from '../../lib/pagination.js';
 import { resolveSelfBillingSubject } from '../billing/self-subject.js';
-
-const VerifyBody = z.object({
-  key: z.string().min(1).max(256),
-  machineFingerprint: z.string().min(1).max(256),
-  label: z.string().min(1).max(120).optional(),
-});
 
 const KeyAndMachineBody = z.object({
   key: z.string().min(1).max(256),
   machineFingerprint: z.string().min(1).max(256),
 });
+
+const RefreshBody = KeyAndMachineBody.extend({
+  appVersion: z.string().optional(),
+  os: z.string().optional(),
+});
+
+const VerifyBody = RefreshBody.extend({ label: z.string().min(1).max(120).optional() });
+
+const TrialBody = z.object({
+  planSlug: z.string().min(1).max(40),
+  fingerprint: z.string().min(1).max(256),
+  label: z.string().min(1).max(120).optional(),
+});
+
+const APP_DETAILS_JSON_SCHEMA = {
+  appVersion: {
+    type: 'string',
+    description:
+      'The version of the app making the call, shown to the operator beside this machine. Cut to 64 ' +
+      'characters; characters other than letters, digits, spaces and `. _ + - ( ) /` are dropped, never refused.',
+  },
+  os: {
+    type: 'string',
+    description: 'The operating system the app runs on, such as `windows` or `darwin`. Tidied like `appVersion`.',
+  },
+} as const;
 
 const PUBLIC_LICENSE_ERRORS = {
   400: 'VALIDATION_ERROR: the body failed schema validation.',
@@ -88,6 +113,7 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
             key: { type: 'string', minLength: 1, maxLength: 256 },
             machineFingerprint: { type: 'string', minLength: 1, maxLength: 256 },
             label: { type: 'string', minLength: 1, maxLength: 120 },
+            ...APP_DETAILS_JSON_SCHEMA,
           },
         },
         response: {
@@ -101,20 +127,19 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
     },
     async (req) => {
       const body = VerifyBody.parse(req.body);
-      const result = await licensesService.verify({
+      const { result, deviceBlocked } = await licensesService.verifyOnMachine({
         applicationId: req.application!.id,
         rawKey: body.key,
         machineFingerprint: body.machineFingerprint,
         ...(body.label !== undefined && { label: body.label }),
+        appVersion: body.appVersion,
+        os: body.os,
       });
-      if (!result.ok) return { success: true, data: result };
-      if (await isDeviceBlocked(result.license!.applicationId, body.machineFingerprint)) {
-        return { success: true, data: result };
-      }
+      if (!result.ok || deviceBlocked) return { success: true, data: result };
       // The seat is already taken, so a signing failure must not turn a valid
       // licence into a 500 for callers that never read the file.
       try {
-        const licenseFile = await issueLicenseFile(result.license!, body.machineFingerprint);
+        const licenseFile = await issueLicenseFile(result.license!, body.machineFingerprint, new Date(), req.application!);
         return { success: true, data: { ...result, licenseFile } };
       } catch (err) {
         req.log.error({ err }, 'licence file signing failed; verify answered without a file');
@@ -143,6 +168,7 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
           properties: {
             key: { type: 'string', minLength: 1, maxLength: 256 },
             machineFingerprint: { type: 'string', minLength: 1, maxLength: 256 },
+            ...APP_DETAILS_JSON_SCHEMA,
           },
         },
         response: {
@@ -152,13 +178,70 @@ export async function licensesPublicRoutes(app: FastifyInstance): Promise<void> 
       },
     },
     async (req) => {
-      const body = KeyAndMachineBody.parse(req.body);
+      const body = RefreshBody.parse(req.body);
       const result = await refreshLicenseFile({
         applicationId: req.application!.id,
         rawKey: body.key,
         machineFingerprint: body.machineFingerprint,
+        appVersion: body.appVersion,
+        os: body.os,
       });
       return { success: true, data: result };
+    },
+  );
+
+  app.post(
+    '/trial',
+    {
+      config: { rateLimit: LICENSE_RATE_LIMIT },
+      schema: {
+        tags: ['Public · Licenses'],
+        summary: 'Start a free trial on this machine, with no account',
+        description:
+          'Starts the trial a LICENSE plan offers with `licenseTrialDays` and returns a signed licence ' +
+          'file whose `policy` is `trial` and whose lease ends with the trial. Later calls from the same ' +
+          'machine return the same trial with the same end date and a fresh file. A machine gets one trial ' +
+          'per product, whichever plan it asks for; once it has ended the answer is 403 `LICENSE_TRIAL_ENDED`, ' +
+          'with `details.buyUrl` when the hosted portal is on. A trial holds no seat and issues no key.',
+        security: [{ apiKey: [] }, { publishableKey: [] }],
+        body: {
+          type: 'object',
+          required: ['planSlug', 'fingerprint'],
+          properties: {
+            planSlug: { type: 'string', minLength: 1, maxLength: 40 },
+            fingerprint: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 256,
+              description: 'The fingerprint this machine would send to /verify as `machineFingerprint`.',
+            },
+            label: { type: 'string', minLength: 1, maxLength: 120 },
+          },
+        },
+        response: {
+          200: ok(ref('LicenseTrialStart'), "This machine's trial and its licence file."),
+          ...errs({
+            ...PUBLIC_LICENSE_ERRORS,
+            400: `${PUBLIC_LICENSE_ERRORS[400]} Or LICENSE_TRIAL_NOT_OFFERED: the plan has no such trial.`,
+            403:
+              `${PUBLIC_LICENSE_ERRORS[403]} Or LICENSE_TRIAL_ENDED: this machine has used its trial; or ` +
+              'DEVICE_BLOCKED: an operator blocked this machine.',
+            404: 'PLAN_NOT_FOUND: no plan with that slug on this Application.',
+            429:
+              'RATE_LIMITED: too many requests; or LICENSE_TRIAL_LIMIT_REACHED: too many new trials today ' +
+              'from this network address or for this product. Honour the Retry-After header.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const body = TrialBody.parse(req.body);
+      const started = await startLicenseTrial({
+        application: req.application!,
+        ...body,
+        clientIp: attributedAuthClientIp(req),
+      });
+      return { success: true, data: { ok: true, ...started } };
     },
   );
 
@@ -236,7 +319,7 @@ const SELF_ERRORS = {
     "IP_NOT_ALLOWED: a secret-key caller's IP is outside the allowlist; or " +
     "ORIGIN_NOT_ALLOWED: a publishable-key caller's Origin is outside the CORS allowlist; " +
     'or BILLING_DISABLED: billing is not enabled for this application; or ' +
-    'API_KEY_SCOPE_INSUFFICIENT: the secret key lacks `billing:read` (GET) or `billing:write` (DELETE).',
+    'API_KEY_SCOPE_INSUFFICIENT: the secret key lacks `billing:read` (GET) or `billing:write` (POST, DELETE).',
   429: 'RATE_LIMITED: too many requests. Honour the Retry-After header.',
 } as const;
 
@@ -299,7 +382,9 @@ export async function licensesSelfRoutes(app: FastifyInstance): Promise<void> {
         take,
         skip,
       });
-      return { success: true, data: paged(items, total, take, skip) };
+      const ended = await subscriptionEndedAmong(items.map((l) => l.id));
+      const marked = items.map((l) => (ended.has(l.id) ? { ...l, subscriptionEnded: true } : l));
+      return { success: true, data: paged(marked, total, take, skip) };
     },
   );
 
@@ -394,6 +479,119 @@ export async function licensesSelfRoutes(app: FastifyInstance): Promise<void> {
         activationId,
       });
       return { success: true, data: result };
+    },
+  );
+
+  app.get(
+    '/:licenseId/key',
+    {
+      config: { rateLimit: authRateLimit(20) },
+      preHandler: refuseWhileImpersonating("read this account's licence key"),
+      schema: {
+        tags: ['Public · Licenses'],
+        summary: 'Read the key of one of your licences',
+        description:
+          'Returns the licence\'s current key in `key`. Nothing changes: the key keeps working and every ' +
+          'machine stays activated, so this is how a holder who lost their key gets it back. Rekey keeps an ' +
+          'encrypted copy of each key it issues from 4.0 on; a licence from before, or one whose key was ' +
+          'imported, answers 409 `LICENSE_KEY_NOT_STORED` and is replaced with POST on the same path. A ' +
+          "licence pooled to an organization needs that organization's OWNER or ADMIN tier. An operator " +
+          'impersonation session is refused.',
+        security: [{ publishableKey: [], userToken: [] }, { apiKey: [], userToken: [] }],
+        params: { type: 'object', properties: { licenseId: { type: 'string' } }, required: ['licenseId'] },
+        response: {
+          200: ok(ref('EndUserLicenseKey'), 'The current key. `activationsReset` is always 0 here.'),
+          ...errs({
+            ...SELF_ERRORS,
+            403:
+              `${SELF_ERRORS[403]} Or ORGANIZATION_ROLE_INSUFFICIENT: the licence is pooled to an ` +
+              'organization where the caller is on the MEMBER tier; or IMPERSONATION_ACTION_FORBIDDEN: the ' +
+              'token is an operator impersonation session.',
+            404: 'LICENSE_NOT_FOUND: the licence is not issued to the caller nor pooled to an organization they belong to.',
+            409: 'LICENSE_KEY_NOT_STORED: no copy of the key was kept; or LICENSE_REVOKED: the licence was revoked.',
+          }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const { licenseId } = LicenseParam.parse(req.params);
+      const { license, rawKey } = await licensesSelfService.currentKeyForEndUser({
+        applicationId: req.application!.id,
+        endUserId: req.endUser!.id,
+        licenseId,
+      });
+      void recordSecurityEvent({
+        type: 'license.key_read_by_holder',
+        actorType: 'end_user',
+        actorId: req.endUser!.id,
+        tenantId: req.application!.tenantId,
+        applicationId: req.application!.id,
+        ...requestContext(req),
+        metadata: { licenseId, keyPrefix: license.keyPrefix },
+      });
+      void reply.header('Cache-Control', 'no-store');
+      const { keyHash: _keyHash, ...publicLicense } = license;
+      return { success: true, data: { license: toEndUserLicense(publicLicense), key: rawKey, activationsReset: 0 } };
+    },
+  );
+
+  app.post(
+    '/:licenseId/key',
+    {
+      // Each call ends the previous key, so nobody needs many a minute.
+      config: { rateLimit: authRateLimit(5) },
+      preHandler: refuseWhileImpersonating("replace this account's licence key"),
+      schema: {
+        tags: ['Public · Licenses'],
+        summary: 'Get a new key for one of your licences',
+        description:
+          'Mints a new key for the licence and returns it in `key`, this once: only a hash is stored. ' +
+          'A licence bought through checkout is issued without showing its key to anyone, so this is how ' +
+          'its buyer gets one, and how a lost key is replaced. The previous key stops working and every ' +
+          'machine activated with it must activate again (`activationsReset` says how many). A personal ' +
+          "licence is its holder's to manage; one pooled to an organization needs that organization's " +
+          'OWNER or ADMIN tier. An operator impersonation session is refused.',
+        security: [{ publishableKey: [], userToken: [] }, { apiKey: [], userToken: [] }],
+        params: { type: 'object', properties: { licenseId: { type: 'string' } }, required: ['licenseId'] },
+        response: {
+          200: ok(ref('EndUserLicenseKey'), 'The new key. It cannot be read again.'),
+          ...errs({
+            ...SELF_ERRORS,
+            403:
+              `${SELF_ERRORS[403]} Or ORGANIZATION_ROLE_INSUFFICIENT: the licence is pooled to an ` +
+              'organization where the caller is on the MEMBER tier; or ORGANIZATION_ROLE_DISABLED: ' +
+              "the caller's role there is switched off; or IMPERSONATION_ACTION_FORBIDDEN: the token is " +
+              'an operator impersonation session.',
+            404: 'LICENSE_NOT_FOUND: the licence is not issued to the caller nor pooled to an organization they belong to.',
+            409: 'LICENSE_REVOKED: the licence was revoked, so it gets no new key.',
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const { licenseId } = LicenseParam.parse(req.params);
+      const result = await licensesSelfService.replaceKeyForEndUser({
+        applicationId: req.application!.id,
+        endUserId: req.endUser!.id,
+        licenseId,
+      });
+      void recordSecurityEvent({
+        type: 'license.key_replaced_by_holder',
+        actorType: 'end_user',
+        actorId: req.endUser!.id,
+        tenantId: req.application!.tenantId,
+        applicationId: req.application!.id,
+        ...requestContext(req),
+        metadata: { licenseId, keyPrefix: result.license.keyPrefix, activationsReset: result.activationsReset },
+      });
+      return {
+        success: true,
+        data: {
+          license: toEndUserLicense(result.license),
+          key: result.rawKey,
+          activationsReset: result.activationsReset,
+        },
+      };
     },
   );
 }

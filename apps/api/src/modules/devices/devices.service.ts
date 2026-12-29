@@ -196,7 +196,7 @@ export const devicesService = {
    * locked, not the limit.
    */
   async maxDevicesFor(applicationId: string, endUserId: string): Promise<number | null> {
-    const { features } = await entitlementsService.resolveForEndUser(applicationId, endUserId);
+    const { features } = await entitlementsService.resolveGrants(applicationId, endUserId);
     const v = features[DEVICE_LIMIT_FEATURE_KEY];
     // An operator who declared the feature as STRING "3" meant three, not
     // "no cap"; a value that is not a number at all means no cap.

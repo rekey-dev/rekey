@@ -1,6 +1,12 @@
 /** The operator's own bucket for release files: what is sent to store its credentials and what is shown back. */
 
 import { z } from 'zod';
+import { UPLOAD_CORS_RESULTS } from './release-upload-cors.js';
+
+const UPLOAD_CORS_DESCRIPTION =
+  '`allowed`: the bucket already accepts uploads from the panel. `set`: the CORS rule was missing and has been added. ' +
+  '`refused`: the bucket did not let the key read or change its CORS rules, so add the rule yourself (docs/releases.md). ' +
+  '`unreachable`: the bucket gave no answer. `skipped`: this deployment has no panel address.';
 
 const HOST = /^[a-z0-9.-]+(?::\d{1,5})?$/;
 
@@ -35,5 +41,25 @@ export const RELEASE_STORAGE_JSON_SCHEMA = {
     host: { type: 'string' },
     region: { type: 'string' },
     updatedAt: { type: 'string', format: 'date-time' },
+    uploadCors: {
+      type: 'string',
+      enum: UPLOAD_CORS_RESULTS,
+      description: `Returned by a save only. ${UPLOAD_CORS_DESCRIPTION}`,
+    },
+  },
+} as const;
+
+export const RELEASE_UPLOAD_CHECK_JSON_SCHEMA = {
+  type: 'object',
+  required: ['storage', 'uploadCors', 'panelOrigin', 'bucketStatus'],
+  properties: {
+    storage: {
+      type: 'string',
+      enum: ['OWN', 'MANAGED'],
+      description: "`OWN`: the Application's own bucket. `MANAGED`: the deployment's, which only whoever runs it can change.",
+    },
+    uploadCors: { type: 'string', enum: UPLOAD_CORS_RESULTS, description: UPLOAD_CORS_DESCRIPTION },
+    panelOrigin: { type: 'string', nullable: true, description: 'The address the CORS rule has to allow.' },
+    bucketStatus: { type: 'integer', nullable: true, description: 'With `refused`: the HTTP status the bucket answered.' },
   },
 } as const;

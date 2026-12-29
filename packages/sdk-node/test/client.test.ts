@@ -323,6 +323,19 @@ describe('auth.signUp / signIn / getCurrentUser', () => {
     expect(sub.cancelAt).toBe('2026-09-01T00:00:00.000Z');
   });
 
+  it('billing previews and makes a plan change with the user JWT', async () => {
+    const fetchSpy = vi.fn().mockImplementation(async () => jsonResponse(200, { success: true, data: { subscriptionId: 'sub_1' } }));
+    const client = makeClient(fetchSpy);
+    await client.billing.previewSubscriptionPlanChange('user.jwt', { planSlug: 'team' });
+    await client.billing.changeSubscriptionPlan('user.jwt', { planSlug: 'team', subscriptionId: 'sub_1' });
+    const sent = (fetchSpy.mock.calls as [string, RequestInit][]).map(([url, init]) => [new URL(url).pathname, JSON.parse(init.body as string)]);
+    expect(sent).toEqual([
+      ['/api/v1/billing/subscription/change/preview', { planSlug: 'team' }],
+      ['/api/v1/billing/subscription/change', { planSlug: 'team', subscriptionId: 'sub_1' }],
+    ]);
+    expect((fetchSpy.mock.calls[1]![1].headers as Record<string, string>)['X-Rekey-User-Token']).toBe('user.jwt');
+  });
+
   it('billing.cancelSubscription forwards atPeriodEnd:false and organizationId', async () => {
     const fetchSpy = vi.fn().mockResolvedValue(
       jsonResponse(200, { success: true, data: { id: 'sub_1', status: 'CANCELED' } }),
@@ -506,12 +519,15 @@ describe('WEBHOOK_EVENTS registry', () => {
       'subscription.activated',
       'subscription.canceled',
       'subscription.past_due',
+      'subscription.resumed',
+      'subscription.plan_changed',
       'subscription.entitlements_updated',
       'subscription.trial_started',
       'subscription.trial_will_end',
       'payment.succeeded',
       'payment.failed',
       'payment.refunded',
+      'payment.disputed',
       'dunning.case_opened',
       'dunning.case_recovered',
       'dunning.case_exhausted',
@@ -521,6 +537,11 @@ describe('WEBHOOK_EVENTS registry', () => {
       'device.unblocked',
       'device.limit_reached',
       'license.deactivated',
+      'license.issued',
+      'license.revoked',
+      'license.updated',
+      'license.batch_issued',
+      'license.batch_revoked',
       'credit.granted',
       'credit.consumed',
       'credit.adjusted',

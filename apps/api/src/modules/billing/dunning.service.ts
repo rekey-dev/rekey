@@ -124,15 +124,15 @@ async function sendReminder(dunningCaseId: string, attempt: number): Promise<voi
     outcomeKind = outcome.kind;
   }
 
-  const meta = (dunningCase.metadata ?? {}) as Record<string, unknown>;
-  const reminders = Array.isArray(meta.reminders) ? meta.reminders : [];
-  reminders.push({ attempt, at: new Date().toISOString(), outcome: outcomeKind });
-  await prisma.dunningCase
-    .update({
-      where: { id: dunningCaseId },
-      data: { metadata: { ...meta, reminders } as never },
-    })
-    .catch(() => undefined);
+  // Appended in SQL: a write from the case as it was read here would drop
+  // whatever another step stored on it meanwhile.
+  const entry = JSON.stringify([{ attempt, at: new Date().toISOString(), outcome: outcomeKind }]);
+  await prisma.$executeRaw`UPDATE dunning_cases
+       SET metadata = jsonb_set(
+         CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END,
+         '{reminders}',
+         (CASE WHEN jsonb_typeof(metadata -> 'reminders') = 'array' THEN metadata -> 'reminders' ELSE '[]'::jsonb END) || ${entry}::jsonb)
+     WHERE id = ${dunningCaseId}`.catch(() => undefined);
 }
 
 /**
@@ -270,6 +270,9 @@ async function closeCase(
   }
 }
 
+const PROVIDER_CANCEL_TRIES = 12;
+const PROVIDER_CANCEL_RETRY_MS = 6 * 60 * 60 * 1000;
+
 /**
  * Day-14 exhaustion: cancel the subscription locally, attempt the
  * provider-side cancel where a provider subscription exists (same
@@ -295,9 +298,26 @@ async function exhaustCase(dunningCaseId: string, log?: FastifyBaseLogger): Prom
       );
       await provider.cancelSubscription({ subscription: sub, atPeriodEnd: false });
     } catch (err) {
-      log?.warn(
+      // Cancelling here while the provider keeps the subscription would leave
+      // a customer who can still be charged and has no access. Try again for
+      // three days before giving up on the provider.
+      const meta = (dunningCase.metadata ?? {}) as Record<string, unknown>;
+      const tries = typeof meta.providerCancelTries === 'number' ? meta.providerCancelTries : 0;
+      if (tries < PROVIDER_CANCEL_TRIES) {
+        await prisma.$executeRaw`UPDATE dunning_cases
+             SET next_action_at = ${new Date(Date.now() + PROVIDER_CANCEL_RETRY_MS)},
+                 metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
+                   || jsonb_build_object('providerCancelTries', ${tries + 1}::int)
+           WHERE id = ${dunningCaseId} AND status = 'OPEN'`;
+        log?.warn(
+          { err, subscriptionId: sub.id, provider: sub.provider, tries: tries + 1 },
+          'dunning exhaustion: provider-side cancel failed, will try again',
+        );
+        return;
+      }
+      log?.error(
         { err, subscriptionId: sub.id, provider: sub.provider },
-        'dunning exhaustion: provider-side cancel failed (continuing with local cancel)',
+        'dunning exhaustion: provider-side cancel kept failing; cancelled here only, so cancel it at the provider by hand',
       );
     }
   }

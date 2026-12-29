@@ -1,6 +1,6 @@
 import * as React from 'react';
 import type { CouponRow } from '@/lib/api';
-import { basisPointsToPercentText, COUPON_CAP_ERRORS, coverageOf, discountText, hasCouponCaps } from '@/lib/coupon-form';
+import { basisPointsToPercentText, COUPON_CAP_ERRORS, coverageOf, discountText, durationText, hasCouponCaps } from '@/lib/coupon-form';
 import { formatDate } from '@/lib/date';
 import { formatMoney } from '@/lib/format';
 import { minorToMajorText } from '@/lib/money-input';
@@ -28,6 +28,7 @@ export interface CouponEditFlash {
 /** Copy for the refusals the form raises itself. An API refusal shows the API's own message and fix. */
 export const COUPON_FORM_ERR: Record<string, string> = {
   code: 'Give the coupon a code.',
+  durationMonths: 'Say how many months the coupon lasts: a whole number from 1 to 36.',
   percent: 'A percentage is between 0.01 and 100, with at most two decimals, such as 15 or 12.5.',
   amount:
     'One of the amounts cannot be saved. Type each the way its currency is written, such as 5.00. A currency with no decimals (JPY) takes a whole number, and so do HUF, TWD and MGA. A row you add needs both a currency and an amount.',
@@ -42,7 +43,7 @@ export const COUPON_FORM_ERR: Record<string, string> = {
 };
 
 const linkButton =
-  'inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
+  'inline-block py-1.5 cursor-pointer rounded text-xs text-[var(--color-primary)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--color-primary)_50%,transparent)]';
 
 function initialTerms(coupon: CouponRow): CouponTermsInitial {
   return {
@@ -53,6 +54,8 @@ function initialTerms(coupon: CouponRow): CouponTermsInitial {
       coupon.amounts.map((amount) => [amount.currency, minorToMajorText(amount.amountOff, amount.currency) ?? '']),
     ),
     planSlugs: [...coupon.planSlugs],
+    duration: coupon.duration,
+    durationMonths: coupon.durationMonths === null ? '' : String(coupon.durationMonths),
   };
 }
 
@@ -82,8 +85,10 @@ export function CouponsTable({
   reportingCurrency,
   flash,
   hasCheckout,
+  canRepeat,
 }: {
   hasCheckout: boolean;
+  canRepeat: boolean;
   rows: CouponRow[];
   applicationId: string;
   plans: readonly CouponPlanOption[];
@@ -119,7 +124,12 @@ export function CouponsTable({
                   <span className="font-mono uppercase">{c.code}</span>
                 </RowLink>
               </TD>
-              <TD align="right" mono>{discountText(c)}</TD>
+              <TD align="right" mono>
+                {discountText(c)}
+                {durationText(c) !== null && (
+                  <span className="block font-sans text-xs text-[var(--color-muted-fg)]">{durationText(c)}</span>
+                )}
+              </TD>
               <TD className="max-w-[14rem] text-xs">
                 <span className="font-mono text-[var(--color-fg)]">{coverage.label}</span>
                 {coverage.refusedIn.length > 0 && (
@@ -155,7 +165,7 @@ export function CouponsTable({
                     modalValue={c.code}
                     size="lg"
                     title={`Edit coupon: ${c.code.toUpperCase()}`}
-                    description="Change what the coupon takes off, the currencies it works in, the plans it applies to, when it expires and how often it may be redeemed. A checkout that is already open keeps the discount it was opened with."
+                    description="Change what the coupon takes off, the currencies it works in, the plans it applies to, when it expires and how often it may be redeemed. A checkout that is already open, and a subscription already bought, keep the discount they were opened with."
                     trigger="Edit"
                     triggerClassName={linkButton}
                   >
@@ -186,6 +196,7 @@ export function CouponsTable({
                         typeLocked
                         form="coupon-edit"
                         hasCheckout={hasCheckout}
+                        canRepeat={canRepeat}
                         more={<CouponCapFields initial={initialLimits(c)} held={c.redemptionCount} />}
                         moreMustOpen={
                           hasCouponCaps(initialLimits(c)) ||

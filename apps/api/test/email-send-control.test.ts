@@ -478,10 +478,12 @@ describe('email send control', () => {
       .events;
     const scoped = events.filter((e) => e.systemScoped).map((e) => e.key).sort();
     expect(scoped).toEqual([
+      'billing_payment_disputed',
       'billing_unapplied_payment',
       'operator_account_claimed',
       'operator_email_confirmed',
       'operator_email_verification',
+      'webhook_endpoint_failing',
       'workspace_invitation',
     ]);
 

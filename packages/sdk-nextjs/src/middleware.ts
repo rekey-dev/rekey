@@ -58,6 +58,13 @@ export interface MiddlewareConfig {
    * in `app/api/rekey/refresh/route.ts` (see `DEFAULT_REFRESH_PATH`).
    */
   refreshUrl?: string | false;
+  /**
+   * Where `createRekeyAuthHandler()` is mounted, such as `/api/auth`. Its
+   * routes are then never gated or sent through a refresh first, so an emailed
+   * link still works in a browser whose old session has ended, and
+   * `refreshUrl` defaults to its `/refresh`.
+   */
+  authHandlerPath?: string;
 }
 
 function matches(pathname: string, patterns: Array<string | RegExp>): boolean {
@@ -89,7 +96,9 @@ export function rekeyMiddleware(config: MiddlewareConfig = {}) {
    * There is no configuration in which protecting the sign-in page is what
    * somebody wanted, so this is not a default worth letting them override.
    */
-  const refreshUrl = config.refreshUrl === false ? null : (config.refreshUrl ?? DEFAULT_REFRESH_PATH);
+  const { authHandlerPath } = config;
+  const defaultRefreshUrl = authHandlerPath ? `${authHandlerPath}/refresh` : DEFAULT_REFRESH_PATH;
+  const refreshUrl = config.refreshUrl === false ? null : (config.refreshUrl ?? defaultRefreshUrl);
 
   /**
    * The two destinations the gate must never protect, whatever the caller
@@ -112,6 +121,8 @@ export function rekeyMiddleware(config: MiddlewareConfig = {}) {
     if (refused) return refused;
 
     const { pathname, search } = req.nextUrl;
+    if (authHandlerPath && matches(pathname, [authHandlerPath])) return pass(req);
+
     const access = req.cookies.get(ACCESS_COOKIE)?.value;
 
     // Stale rather than signed out: repair it before anything renders. Checked

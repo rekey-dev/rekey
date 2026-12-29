@@ -9,7 +9,7 @@ import { FULL_ROLLOUT, ROLLOUT_PRESETS } from './release-rollout';
 import { DEFAULT_CHANNEL, PLATFORM_LABEL, dateToIso, readMinimumVersion, type ReleasePlatform, type ReleaseRow, type SignatureCheck } from './release-form';
 
 export const RELEASES_DESCRIPTION =
-  'Each release is a version of your app and its installers. Customers with a valid licence get it as an update.';
+  'Each release is a version of your app and its installers. Who receives it as an update is set under Who gets updates on the Setup page.';
 
 export type ReleaseVersionStatus = 'DRAFT' | 'PUBLISHED' | 'WITHDRAWN' | 'MIXED';
 
@@ -137,10 +137,18 @@ export function publishGaps(
   const failed = files.filter((f) => f.upload?.status === 'FAILED').length;
   if (failed > 0) blocking.push(`${failed === 1 ? 'A file' : `${failed} files`} failed the check. Delete and add again before publishing.`);
   // A file still being checked, or that failed, is already named above.
-  const unsigned = files.filter((f) => f.signatureCheck && f.signatureCheck.status !== 'verified' && f.upload?.status !== 'PENDING' && f.upload?.status !== 'FAILED').length;
+  // A linked file is never read, so a signature made with the signing key is all that can be checked.
+  const unsigned = files.filter(
+    (f) =>
+      f.signatureCheck &&
+      f.signatureCheck.status !== 'verified' &&
+      !(f.upload === null && f.signatureCheck.status === 'unverifiable') &&
+      f.upload?.status !== 'PENDING' &&
+      f.upload?.status !== 'FAILED',
+  ).length;
   if (unsigned > 0) {
     blocking.push(
-      `${unsigned === 1 ? 'A file has' : `${unsigned} files have`} no signature that verifies against your signing key. Attach the .sig made for each file, or remove the key on the Setup page.`,
+      `${unsigned === 1 ? 'A file needs' : `${unsigned} files need`} a signature made with your signing key. Use Replace signature to attach the .sig made for it, or remove the key on the Setup page.`,
     );
   }
   const mac = files.filter((f) => f.platform === 'mac');

@@ -265,6 +265,17 @@ export const env = createEnv({
           'fix: generate one with `openssl rand -hex 32`.',
       )
       .optional(),
+    // The key being replaced, set only while ENCRYPTION_KEY is rotated. Values
+    // under it still decrypt; nothing is written with it. `reencrypt-secrets`
+    // moves them to the current key. See docs/secrets-leaked.md.
+    ENCRYPTION_KEY_PREVIOUS: z
+      .string()
+      .regex(
+        /^[0-9a-fA-F]{64}$/,
+        'ENCRYPTION_KEY_PREVIOUS must be exactly 64 hex characters (32 bytes). ' +
+          'fix: copy the value ENCRYPTION_KEY had before you replaced it, or leave it unset.',
+      )
+      .optional(),
 
     API_URL: z.string().url().default('http://localhost:3030'),
 
@@ -313,6 +324,10 @@ export const env = createEnv({
     // Generate with: openssl rand -hex 32
     SUPER_ADMIN_KEY: z.string().min(32),
 
+    // Turns on GET /metrics for a Prometheus scraper. A separate secret, so a
+    // monitoring system never holds SUPER_ADMIN_KEY. Unset means the route is 404.
+    METRICS_TOKEN: z.string().min(32).optional(),
+
     // Optional network gate on /api/v1/admin/*, comma-separated IPs and/or
     // CIDRs (v4 and v6). Unset (the default) means no network restriction, so
     // upgrading changes nothing. When set, requests from anywhere else are
@@ -340,6 +355,18 @@ export const env = createEnv({
     RESEND_DEFAULT_API_KEY: z.string().optional(),
     RESEND_DEFAULT_FROM: z.string().email().optional(),
     RESEND_DEFAULT_FROM_NAME: z.string().optional(),
+
+    // SMTP server for mail to the people who run Rekey (operator password
+    // reset, invitations, billing and webhook notices), used when
+    // RESEND_DEFAULT_* is not set. Never carries a product's mail to its
+    // customers. HOST and FROM go together, and so do USER and PASSWORD
+    // (checked below). SECURE=true is TLS from the start, false is STARTTLS.
+    SMTP_DEFAULT_HOST: z.string().min(1).optional(),
+    SMTP_DEFAULT_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+    SMTP_DEFAULT_SECURE: z.enum(['true', 'false']).optional(),
+    SMTP_DEFAULT_USER: z.string().optional(),
+    SMTP_DEFAULT_PASSWORD: z.string().optional(),
+    SMTP_DEFAULT_FROM: z.string().email().optional(),
 
     // Default caps on `POST /api/v1/email/send` (custom templates), counted per
     // workspace. `Tenant.limits.emailSendDailyCap` / `emailSendRecipientHourlyCap`
@@ -642,6 +669,26 @@ if (env.NODE_ENV !== 'test' && !env.ENCRYPTION_KEY) {
   );
 }
 
+for (const [one, other] of [
+  ['SMTP_DEFAULT_HOST', 'SMTP_DEFAULT_FROM'],
+  ['SMTP_DEFAULT_USER', 'SMTP_DEFAULT_PASSWORD'],
+] as const) {
+  if (Boolean(env[one]) === Boolean(env[other])) continue;
+  const [present, missing] = env[one] ? [one, other] : [other, one];
+  throw new Error(
+    `${present} is set but ${missing} is not. Refusing to boot. fix: set both, or leave both unset.`,
+  );
+}
+if (
+  !env.SMTP_DEFAULT_HOST &&
+  (env.SMTP_DEFAULT_USER || env.SMTP_DEFAULT_PORT || env.SMTP_DEFAULT_SECURE)
+) {
+  throw new Error(
+    'SMTP_DEFAULT_* settings are present without SMTP_DEFAULT_HOST. Refusing to boot. ' +
+      'fix: set SMTP_DEFAULT_HOST and SMTP_DEFAULT_FROM, or remove the other SMTP_DEFAULT_* settings.',
+  );
+}
+
 /**
  * Keys that are public knowledge and must never protect real data.
  *
@@ -670,9 +717,9 @@ if (
   throw new Error(
     '[SECURITY] ENCRYPTION_KEY is a publicly known value. Refusing to boot. ' +
       'This key was published as a docker-compose default before 2.0.0-rc.1, so it ' +
-      'protects nothing. Generate a real one with: openssl rand -hex 32. Note ' +
-      'that anything already encrypted with the old key must be re-encrypted, since ' +
-      'rotating the key alone leaves stored credentials unreadable. ' +
+      'protects nothing. Generate a real one with: openssl rand -hex 32, and set ' +
+      'ENCRYPTION_KEY_PREVIOUS to the old one until you have run reencrypt-secrets, or ' +
+      'everything stored under the old key becomes unreadable (docs/secrets-leaked.md). ' +
       'Treat any provider credentials stored under it as compromised and rotate them ' +
       'at the provider.',
   );

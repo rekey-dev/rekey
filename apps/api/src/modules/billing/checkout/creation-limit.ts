@@ -9,7 +9,9 @@
  *     lib/client-ip.ts): CHECKOUT_LIMIT_PER_IP_HOUR, default 20, because
  *     free sign-ups make fresh accounts cheap;
  *   - per Application: CHECKOUT_LIMIT_PER_APP_HOUR, default 1000, the
- *     backstop when the addresses are spread out too.
+ *     backstop when the addresses are spread out too. Guest checkouts have a
+ *     window of their own at the same ceiling, so nobody without an account
+ *     can use up the one signed-in buyers need.
  *
  * Each window is a Redis sorted set of admission times. Admission is
  * add-then-count inside one MULTI, so a burst at the limit admits exactly as
@@ -156,7 +158,28 @@ export async function admitCheckout(
     ],
     subject: 'by this account',
   };
-  const scopes: Scope[] = [endUser];
+  return admit(redis, [endUser, ...sharedScopes(who, 'app')], log, () =>
+    admitEndUserFromRows(endUser, who.applicationId, who.endUserId, Date.now()),
+  );
+}
+
+/**
+ * `admitCheckout` for a buyer who is not signed in: the per-address ceiling,
+ * and a per-Application one that signed-in checkouts do not draw on.
+ *
+ * @example
+ * const slot = await admitGuestCheckout(getRedis(), { applicationId, clientIp: req.clientIpVouched ? req.ip : null });
+ */
+export async function admitGuestCheckout(
+  redis: Redis | null,
+  who: { applicationId: string; clientIp: string | null },
+  log?: { error: (obj: object, msg: string) => void },
+): Promise<CheckoutSlot> {
+  return admit(redis, sharedScopes(who, 'guest'), log);
+}
+
+function sharedScopes(who: { applicationId: string; clientIp: string | null }, kind: 'app' | 'guest'): Scope[] {
+  const scopes: Scope[] = [];
   // The shared ceilings follow the suite-wide switch the other limiters use
   // (see rateLimitsEnforced): a test file starting dozens of checkouts from
   // one address would otherwise trip them in fixtures.
@@ -170,12 +193,20 @@ export async function admitCheckout(
   }
   if (shared) {
     scopes.push({
-      key: `ckrl:app:${who.applicationId}`,
+      key: `ckrl:${kind}:${who.applicationId}`,
       windows: [{ ms: HOUR_MS, max: env.CHECKOUT_LIMIT_PER_APP_HOUR }],
       subject: 'for this Application',
     });
   }
+  return scopes;
+}
 
+async function admit(
+  redis: Redis | null,
+  scopes: Scope[],
+  log: { error: (obj: object, msg: string) => void } | undefined,
+  countRowsInstead?: () => Promise<void>,
+): Promise<CheckoutSlot> {
   const now = Date.now();
   const taken: CheckoutSlot = { entries: [] };
   try {
@@ -189,7 +220,7 @@ export async function admitCheckout(
       } catch (e) {
         if (e instanceof RekeyError) throw e;
         log?.error({ err: e }, 'checkout creation limiter unavailable, counting checkout sessions instead');
-        if (scope === endUser) await admitEndUserFromRows(scope, who.applicationId, who.endUserId, now);
+        if (scope === scopes[0]) await countRowsInstead?.();
       }
     }
   } catch (e) {

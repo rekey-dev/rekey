@@ -1,0 +1,288 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Rekey on one Ubuntu VM: the API, operator panel and customer portal with Postgres and Redis, behind Traefik with Let's Encrypt certificates."
+  },
+  "parameters": {
+    "apiHost": {
+      "type": "string",
+      "metadata": {
+        "description": "Hostname for the API, e.g. api.example.com. Point it at the VM's address once the deployment finishes."
+      }
+    },
+    "panelHost": {
+      "type": "string",
+      "metadata": {
+        "description": "Hostname for the operator panel, e.g. panel.example.com."
+      }
+    },
+    "portalHost": {
+      "type": "string",
+      "metadata": {
+        "description": "Hostname for the customer portal, e.g. portal.example.com."
+      }
+    },
+    "acmeEmail": {
+      "type": "string",
+      "metadata": {
+        "description": "Where Let's Encrypt writes about expiring certificates."
+      }
+    },
+    "adminUsername": {
+      "type": "string",
+      "defaultValue": "rekey",
+      "metadata": {
+        "description": "Linux user for SSH."
+      }
+    },
+    "adminSshPublicKey": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Your SSH public key (the contents of id_ed25519.pub or id_rsa.pub). Password sign-in is off."
+      }
+    },
+    "sshSourceAddress": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional. Address range allowed to SSH, e.g. 203.0.113.4/32. Leave empty to keep port 22 closed."
+      }
+    },
+    "vmSize": {
+      "type": "string",
+      "defaultValue": "Standard_B2s",
+      "allowedValues": [
+        "Standard_B2s",
+        "Standard_B2ms",
+        "Standard_D2s_v5",
+        "Standard_D4s_v5"
+      ],
+      "metadata": {
+        "description": "4 GB of memory is the least the first build fits in."
+      }
+    },
+    "diskSizeGb": {
+      "type": "int",
+      "defaultValue": 40,
+      "minValue": 30,
+      "metadata": {
+        "description": "Disk for the images, the database and uploaded files."
+      }
+    },
+    "rekeyVersion": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Tag or branch of Rekey to install, e.g. v4.0.0. Leave empty for the latest release."
+      }
+    },
+    "rekeyRepository": {
+      "type": "string",
+      "defaultValue": "https://github.com/rekey-dev/rekey.git",
+      "metadata": {
+        "description": "Git repository to install from. Change it to install your fork."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region for every resource."
+      }
+    }
+  },
+  "variables": {
+    "name": "[concat('rekey-', uniqueString(resourceGroup().id))]",
+    "webRules": [
+      {
+        "name": "http",
+        "properties": {
+          "priority": 100,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePortRange": "*",
+          "destinationPortRange": "80",
+          "sourceAddressPrefix": "*",
+          "destinationAddressPrefix": "*"
+        }
+      },
+      {
+        "name": "https",
+        "properties": {
+          "priority": 110,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePortRange": "*",
+          "destinationPortRange": "443",
+          "sourceAddressPrefix": "*",
+          "destinationAddressPrefix": "*"
+        }
+      }
+    ],
+    "sshRule": [
+      {
+        "name": "ssh",
+        "properties": {
+          "priority": 120,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "sourcePortRange": "*",
+          "destinationPortRange": "22",
+          "sourceAddressPrefix": "[parameters('sshSourceAddress')]",
+          "destinationAddressPrefix": "*"
+        }
+      }
+    ],
+    "cloudInit": "[concat('#cloud-config\npackage_update: true\npackages: [ca-certificates, curl, git, openssl]\nruncmd:\n  - git clone ''', parameters('rekeyRepository'), ''' /opt/rekey', if(empty(parameters('rekeyVersion')), '', concat('\n  - git -C /opt/rekey checkout ''', parameters('rekeyVersion'), '''')), '\n  - API_HOST=''', parameters('apiHost'), ''' PANEL_HOST=''', parameters('panelHost'), ''' PORTAL_HOST=''', parameters('portalHost'), ''' ACME_EMAIL=''', parameters('acmeEmail'), ''' REKEY_REPO=''', parameters('rekeyRepository'), ''' REKEY_VERSION=''', parameters('rekeyVersion'), ''' bash /opt/rekey/deploy/vm/install.sh > /var/log/rekey-install.log 2>&1\n')]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "securityRules": "[if(empty(parameters('sshSourceAddress')), variables('webRules'), concat(variables('webRules'), variables('sshRule')))]"
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkSecurityGroups', variables('name'))]"
+      ],
+      "properties": {
+        "addressSpace": {
+          "addressPrefixes": [
+            "10.60.0.0/24"
+          ]
+        },
+        "subnets": [
+          {
+            "name": "default",
+            "properties": {
+              "addressPrefix": "10.60.0.0/26",
+              "networkSecurityGroup": {
+                "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('name'))]"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "sku": {
+        "name": "Standard"
+      },
+      "properties": {
+        "publicIPAllocationMethod": "Static"
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2023-11-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/virtualNetworks', variables('name'))]",
+        "[resourceId('Microsoft.Network/publicIPAddresses', variables('name'))]"
+      ],
+      "properties": {
+        "ipConfigurations": [
+          {
+            "name": "primary",
+            "properties": {
+              "privateIPAllocationMethod": "Dynamic",
+              "subnet": {
+                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('name'), 'default')]"
+              },
+              "publicIPAddress": {
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('name'))]"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-03-01",
+      "name": "[variables('name')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkInterfaces', variables('name'))]"
+      ],
+      "properties": {
+        "hardwareProfile": {
+          "vmSize": "[parameters('vmSize')]"
+        },
+        "storageProfile": {
+          "imageReference": {
+            "publisher": "Canonical",
+            "offer": "ubuntu-24_04-lts",
+            "sku": "server",
+            "version": "latest"
+          },
+          "osDisk": {
+            "createOption": "FromImage",
+            "diskSizeGB": "[parameters('diskSizeGb')]",
+            "managedDisk": {
+              "storageAccountType": "StandardSSD_LRS"
+            },
+            "deleteOption": "Detach"
+          }
+        },
+        "osProfile": {
+          "computerName": "rekey",
+          "adminUsername": "[parameters('adminUsername')]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": true,
+            "ssh": {
+              "publicKeys": [
+                {
+                  "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                  "keyData": "[parameters('adminSshPublicKey')]"
+                }
+              ]
+            }
+          },
+          "customData": "[base64(variables('cloudInit'))]"
+        },
+        "networkProfile": {
+          "networkInterfaces": [
+            {
+              "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('name'))]"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "serverAddress": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('name'))).ipAddress]",
+      "metadata": {
+        "description": "Create an A record to this address for each of the three hostnames."
+      }
+    },
+    "panelUrl": {
+      "type": "string",
+      "value": "[concat('https://', parameters('panelHost'))]"
+    },
+    "installLog": {
+      "type": "string",
+      "value": "/var/log/rekey-install.log"
+    }
+  }
+}

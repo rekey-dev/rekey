@@ -17,7 +17,7 @@ import { toChargingProviders } from '@/lib/price-currencies';
 import { getBillingProviders, getPlans } from '../billing/shared';
 import { createCoupon } from './actions';
 import { CouponCreateForm } from './CouponCreateForm';
-import { checkoutTakesCoupons, couponCreateFormKey, couponsPageDescription, rekeyRunsCheckout } from '@/lib/coupon-form';
+import { checkoutTakesCoupons, couponCreateFormKey, couponsCanRepeat, couponsPageDescription, rekeyRunsCheckout } from '@/lib/coupon-form';
 import { COUPON_FORM_ERR, CouponsTable } from './CouponsTable';
 import type { CouponPlanOption } from './CouponTermsFields';
 
@@ -107,6 +107,7 @@ export default async function CouponsPage({
                 plans={plans}
                 reportingCurrency={reportingCurrency}
                 hasCheckout={hasCheckout}
+                canRepeat={couponsCanRepeat(providers)}
                 error={error}
               >
                 {error && (
@@ -154,6 +155,7 @@ export default async function CouponsPage({
             plans={plans}
             reportingCurrency={reportingCurrency}
             hasCheckout={hasCheckout}
+            canRepeat={couponsCanRepeat(providers)}
             flash={{ code: editCoupon, error: editError, detail: errorDetail, fix: errorFix }}
           />
         )}

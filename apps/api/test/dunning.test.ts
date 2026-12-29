@@ -703,6 +703,35 @@ describe('Dunning', () => {
     expect(await processDueDunningCases()).toBe(0);
   });
 
+  it('keeps the case open and tries again when the provider cannot be told to cancel', async () => {
+    const slug = 'dun-s-exh-fail';
+    const b = await bootstrap(slug, 'stripe');
+    const { subId, caseId } = await openCase(slug, b);
+    const { getProviderForApplication } = await import('../src/modules/billing/providers/index.js');
+    vi.mocked(getProviderForApplication).mockRejectedValueOnce(new Error('provider is down'));
+    await prisma.dunningCase.update({
+      where: { id: caseId },
+      data: { remindersSent: 3, nextActionAt: new Date(Date.now() - 1000) },
+    });
+    await processDueDunningCases();
+
+    const waiting = await prisma.dunningCase.findUniqueOrThrow({ where: { id: caseId } });
+    expect(waiting.status).toBe('OPEN');
+    expect(waiting.nextActionAt!.getTime()).toBeGreaterThan(Date.now());
+    expect(waiting.metadata).toMatchObject({ providerCancelTries: 1 });
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subId } })).status).not.toBe('CANCELED');
+
+    // After three days of failures the case is closed here, so it does not stay open for ever.
+    await prisma.dunningCase.update({
+      where: { id: caseId },
+      data: { nextActionAt: new Date(Date.now() - 1000), metadata: { providerCancelTries: 12 } },
+    });
+    vi.mocked(getProviderForApplication).mockRejectedValueOnce(new Error('provider is down'));
+    await processDueDunningCases();
+    expect((await prisma.dunningCase.findUniqueOrThrow({ where: { id: caseId } })).status).toBe('EXHAUSTED');
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subId } })).status).toBe('CANCELED');
+  });
+
   it('atomic claim: two concurrent pollers process a due case exactly once', async () => {
     const slug = 'dun-s-claim';
     const b = await bootstrap(slug, 'stripe');

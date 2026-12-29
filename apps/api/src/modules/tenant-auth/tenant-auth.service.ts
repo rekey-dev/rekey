@@ -679,7 +679,7 @@ export const tenantAuthService = {
         message: 'This deployment cannot send email, so no confirmation email was sent.',
         fix: operatorConfirmation.possible()
           ? operatorConfirmationFix({ hasSecondFactor: await tenantMfaService.isEnrolled(user.id) })
-          : 'Nothing is refused to an unconfirmed account on this deployment, so there is nothing to confirm yet. To send confirmation emails, set PANEL_URL, RESEND_DEFAULT_API_KEY and RESEND_DEFAULT_FROM on the API and restart it.',
+          : 'Nothing is refused to an unconfirmed account on this deployment, so there is nothing to confirm yet. To send confirmation emails, set PANEL_URL and either RESEND_DEFAULT_API_KEY and RESEND_DEFAULT_FROM, or SMTP_DEFAULT_HOST and SMTP_DEFAULT_FROM, on the API and restart it.',
       });
     }
     const reserved = await reserveAuthEmail(OPERATOR_EMAIL_SCOPE, user.email);

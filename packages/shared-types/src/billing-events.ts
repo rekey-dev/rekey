@@ -66,6 +66,9 @@ const CouponTerms = z
     maxRedemptions: z.number().int().positive().nullable().optional(),
     /** Redemptions allowed per buyer, or null for no cap. */
     maxRedemptionsPerUser: z.number().int().positive().nullable().optional(),
+    /** Left out when the coupon comes off the first payment only. */
+    duration: z.enum(['repeating', 'forever']).optional(),
+    durationMonths: z.number().int().positive().optional(),
   })
   .strict();
 const COUPON_KIND = z.enum(['PERCENT', 'AMOUNT']);
@@ -145,7 +148,16 @@ export const BILLING_EVENT_DATA = {
   'payment.failed': z.object({ providerPaymentId: z.string().max(255).nullable(), failureCode: Code.nullable() }).strict(),
   'payment.not_applied': z
     .object({
-      reason: z.enum(['currency_mismatch', 'amount_out_of_band', 'price_not_on_plan', 'no_subscription', 'duplicate_completion']),
+      reason: z.enum([
+        'currency_mismatch',
+        'amount_out_of_band',
+        'price_not_on_plan',
+        'no_subscription',
+        'duplicate_completion',
+        'guest_email_missing',
+        'guest_customer_banned',
+        'guest_account_refused',
+      ]),
       expected: Price.nullable(),
       providerPaymentId: z.string().max(255).nullable(),
     })
@@ -168,6 +180,16 @@ export const BILLING_EVENT_DATA = {
     .strict(),
   'subscription.canceled': z
     .object({ planSlug: Slug, atPeriodEnd: z.boolean(), cause: z.enum(['operator', 'end_user', 'provider', 'dunning', 'system', 'refund']) })
+    .strict(),
+  'subscription.resumed': z.object({ planSlug: Slug }).strict(),
+  'subscription.plan_changed': z
+    .object({
+      fromPlanSlug: Slug,
+      toPlanSlug: Slug,
+      before: Price.nullable(),
+      after: Price,
+      cause: z.enum(['end_user', 'provider']),
+    })
     .strict(),
   'subscription.granted': z.object({ planSlug: Slug, price: Price.nullable() }).strict(),
   'subscription.imported': z.object({ planSlug: Slug, price: Price.nullable(), importRunId: z.string().nullable() }).strict(),
@@ -286,6 +308,8 @@ export const BILLING_EVENT_TIER = {
   'payment.unapplied_resolved': 'PERMANENT',
   'subscription.activated': 'PERMANENT',
   'subscription.canceled': 'PERMANENT',
+  'subscription.resumed': 'PERMANENT',
+  'subscription.plan_changed': 'PERMANENT',
   'subscription.granted': 'PERMANENT',
   'subscription.imported': 'PERMANENT',
   'coupon.redeemed': 'PERMANENT',
@@ -396,6 +420,8 @@ export const BillingEventSchema = z
   eventSchema('payment.unapplied_resolved'),
   eventSchema('subscription.activated'),
   eventSchema('subscription.canceled'),
+  eventSchema('subscription.resumed'),
+  eventSchema('subscription.plan_changed'),
   eventSchema('subscription.granted'),
   eventSchema('subscription.imported'),
   eventSchema('coupon.redeemed'),

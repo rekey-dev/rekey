@@ -6,6 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { waitForSecurityEvents } from './wait-for-security-events.js';
 
 vi.mock('@simplewebauthn/server', async () => {
   const actual = await vi.importActual<typeof import('@simplewebauthn/server')>(
@@ -173,6 +174,19 @@ describe('impersonation tokens', () => {
     expect(audits).toHaveLength(1);
     expect(audits[0]!.reason).toBe('debugging ticket #42');
     expect(audits[0]!.operatorUserId).toBe(claims!.imp);
+
+    const [started] = await waitForSecurityEvents({ type: 'end_user.impersonation_started', applicationId: b.applicationId });
+    expect(started).toMatchObject({ actorType: 'operator', actorId: claims!.imp });
+    expect(started!.metadata).toMatchObject({ endUserId: b.endUserId, impersonationId: audits[0]!.id });
+
+    const ended = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tenant/applications/${b.applicationId}/end-users/${b.endUserId}/impersonate/end`,
+      headers: { authorization: `Bearer ${b.tenantAccess}` },
+    });
+    expect(ended.json().data).toEqual({ ended: 1 });
+    const [stopped] = await waitForSecurityEvents({ type: 'end_user.impersonation_ended', applicationId: b.applicationId });
+    expect(stopped!.metadata).toMatchObject({ endUserId: b.endUserId, ended: 1 });
   });
 
   it('impersonation token has a short (≤ 5 min) lifetime and no refresh token alongside', async () => {

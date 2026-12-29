@@ -75,6 +75,7 @@ interface RazorpayEventPayload {
     payment_link?: { entity?: RzpPaymentLinkEntity };
     order?: { entity?: RzpOrderEntity };
     refund?: { entity?: RzpRefundEntity };
+    dispute?: { entity?: RzpRefundEntity };
   };
 }
 
@@ -375,6 +376,32 @@ function translate(payload: unknown, ctx: TranslateCtx): DomainBillingEvent[] | 
           refundStatus: event.event === 'refund.processed' ? 'succeeded' : 'failed',
           providerSubscriptionId: null,
           amount: razorpayWebhookAmount(currency, refund.amount),
+          currency,
+          description: null,
+          raw: payload,
+        },
+      ];
+    }
+    // The bank decided against the seller. Created, won and under-review disputes move no money here.
+    case 'payment.dispute.lost': {
+      const dispute = event.payload?.dispute?.entity;
+      const paymentId = dispute?.payment_id ?? event.payload?.payment?.entity?.id;
+      if (!dispute?.id || !paymentId) {
+        ctx.log.warn({ eventId: providerEventId }, 'payment.dispute.lost without a dispute naming its payment');
+        return [];
+      }
+      const currency = dispute.currency ?? 'INR';
+      return [
+        {
+          type: 'payment.refunded',
+          providerEventId,
+          applicationId,
+          providerPaymentId: paymentId,
+          providerRefundId: `dispute:${dispute.id}`,
+          chargeback: true,
+          disputeLost: true,
+          providerSubscriptionId: null,
+          amount: razorpayWebhookAmount(currency, dispute.amount),
           currency,
           description: null,
           raw: payload,

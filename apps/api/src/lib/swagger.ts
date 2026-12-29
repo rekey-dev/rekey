@@ -207,7 +207,7 @@ export async function registerSwagger(app: FastifyInstance): Promise<void> {
               '`billing:write`, `webhooks:read`, `contacts:write`); when a route needs a specific scope its ' +
               'description says so. `*`, the default, grants those six and nothing ' +
               'else: an **elevated** scope (`credits:grant`, `email:send`, `contacts:read`, `data:read`, ' +
-              '`data:write`) is held only by a key minted ' +
+              '`data:write`, `users:manage`) is held only by a key minted ' +
               'with it named, so no existing full-access key gains it. May also be restricted by the ' +
               "Application's IP allowlist.\n\n" +
               '**Never** put this in browser or mobile-client code, use the publishable ' +

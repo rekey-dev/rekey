@@ -31,6 +31,16 @@ import { TableScroller } from '@/components/TableScroller';
 
 type Align = 'left' | 'right' | 'center';
 
+/**
+ * Keeps a row's buttons on screen when a wide table scrolls sideways, on
+ * screens wide enough to spare the room. The cell needs a solid surface, so
+ * it mixes the row's stripe itself.
+ */
+const PINNED_CELL =
+  'lg:sticky lg:right-0 lg:bg-[var(--color-surface)] lg:shadow-[-1px_0_0_var(--color-border)] ' +
+  'lg:[tr:nth-child(even)>&]:bg-[color-mix(in_srgb,var(--color-surface-muted)_40%,var(--color-surface))]';
+const PINNED_HEADER = 'lg:sticky lg:right-0 lg:bg-[var(--color-surface-muted)]';
+
 const ALIGN: Record<Align, string> = {
   left: 'text-left',
   right: 'text-right',
@@ -206,11 +216,14 @@ export function TH({
   className = '',
   scope = 'col',
   sort,
+  pinned = false,
 }: {
   children?: React.ReactNode;
   align?: Align;
   className?: string;
   scope?: 'col' | 'row';
+  /** The heading of a pinned column of row buttons. */
+  pinned?: boolean;
   /** Optional sortable affordance, pass the result of `sortToggleHref`. */
   sort?: { dir: SortDir | null; href: string };
 }): React.JSX.Element {
@@ -221,6 +234,7 @@ export function TH({
       className={[
         'whitespace-nowrap px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider',
         ALIGN[align],
+        pinned ? PINNED_HEADER : '',
         className,
       ]
         .filter(Boolean)
@@ -260,10 +274,13 @@ export function TD({
   mono = false,
   colSpan,
   title,
+  pinned = false,
 }: {
   children?: React.ReactNode;
   align?: Align;
   className?: string;
+  /** Keep this cell of row buttons in view while the table scrolls sideways. */
+  pinned?: boolean;
   /** Convenience: render the cell in muted-fg (secondary data like ids/dates). */
   muted?: boolean;
   /** Convenience: monospace (ids, slugs, keys). */
@@ -281,6 +298,7 @@ export function TD({
         ALIGN[align],
         muted ? 'text-[var(--color-muted-fg)]' : 'text-[var(--color-fg)]',
         mono ? 'font-mono text-xs' : '',
+        pinned ? PINNED_CELL : '',
         className,
       ]
         .filter(Boolean)

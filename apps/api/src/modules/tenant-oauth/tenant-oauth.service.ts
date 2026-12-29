@@ -26,6 +26,7 @@ import { rememberVerifier, takeVerifier } from '../../lib/pkce-store.js';
 import { randomBytes } from 'node:crypto';
 import { getOAuthProvider, buildAuthUrl as buildAuthUrlVia } from '../oauth/providers/index.js';
 import type { OAuthProviderConfig } from '../oauth/providers/index.js';
+import { challengeFor } from '../oauth/providers/_oauth2-base.js';
 import { tenantAuthService, type TenantSignInOutcome, type TenantDeviceContext } from '../tenant-auth/tenant-auth.service.js';
 
 /**
@@ -170,15 +171,14 @@ export const tenantOAuthService = {
         fix: `Use one of: ${OPERATOR_PROVIDERS.join(', ')}.`,
       });
     }
-    // Minted for every provider, used only by those whose issuer advertises
-    // S256, the provider decides from its discovery document. Generating it
-    // unconditionally keeps this layer from having to know which providers
-    // speak PKCE, and an unused verifier costs one Redis key that expires.
+    // Only the generic OIDC provider gets it, and it sends the challenge only
+    // when the issuer advertises S256. An unused verifier costs one Redis key
+    // that expires.
     const codeVerifier = randomBytes(32).toString('base64url');
     const authorizationUrl = await buildAuthUrlVia(impl, {
       config: configFor(provider),
       state: args.state,
-      codeVerifier,
+      ...(impl.name === 'oidc' && { codeChallenge: challengeFor(codeVerifier) }),
     });
     await rememberVerifier(args.state, codeVerifier);
     return { authorizationUrl };
@@ -222,7 +222,7 @@ export const tenantOAuthService = {
     const identity = await impl.exchange({
       config: configFor(provider),
       code: args.code,
-      ...(codeVerifier ? { codeVerifier } : {}),
+      ...(impl.name === 'oidc' && codeVerifier ? { codeVerifier } : {}),
     });
     if (!identity.email) {
       throw new RekeyError({

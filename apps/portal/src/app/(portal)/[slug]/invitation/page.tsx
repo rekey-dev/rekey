@@ -86,7 +86,16 @@ export default async function InvitationPage({
           >
             Sign in to accept
           </a>
-          {config.auth.signup && config.auth.magicLink && (
+          {offer && config.auth.password && (
+            <p className={mutedCls}>
+              New here?{' '}
+              <a href={`/${slug}/sign-up?return=invitation`} className={linkCls}>
+                Create an account
+              </a>{' '}
+              with {sentTo}, and you join the team straight away.
+            </p>
+          )}
+          {!config.auth.password && config.auth.signup && config.auth.magicLink && (
             <p className={mutedCls}>New here? Ask for a sign-in link on the next page: it creates your account.</p>
           )}
         </>

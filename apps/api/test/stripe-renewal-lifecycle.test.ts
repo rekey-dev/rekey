@@ -9,7 +9,7 @@
  * failure event and the past_due status mirror reach dunning together.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import Stripe from 'stripe';
 import type { Subscription } from '@prisma/client';
@@ -147,6 +147,111 @@ describe('Stripe renewal lifecycle', () => {
       expect(await deliveries('payment.succeeded')).toBe(1);
     });
 
+    it('gives a failed renewal 14 days of access by default, and the days the product sets', async () => {
+      const sub = await subscription('ACTIVE', 'sub_grace');
+      await post('invoice.payment_failed', invoice('in_grace', 'sub_grace'));
+      const row = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+      expect(row.status).toBe('PAST_DUE');
+      const days = (row.pastDueAccessEndsAt!.getTime() - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(13.9);
+      expect(days).toBeLessThan(14.1);
+
+      // A second failure on the same invoice does not push the date out.
+      await post('invoice.payment_failed', invoice('in_grace', 'sub_grace'), 'evt_grace_again');
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).pastDueAccessEndsAt).toEqual(row.pastDueAccessEndsAt);
+
+      const application = await prisma.application.findUniqueOrThrow({ where: { id: appId } });
+      await prisma.application.update({
+        where: { id: appId },
+        data: { billingConfig: { ...(application.billingConfig as object), pastDueGraceDays: null } },
+      });
+      await prisma.subscription.update({ where: { id: sub.id }, data: { status: 'ACTIVE' } });
+      await prisma.subscription.updateMany({ where: { id: sub.id }, data: { metadata: {} } });
+      await post('invoice.payment_failed', invoice('in_no_limit', 'sub_grace'));
+      expect(await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).toMatchObject({
+        status: 'PAST_DUE',
+        pastDueAccessEndsAt: null,
+      });
+    });
+
+    it("keeps Stripe's invoice page as the payment's receipt, and shows it to the customer only when it is https", async () => {
+      const sub = await subscription('ACTIVE', 'sub_receipt');
+      await post('invoice.paid', invoice('in_receipt', 'sub_receipt', { amount_paid: 999, hosted_invoice_url: 'https://invoice.stripe.com/i/acct_1/test_abc' }));
+      await post('invoice.paid', invoice('in_plain', 'sub_receipt', { amount_paid: 999, hosted_invoice_url: 'http://invoice.example/x' }));
+      const { billingService } = await import('../src/modules/billing/billing.service.js');
+      const application = await prisma.application.findUniqueOrThrow({ where: { id: appId } });
+      const page = await billingService.listPaymentsForEndUser(application, sub.endUserId!, {});
+      const byId = new Map(page.items.map((p) => [p.id, p.receiptUrl]));
+      const rows = await prisma.payment.findMany({ where: { applicationId: appId }, select: { providerPaymentId: true, metadata: true } });
+      expect(rows.find((r) => r.providerPaymentId === 'in_receipt')!.metadata).toMatchObject({ receiptUrl: 'https://invoice.stripe.com/i/acct_1/test_abc' });
+      expect(rows.find((r) => r.providerPaymentId === 'in_plain')!.metadata).not.toHaveProperty('receiptUrl');
+      expect([...byId.values()].filter(Boolean)).toEqual(['https://invoice.stripe.com/i/acct_1/test_abc']);
+    });
+
+    it('an opened dispute tells the seller once and sends payment.disputed, and changes no access', async () => {
+      const sub = await subscription('ACTIVE', 'sub_disputed');
+      await post('invoice.paid', invoice('in_disputed', 'sub_disputed', { amount_paid: 999 }));
+      const payment = await prisma.payment.findFirstOrThrow({ where: { applicationId: appId, providerPaymentId: 'in_disputed' } });
+      await prisma.payment.update({ where: { id: payment.id }, data: { providerPaymentId: 'ch_disputed' } });
+      const { emailService } = await import('../src/modules/email/email.service.js');
+      const sent = vi.spyOn(emailService, 'dispatchSystem').mockResolvedValue({ kind: 'sent' } as never);
+      const dispute = {
+        id: 'dp_1',
+        amount: 999,
+        currency: 'usd',
+        charge: 'ch_disputed',
+        payment_intent: null,
+        reason: 'fraudulent',
+        status: 'needs_response',
+        evidence_details: { due_by: 1767225600 },
+      };
+      try {
+        expect((await post('charge.dispute.created', dispute)).statusCode).toBe(200);
+        expect((await post('charge.dispute.created', dispute)).statusCode).toBe(200);
+        expect((await post('charge.dispute.created', { ...dispute, id: 'dp_unknown', charge: 'ch_not_ours' })).statusCode).toBe(200);
+        const notices = sent.mock.calls.map(([a]) => a).filter((a) => a.eventKey === 'billing_payment_disputed');
+        expect(notices).toHaveLength(1);
+        expect(notices[0]!.variables).toMatchObject({ status: 'opened', amount: '$9.99', disputeReason: 'fraudulent', respondBy: '2026-01-01', providerDisputeId: 'dp_1' });
+      } finally {
+        sent.mockRestore();
+      }
+      expect(await deliveries('payment.disputed')).toBe(1);
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('ACTIVE');
+      expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe('SUCCEEDED');
+    });
+
+    it('a dispute notice survives a crash while emailing, and an opening that arrives after the loss announces nothing', async () => {
+      await subscription('ACTIVE', 'sub_dispute_order');
+      await post('invoice.paid', invoice('in_dispute_order', 'sub_dispute_order', { amount_paid: 999 }));
+      await prisma.payment.updateMany({ where: { applicationId: appId, providerPaymentId: 'in_dispute_order' }, data: { providerPaymentId: 'ch_order' } });
+      const { emailService } = await import('../src/modules/email/email.service.js');
+      const { applyPaymentDisputed } = await import('../src/modules/billing/webhooks/apply-dispute.js');
+      const ctx = { log: app.log, provider: 'stripe' } as never;
+      const event = (outcome: 'opened' | 'lost') => ({
+        kind: 'payment.disputed', applicationId: appId, providerEventId: `evt_${outcome}`, providerPaymentId: 'ch_order',
+        providerDisputeId: 'dp_order', outcome, amount: 999, currency: 'usd', reason: 'fraudulent', respondBy: null,
+      }) as never;
+      const sent = vi.spyOn(emailService, 'dispatchSystem').mockRejectedValueOnce(new Error('mail is down')).mockResolvedValue({ kind: 'sent' } as never);
+      try {
+        await expect(applyPaymentDisputed(event('opened'), ctx)).rejects.toThrow('mail is down');
+        expect(await deliveries('payment.disputed')).toBe(1);
+        await applyPaymentDisputed(event('opened'), ctx);
+        expect(await deliveries('payment.disputed')).toBe(1);
+        const opened = sent.mock.calls.length;
+        expect(opened).toBeGreaterThanOrEqual(2);
+
+        await applyPaymentDisputed(event('lost'), ctx);
+        const afterLost = sent.mock.calls.length;
+        expect(afterLost).toBeGreaterThan(opened);
+        await applyPaymentDisputed(event('opened'), ctx);
+        await applyPaymentDisputed(event('lost'), ctx);
+        expect(sent.mock.calls.length).toBe(afterLost);
+        expect(await deliveries('payment.disputed')).toBe(1);
+      } finally {
+        sent.mockRestore();
+      }
+    });
+
     it('counts each failed retry of the same invoice once, and a replayed event not at all', async () => {
       const sub = await subscription('ACTIVE', 'sub_fail_twice');
       await post('invoice.payment_failed', invoice('in_fail_twice', 'sub_fail_twice'), 'evt_fail_1');
@@ -175,6 +280,21 @@ describe('Stripe renewal lifecycle', () => {
       ).toBe('SUCCEEDED');
       expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('ACTIVE');
       expect(await prisma.dunningCase.count({ where: { subscriptionId: sub.id } })).toBe(0);
+    });
+
+    it('a past_due status sent before the customer paid, delivered after, does not put them back in arrears', async () => {
+      const sub = await subscription('PAST_DUE', 'sub_old_status');
+      const paidAt = nowSeconds();
+      await post('invoice.paid', invoice('in_old_status', 'sub_old_status'), undefined, paidAt);
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('ACTIVE');
+
+      const mirror = { id: 'sub_old_status', status: 'past_due', metadata: { applicationId: appId }, items: { data: [] } };
+      await post('customer.subscription.updated', mirror, undefined, paidAt - 60);
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('ACTIVE');
+      expect(await prisma.dunningCase.count({ where: { subscriptionId: sub.id, status: 'OPEN' } })).toBe(0);
+
+      await post('customer.subscription.updated', mirror, undefined, paidAt + 60);
+      expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('PAST_DUE');
     });
   });
 

@@ -8,7 +8,15 @@ import { requestSignInLinkAction } from '@/lib/actions';
 import { signUpAction } from '@/lib/sign-up-actions';
 import { afterSignInPath, signInReturnPage } from '@/lib/sign-in-return';
 import { VERIFICATION_SENT_COPY, parseRetryAfter, verificationResendErrorCopy } from '@/lib/auth-error-copy';
-import { SIGN_UP_BY_LINK_COPY, SIGN_UP_SENT_COPY, signUpErrorCopy } from '@/lib/sign-up-copy';
+import {
+  SIGN_UP_BY_LINK_COPY,
+  SIGN_UP_SENT_COPY,
+  invitedAddressCopy,
+  isSignUpClosed,
+  signUpErrorCopy,
+} from '@/lib/sign-up-copy';
+import { getInvitationLink } from '@/lib/invitation-link';
+import { previewInvitation } from '@/lib/organizations';
 import { Banner } from '@/components/banner';
 import { SubmitButton } from '@/components/submit-button';
 import { ChoosePasswordField } from '@/components/choose-password-field';
@@ -43,7 +51,13 @@ export default async function SignUpPage({
   const { password, magicLink, signup } = config.auth;
   const loginHref = returnTo ? `/${slug}/login?return=${encodeURIComponent(returnTo)}` : `/${slug}/login`;
   const providers = signup ? await socialSignInProviders(slug) : [];
-  if (!signup || (!password && !magicLink && providers.length === 0)) redirect(loginHref);
+  const invitationToken = await getInvitationLink();
+  const preview = invitationToken ? await previewInvitation(slug, invitationToken) : null;
+  const offer = preview !== 'unavailable' ? preview : null;
+  const invitedIn = offer !== null && password;
+  const inboxStep = sp.sent === '1' || sp.resend === 'sent' || typeof sp.resend_error === 'string';
+  if (!signup && !invitedIn && !inboxStep) redirect(loginHref);
+  if (!password && !magicLink && providers.length === 0) redirect(loginHref);
 
   const retryAfterSeconds = parseRetryAfter(sp.retry);
   const lastEmail = await getSignInEmail();
@@ -56,7 +70,7 @@ export default async function SignUpPage({
     </p>
   );
 
-  if (sp.sent === '1' || sp.resend === 'sent' || resendError) {
+  if (inboxStep) {
     return (
       <div className="portal-auth">
         <h1 className="portal-title">Check your inbox</h1>
@@ -74,7 +88,13 @@ export default async function SignUpPage({
     );
   }
 
-  const error = typeof sp.error === 'string' ? signUpErrorCopy(sp.error, retryAfterSeconds) : null;
+  const errorCode = typeof sp.error === 'string' ? sp.error : null;
+  const error =
+    errorCode === null
+      ? null
+      : offer && isSignUpClosed(errorCode)
+        ? invitedAddressCopy(offer.invitedEmail)
+        : signUpErrorCopy(errorCode, retryAfterSeconds);
   const emailError = error?.field === 'email' ? error : null;
   const formError = error && error.field === null ? error : null;
   const emailErrorId = 'sign-up-email-error';
@@ -115,6 +135,13 @@ export default async function SignUpPage({
   return (
     <div className="portal-auth">
       <h1 className="portal-title">Create an account</h1>
+      {invitedIn && (
+        <p className={mutedCls}>
+          You were invited to join <strong className="text-[var(--color-fg)]">{offer.organizationName}</strong>. Use the
+          address the invitation was sent to, {offer.invitedEmail}, and you join the team as soon as your account is
+          created.
+        </p>
+      )}
       {formError && (
         <FocusOnArrival>
           <Banner tone="error">

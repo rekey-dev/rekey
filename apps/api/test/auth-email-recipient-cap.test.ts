@@ -148,6 +148,7 @@ describe('Per-recipient cap on auth email', () => {
   const routes: Array<[string, string, string]> = [
     ['/auth/forgot-password', 'password_reset', 'forgot-password'],
     ['/auth/magic-link/request', 'magic_link_signin', 'magic-link request'],
+    ['/auth/email-code/start', 'signin_code', 'email-code start'],
     ['/auth/resend-verification', 'email_verification', 'resend-verification'],
   ];
 

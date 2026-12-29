@@ -8,7 +8,7 @@
 
 import { redirect } from 'next/navigation';
 import { api, errorQuery, PanelApiError } from '@/lib/api';
-import { readCouponLimits, readCouponPlans, readCouponTerms, type DiscountType } from '@/lib/coupon-form';
+import { readCouponDuration, readCouponLimits, readCouponPlans, readCouponTerms, type DiscountType } from '@/lib/coupon-form';
 
 function couponsPath(applicationId: string): string {
   return `/api/v1/tenant/applications/${encodeURIComponent(applicationId)}/coupons`;
@@ -35,7 +35,10 @@ export async function createCoupon(applicationId: string, formData: FormData): P
   const read = readCouponTerms(discountType, formData);
   if (!read.ok) return refuse(read.code);
 
-  const body: Record<string, unknown> = { code, discountType, ...read.terms };
+  const lasting = readCouponDuration(formData);
+  if (!lasting.ok) return refuse(lasting.code);
+
+  const body: Record<string, unknown> = { code, discountType, ...read.terms, ...lasting.duration };
   const planSlugs = readCouponPlans(formData);
   if (planSlugs.length > 0) body.planSlugs = planSlugs;
   const limits = readCouponLimits(formData);
@@ -67,6 +70,8 @@ export async function updateCouponTerms(
 ): Promise<void> {
   const read = readCouponTerms(coupon.discountType, formData);
   if (!read.ok) redirect(page(applicationId, { editError: read.code, editCoupon: coupon.code }));
+  const lasting = readCouponDuration(formData);
+  if (!lasting.ok) redirect(page(applicationId, { editError: lasting.code, editCoupon: coupon.code }));
   const limits = readCouponLimits(formData);
   if (!limits.ok) redirect(page(applicationId, { editError: limits.code, editCoupon: coupon.code }));
 
@@ -74,7 +79,7 @@ export async function updateCouponTerms(
     await api({
       method: 'PATCH',
       path: `${couponsPath(applicationId)}/${encodeURIComponent(coupon.code)}`,
-      body: { ...read.terms, planSlugs: readCouponPlans(formData), ...limits.limits },
+      body: { ...read.terms, ...lasting.duration, planSlugs: readCouponPlans(formData), ...limits.limits },
     });
   } catch (err) {
     if (err instanceof PanelApiError) {

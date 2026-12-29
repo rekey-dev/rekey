@@ -5,7 +5,8 @@ Humans: start with [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## What this is
 
-A self-hostable, multi-tenant **auth + billing** backend for SaaS / B2C apps.
+A self-hostable, multi-tenant backend for selling software: **sign-in, billing,
+licence keys and update feeds** for desktop apps, plugins, digital products and SaaS.
 One deployment serves many Tenants → Applications → EndUsers, behind one API,
 in one `docker compose up`. See [ARCHITECTURE.md](ARCHITECTURE.md) for the full
 system map.

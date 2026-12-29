@@ -20,7 +20,7 @@ const BLANK: ProductTemplateDef = {
   summary: 'Sign-in only',
   icon: 'plus',
   enableBilling: false,
-  steps: ['api-key', 'customer'],
+  steps: ['api-key', 'customer', 'email'],
 };
 
 /**
@@ -35,7 +35,8 @@ export const PRODUCT_TEMPLATES: readonly ProductTemplateDef[] = [
     summary: 'Payments and licence keys',
     icon: 'monitor',
     enableBilling: true,
-    steps: ['payment-provider', 'price', 'release', 'activation', 'portal', 'test-purchase'],
+    // The order someone builds in: something to sell, the app checking a key, then taking money.
+    steps: ['price', 'activation', 'release', 'email', 'payment-provider', 'portal', 'test-purchase'],
   },
   {
     key: 'mobile',
@@ -43,7 +44,7 @@ export const PRODUCT_TEMPLATES: readonly ProductTemplateDef[] = [
     summary: 'Sign-in, app store billing',
     icon: 'smartphone',
     enableBilling: false,
-    steps: ['api-key', 'customer', 'portal'],
+    steps: ['api-key', 'customer', 'email', 'portal'],
   },
   {
     key: 'web',
@@ -51,7 +52,9 @@ export const PRODUCT_TEMPLATES: readonly ProductTemplateDef[] = [
     summary: 'Payments and subscriptions',
     icon: 'globe',
     enableBilling: true,
-    steps: ['payment-provider', 'price', 'api-key', 'customer', 'portal', 'test-purchase'],
+    // Sign-in first, then a plan and hearing about changes, and money last: none of the
+    // earlier steps needs a payment provider.
+    steps: ['api-key', 'customer', 'price', 'webhook', 'email', 'payment-provider', 'test-purchase'],
   },
   BLANK,
 ];

@@ -16,6 +16,7 @@ import { prisma } from '../src/lib/prisma.js';
 import { emailService } from '../src/modules/email/email.service.js';
 import { registerOAuthProvider } from '../src/modules/oauth/providers/index.js';
 import { GoogleProvider } from '../src/modules/oauth/providers/google.js';
+import { previousStepCode } from './totp-previous-step.js';
 
 const ATTACKER_PASSWORD = 'attacker-pw-one-two-three';
 const VICTIM_PASSWORD = 'victim-pw-one-two-three';
@@ -396,7 +397,7 @@ describe('Claiming an unverified operator account', () => {
       const totp = OTPAuth.URI.parse((setup.json().data as { otpauthUrl: string }).otpauthUrl) as OTPAuth.TOTP;
       const confirmed = await post(
         '/auth/mfa/setup-confirm',
-        { code: totp.generate({ timestamp: Date.now() - 30_000 }) },
+        { code: await previousStepCode(totp) },
         attacker.accessToken,
       );
       expect(confirmed.statusCode, confirmed.body).toBe(200);

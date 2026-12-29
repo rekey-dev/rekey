@@ -119,6 +119,12 @@ export default async function PaymentPage({
               </dd>
               <dt className="text-xs text-[var(--color-muted-fg)]">Amount</dt>
               <dd className="font-mono">{formatMoney(payment.amount, payment.currency)}</dd>
+              {payment.taxAmount !== null && (
+                <>
+                  <dt className="text-xs text-[var(--color-muted-fg)]">Tax in it</dt>
+                  <dd className="font-mono">{formatMoney(payment.taxAmount, payment.currency)}</dd>
+                </>
+              )}
               <dt className="text-xs text-[var(--color-muted-fg)]">Refunded</dt>
               <dd className="font-mono">
                 {formatMoney(payment.refundedAmount, payment.currency)}

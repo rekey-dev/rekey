@@ -257,7 +257,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
               Preferred
             </Badge>
           </div>
-          <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {claudeCodeOAuth}
           </pre>
           <CopyButton value={claudeCodeOAuth} label="Copy" />
@@ -278,7 +278,7 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
             <code className="font-mono">%APPDATA%\Claude\claude_desktop_config.json</code> (Windows),
             or <code className="font-mono">~/.cursor/mcp.json</code> for Cursor.
           </p>
-          <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {mcpJsonOAuth}
           </pre>
           <CopyButton value={mcpJsonOAuth} label="Copy" />
@@ -297,11 +297,11 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
             </Link>
             , then paste it into either snippet below. A token without <code>read</code> is refused.
           </p>
-          <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {claudeCodePat}
           </pre>
           <CopyButton value={claudeCodePat} label="Copy CLI" />
-          <pre className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {mcpJsonPat}
           </pre>
           <CopyButton value={mcpJsonPat} label="Copy mcp.json" />
@@ -312,15 +312,15 @@ export default async function OperatorMcpPage(): Promise<React.JSX.Element> {
 
         <div className="space-y-2 p-5">
           <div className="text-sm font-medium text-[var(--color-fg)]">Smoke test with curl</div>
-          <pre className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {curlInitialize}
           </pre>
           <CopyButton value={curlInitialize} label="Copy initialize" />
-          <pre className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {curlToolsList}
           </pre>
           <CopyButton value={curlToolsList} label="Copy tools/list" />
-          <pre className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
+          <pre tabIndex={0} className="mt-2 overflow-x-auto rounded bg-[var(--color-surface-muted)] px-2 py-1.5 text-[11px] font-mono leading-relaxed text-[var(--color-fg)]">
 {curlToolCall}
           </pre>
           <CopyButton value={curlToolCall} label="Copy tools/call" />

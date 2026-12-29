@@ -68,7 +68,7 @@ vi.mock('@/lib/config', () => ({
   getPortalConfig: async () => ({ name: 'Acme', billingSubject: 'user', billingEnabled: true, branding: {}, auth: { devices: false } }),
   supportLink: () => undefined,
 }));
-vi.mock('@/lib/actions', () => ({ cancelSubscriptionAction: async () => undefined }));
+vi.mock('@/lib/actions', () => ({ cancelSubscriptionAction: async () => undefined, resumeSubscriptionAction: async () => '/' }));
 vi.mock('@/lib/license-actions', () => ({ removeLicenseMachineAction: async () => undefined }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'accept-language': 'en-US', 'user-agent': state.ua }),
@@ -130,7 +130,7 @@ describe('desktop home', () => {
     expect(html).toContain('Download for Linux (arm64)');
     expect(html).toContain('RK-AB12');
     expect(html).toContain('Studio PC');
-    expect(html).toContain('1 of 3 seats in use');
+    expect(html).toContain('1 of 3 computers in use');
     expect(html).not.toContain('View licenses');
   });
 

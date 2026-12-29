@@ -82,7 +82,7 @@ export default async function ReleaseVersionsPage({
           description={
             <>
               {RELEASES_DESCRIPTION} Before the first one,{' '}
-              <Link href={setupHref} className="text-[var(--color-primary)] hover:underline">
+              <Link href={setupHref} className="text-[var(--color-primary)] underline underline-offset-2">
                 set up how your app checks for updates
               </Link>
               .

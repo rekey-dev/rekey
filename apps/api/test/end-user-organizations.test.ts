@@ -359,6 +359,48 @@ describe('end-user organizations', () => {
     expect(leave.json().error.code).toBe('ORGANIZATION_OWNER_CANNOT_LEAVE');
   });
 
+  it('an OWNER deletes an empty team; a member cannot, and a team holding a licence is kept', async () => {
+    const b = await bootstrap('team-delete');
+    const headers = { authorization: `Bearer ${b.liveKey}`, 'x-rekey-user-token': b.ownerAccess };
+    const make = (slug: string) =>
+      app
+        .inject({ method: 'POST', url: '/api/v1/users/me/organizations/', headers, payload: { name: slug, slug } })
+        .then((r) => (r.json().data as { organization: { id: string; applicationId?: string } }).organization.id);
+    const del = (id: string, h: Record<string, string> = headers) =>
+      app.inject({ method: 'DELETE', url: `/api/v1/users/me/organizations/${id}`, headers: h });
+
+    const paid = await make('paid-team');
+    const org = await prisma.organization.findUniqueOrThrow({ where: { id: paid } });
+    await prisma.license.create({
+      data: { applicationId: org.applicationId, endUserId: b.ownerEndUserId, organizationId: paid, kind: 'SEATS', keyHash: 'h-team-delete', keyPrefix: 'rl_lic_x' } as never,
+    });
+    const kept = await del(paid);
+    expect(kept.statusCode, kept.body).toBe(409);
+    expect(kept.json().error.code).toBe('ORGANIZATION_HAS_PAID_ITEMS');
+
+    const empty = await make('empty-team');
+    const outsider = await createMember(b, 'outsider@example.com');
+    const refused = await del(empty, { authorization: `Bearer ${b.liveKey}`, 'x-rekey-user-token': outsider.access });
+    expect(refused.statusCode).toBe(403);
+    const gone = await del(empty);
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect(await prisma.organization.findUnique({ where: { id: empty } })).toBeNull();
+    expect(await prisma.organization.findUnique({ where: { id: paid } })).not.toBeNull();
+
+    // A licence being issued while the owner presses delete is kept, not cascade-deleted.
+    const racing = await make('racing-team');
+    let pending: Promise<{ statusCode: number }> | undefined;
+    await prisma.$transaction(async (tx) => {
+      await tx.license.create({
+        data: { applicationId: org.applicationId, endUserId: b.ownerEndUserId, organizationId: racing, kind: 'SEATS', keyHash: 'h-team-race', keyPrefix: 'rl_lic_y' } as never,
+      });
+      pending = del(racing);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect((await pending!).statusCode).toBe(409);
+    expect(await prisma.license.count({ where: { organizationId: racing } })).toBe(1);
+  });
+
   it('an OWNER cannot leave even with a co-owner; after self-demoting to ADMIN they can', async () => {
     const b = await bootstrap('owner-leave');
     const org = await app

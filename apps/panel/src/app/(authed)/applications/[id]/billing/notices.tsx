@@ -57,6 +57,23 @@ export function UnbuyablePlansNotice({
   compact?: boolean;
 }): React.JSX.Element | null {
   if (plans.length === 0) return null;
+  const noProvider = plans.every((p) => (p.checkout?.blockers ?? []).every((b) => b.code === 'NO_BILLING_PROVIDER'));
+  if (noProvider && !soldExternally) {
+    // One cause with one remedy, which is not "register the plans".
+    return (
+      <p
+        role="status"
+        className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-[var(--color-fg)]"
+      >
+        No payment provider is connected yet, so{' '}
+        {plans.length === 1 ? 'your paid plan cannot' : `your ${plans.length} paid plans cannot`} be bought.{' '}
+        <Link className="underline" href={`/applications/${encodeURIComponent(applicationId)}/billing/providers`}>
+          Connect a payment provider
+        </Link>
+        . Until then you can give a customer a plan by hand from their page.
+      </p>
+    );
+  }
   if (compact) {
     if (soldExternally) return null;
     return (

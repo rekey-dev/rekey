@@ -6,8 +6,10 @@
  * reporting currency first.
  */
 
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { reportingCurrency } from '../billing/reporting-currency.js';
+import { hasEverRepeated } from './coupon-duration.js';
 import type { CouponRecord } from './coupon-terms.js';
 
 export interface CouponCurrencyTotal {
@@ -26,10 +28,38 @@ export interface CouponDiscountTotals {
 
 const NO_REDEMPTIONS: CouponDiscountTotals = { redemptionCount: 0, discountIssuedByCurrency: [] };
 
-type StatsCoupon = Pick<CouponRecord, 'id' | 'discountType' | 'amounts'>;
+type StatsCoupon = Pick<CouponRecord, 'id' | 'discountType' | 'amounts' | 'metadata'>;
 
 /**
- * Redemption totals for a page of coupons, in one grouped query.
+ * What repeating coupons took off renewals, beyond the first discount the
+ * redemption itself records. A payment that carried the coupon names it in its
+ * metadata. The larger of the two is what the subscription was given: a
+ * redemption during a trial is recorded before any payment is discounted.
+ */
+async function renewalDiscounts(coupons: readonly StatsCoupon[]): Promise<{ couponId: string; currency: string; amount: number }[]> {
+  const ids = coupons.filter(hasEverRepeated).map((coupon) => coupon.id);
+  if (ids.length === 0) return [];
+  const rows = await prisma.$queryRaw<{ couponId: string; currency: string; amount: bigint }[]>(Prisma.sql`
+    SELECT redeemed.coupon_id AS "couponId", redeemed.currency,
+           SUM(GREATEST(0, paid.discount - redeemed.discount))::bigint AS amount
+      FROM (SELECT coupon_id, subscription_id, UPPER(currency) AS currency, SUM(COALESCE(discount_amount, 0)) AS discount
+              FROM coupon_redemptions
+             WHERE coupon_id IN (${Prisma.join(ids)}) AND status = 'CONFIRMED'
+               AND subscription_id IS NOT NULL AND currency IS NOT NULL
+             GROUP BY 1, 2, 3) redeemed
+      JOIN LATERAL (SELECT SUM(p.discount_amount) AS discount
+                      FROM payments p
+                     WHERE p.subscription_id = redeemed.subscription_id
+                       AND p.metadata->>'couponId' = redeemed.coupon_id
+                       AND UPPER(p.currency) = redeemed.currency
+                       AND p.status IN ('SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED')) paid ON paid.discount IS NOT NULL
+     GROUP BY 1, 2`);
+  return rows.map((row) => ({ ...row, amount: Number(row.amount) }));
+}
+
+/**
+ * Redemption totals for a page of coupons, in one grouped query, and one more
+ * when a coupon among them comes off renewals.
  *
  * A redemption recorded before currencies were kept has none. A fixed-amount
  * coupon with a single amount can only have been redeemed in that currency,
@@ -48,7 +78,7 @@ export async function couponDiscountTotals(
   const result = new Map<string, CouponDiscountTotals>();
   if (coupons.length === 0) return result;
 
-  const [grouped, application] = await Promise.all([
+  const [grouped, application, renewals] = await Promise.all([
     prisma.couponRedemption.groupBy({
       by: ['couponId', 'currency'],
       // Reservations are money that has not moved.
@@ -57,6 +87,7 @@ export async function couponDiscountTotals(
       _sum: { discountAmount: true },
     }),
     prisma.application.findUnique({ where: { id: applicationId }, select: { billingConfig: true } }),
+    renewalDiscounts(coupons),
   ]);
   const reporting = reportingCurrency({ billingConfig: application?.billingConfig ?? {} });
 
@@ -76,6 +107,10 @@ export async function couponDiscountTotals(
       const amount = (g._sum.discountAmount ?? 0) + (onlyAmount === undefined ? 0 : unstamped * onlyAmount.amountOff);
       const seen = byCurrency.get(currency) ?? { currency, amount: 0, redemptions: 0 };
       byCurrency.set(currency, { currency, amount: seen.amount + amount, redemptions: seen.redemptions + g._count._all });
+    }
+    for (const renewal of renewals.filter((row) => row.couponId === coupon.id)) {
+      const seen = byCurrency.get(renewal.currency);
+      if (seen !== undefined) seen.amount += renewal.amount;
     }
     result.set(coupon.id, {
       redemptionCount: groups.reduce((n, g) => n + g._count._all, 0),

@@ -47,9 +47,10 @@
  *   - For a one-time purchase, neither Stripe's `mode: 'payment'` session nor a
  *     PayPal Orders v2 capture produces the invoice event the payment applier
  *     hangs off, so nothing would ever get recorded.
- *   - For a recurring one, the provider coupon is `duration: 'once'` (invoice
- *     #1 only) but every renewal invoice would record another redemption, and
- *     hitting a per-user limit inside the payment transaction would roll the
+ *   - For a recurring one, every renewal invoice would record another
+ *     redemption: of a coupon that came off the first invoice only, or a
+ *     second one of a coupon that comes off several, which is still one use.
+ *     Hitting a per-user limit inside the payment transaction would roll the
  *     renewal payment back entirely.
  *
  * The grain is therefore (coupon, checkout session), enforced by a unique
@@ -62,6 +63,14 @@ import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { recordCouponChanged, recordCouponCreated, recordCouponRefused, type CouponActor } from './coupon-events.js';
 import { assertCapsCoverRedeemed, assertCeilingAllowsOneMore, assertLimitsAllowOneMore } from './coupon-limits.js';
+import {
+  assertAProviderRepeats,
+  couponDurationAfter,
+  durationOf,
+  hasEverRepeated,
+  metadataWithDuration,
+  type CouponDurationInput,
+} from './coupon-duration.js';
 import { couponRedemptions } from './coupon-redemptions.js';
 import { couponDiscountTotals, type CouponDiscountTotals } from './coupon-stats.js';
 import {
@@ -80,7 +89,7 @@ const CODE_RE = /^[A-Za-z0-9_-]{1,40}$/;
 
 const WITH_AMOUNTS = { amounts: true } as const;
 
-export interface CreateCouponInput extends CouponTermsInput {
+export interface CreateCouponInput extends CouponTermsInput, CouponDurationInput {
   applicationId: string;
   code: string;
   discountType: CouponDiscountType;
@@ -93,7 +102,7 @@ export interface CreateCouponInput extends CouponTermsInput {
   actor?: CouponActor;
 }
 
-export interface UpdateCouponInput extends CouponTermsInput {
+export interface UpdateCouponInput extends CouponTermsInput, CouponDurationInput {
   applicationId: string;
   code: string;
   active?: boolean | undefined;
@@ -260,6 +269,8 @@ export const couponsService = {
       });
     }
     const terms = couponTermsFor(input.discountType, input);
+    const duration = couponDurationAfter(input.discountType, input);
+    if (duration !== null) await assertAProviderRepeats(input.applicationId, duration);
     // Normalise plan slugs to the same lowercase form Plan.slug uses, so
     // `planSlugs.includes(...)` works regardless of operator case.
     const normalisedSlugs = (input.planSlugs ?? []).map((s) => s.toLowerCase());
@@ -276,7 +287,7 @@ export const couponsService = {
             endsAt: input.endsAt ?? null,
             maxRedemptions: input.maxRedemptions ?? null,
             maxRedemptionsPerUser: input.maxRedemptionsPerUser ?? null,
-            metadata: (input.metadata ?? {}) as never,
+            metadata: metadataWithDuration(input.metadata, duration ?? { duration: 'once', durationMonths: null }) as never,
           },
         });
         await replaceAmounts(tx, row, terms);
@@ -324,11 +335,14 @@ export const couponsService = {
       });
       if (!before) throw notFound(input.code);
       const terms = couponTermsAfter(before, input);
+      const duration = couponDurationAfter(before.discountType, input, durationOf(before));
+      if (duration !== null) await assertAProviderRepeats(input.applicationId, duration);
       await assertCapsCoverRedeemed(tx, before.id, input);
       await tx.coupon.update({
         where: { id: before.id },
         data: {
           ...(terms !== null && termsData(terms)),
+          ...(duration !== null && { metadata: metadataWithDuration(before.metadata, duration, hasEverRepeated(before)) as never }),
           ...(input.active !== undefined && { active: input.active }),
           ...(input.planSlugs !== undefined && { planSlugs: input.planSlugs.map((s) => s.toLowerCase()) }),
           ...(input.endsAt !== undefined && { endsAt: input.endsAt }),

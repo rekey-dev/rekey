@@ -13,7 +13,7 @@
 
 import type { Plan, PlanPrice, Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
-import { openCheckout } from './price-usage.js';
+import { openCheckout, openGuestCheckout } from './price-usage.js';
 
 /** The keys of `Plan.metadata` that hold a provider's registration. */
 export const PROVIDER_REGISTRATION_KEYS = ['stripe', 'paypal', 'razorpay'] as const;
@@ -101,13 +101,14 @@ export function unpricedPlanIsFree(kind: Plan['kind']): boolean {
 }
 
 async function isReferenced(db: Db, priceId: string): Promise<boolean> {
-  const [subscription, payment, ledger, checkout] = await Promise.all([
+  const [subscription, payment, ledger, checkout, guestCheckout] = await Promise.all([
     db.subscription.findFirst({ where: { planPriceId: priceId }, select: { id: true } }),
     db.payment.findFirst({ where: { planPriceId: priceId }, select: { id: true } }),
     db.creditLedger.findFirst({ where: { planPriceId: priceId }, select: { id: true } }),
     db.checkoutSession.findFirst({ where: { planPriceId: priceId, ...openCheckout(new Date()) }, select: { id: true } }),
+    db.guestCheckout.findFirst({ where: { planPriceId: priceId, ...openGuestCheckout(new Date()) }, select: { id: true } }),
   ]);
-  return subscription !== null || payment !== null || ledger !== null || checkout !== null;
+  return subscription !== null || payment !== null || ledger !== null || checkout !== null || guestCheckout !== null;
 }
 
 /**

@@ -87,19 +87,11 @@ import { randomBytes } from 'node:crypto';
 import { BREAKER_THRESHOLD, deliveryTimeoutMs, getEndpointGate } from './endpoint-gate.js';
 import { assertOperatorVerifiedForCredential } from '../tenant-auth/operator-confirmation.js';
 
-// Total attempts, the first one included, so 4 retries, not 5.
-const MAX_ATTEMPTS = 5;
-// Exponential backoff in seconds, indexed by `attempts - 1`. Only the first
-// FOUR entries are reachable: `attempts >= MAX_ATTEMPTS` marks the delivery
-// FAILED before index 4 is ever read, so the real budget is
-// 30s + 2m + 10m + 1h ≈ 72 minutes and the trailing 4h is dead.
-//
-// That is a bug, not a design: the intent was ~5h of forgiveness for transient
-// downtime while still not holding rows PENDING forever. Fixing it means either
-// MAX_ATTEMPTS = 6 or dropping the 14400, a behaviour change, so it is not being
-// done in a comments-only pass. Don't "clean up" the unreachable entry without
-// deciding which of the two the intent was.
+// Seconds to wait before each retry, indexed by `attempts - 1`: about five
+// hours in all, so an app that is down for an evening still gets its events.
 const RETRY_DELAYS_SECONDS = [30, 120, 600, 3600, 14400];
+// The first attempt and one per delay above.
+const MAX_ATTEMPTS = RETRY_DELAYS_SECONDS.length + 1;
 // The request timeout is `deliveryTimeoutMs()` (endpoint-gate.ts,
 // WEBHOOK_TIMEOUT_MS, default 10s). 2.3.0-rc cut it to a hard-coded 5s, and
 // receivers that answer a serverless cold start in 6-9s then failed every
@@ -176,6 +168,9 @@ async function listForEvent(
     FOR KEY SHARE`;
   return rows.filter((r) => endpointMatches(r.events, type));
 }
+
+/** The type of the event `sendTestEvent` sends. Not in the event registry: nothing subscribes to it. */
+export const TEST_EVENT_TYPE = 'webhook.test';
 
 /**
  * Write the delivery rows for one event through `client` and return their ids.
@@ -323,7 +318,7 @@ function assertEndpointUrlAllowed(url: string): void {
       statusCode: 400,
       code: 'WEBHOOK_URL_UNSAFE',
       message: `Webhook URL is not allowed: ${safety.reason}`,
-      fix: 'Use a public HTTPS URL. To enable private targets on a self-hosted deploy, set WEBHOOK_ALLOW_PRIVATE_TARGETS=true.',
+      fix: 'Use a public HTTPS URL. A server run with NODE_ENV=development also accepts http://localhost. For other private addresses on a self-hosted deploy, set WEBHOOK_ALLOW_PRIVATE_TARGETS=true.',
     });
   }
   if (isPlainHttp(url) && plainHttpRefused()) throw urlNotHttps('The webhook URL');
@@ -1030,5 +1025,52 @@ export const webhookService = {
     });
     scheduleAttempt(deliveryId, 0, row?.attempts ?? 0);
     return true;
+  },
+
+  /**
+   * Send one `webhook.test` event to one endpoint now, whatever it subscribes
+   * to, signed and delivered like a real one. It describes nothing that
+   * happened, so a receiver should answer 2xx and ignore it. Returns the
+   * delivery id, or null when the endpoint is not in the application.
+   *
+   * @example
+   * const deliveryId = await webhookService.sendTestEvent(applicationId, endpointId);
+   */
+  async sendTestEvent(applicationId: string, endpointId: string): Promise<string | null> {
+    const endpoint = await prisma.webhookEndpoint.findFirst({
+      where: { id: endpointId, applicationId },
+      select: { id: true, enabled: true },
+    });
+    if (!endpoint) return null;
+    if (!endpoint.enabled) {
+      throw new RekeyError({
+        statusCode: 409,
+        code: 'WEBHOOK_ENDPOINT_DISABLED',
+        message: 'This endpoint is switched off, so nothing is sent to it.',
+        fix: 'Switch the endpoint on, then send the test event again.',
+      });
+    }
+    const eventId = cuid();
+    const row = await prisma.webhookDelivery.create({
+      data: {
+        endpointId,
+        applicationId,
+        eventId,
+        eventType: TEST_EVENT_TYPE,
+        payload: {
+          eventId,
+          occurredAt: new Date().toISOString(),
+          type: TEST_EVENT_TYPE,
+          applicationId,
+          data: { message: 'A test event. Nothing happened; answer 2xx and ignore it.', endpointId },
+        },
+        status: 'PENDING',
+        attempts: 0,
+        nextAttemptAt: new Date(),
+      },
+      select: { id: true },
+    });
+    scheduleAttempt(row.id, 0, 0);
+    return row.id;
   },
 };

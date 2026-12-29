@@ -28,6 +28,7 @@ import type { CheckoutApprovedEvent, CheckoutCompletedEvent } from '../providers
 import { enqueuePaymentEvent, enqueueSubscriptionEvent } from './billing-events.js';
 import { accrueCommission } from '../../referrals/commission-ledger.js';
 import { isolatedFromMoneyPath } from '../../referrals/isolated.js';
+import { attachGuestCheckout, emailHeldKeys, type GuestAttachment } from './attach-guest-checkout.js';
 import { judgeCharge, type ChargeVerdict } from './charge-check.js';
 import { recordUnappliedCharge, writeSucceededPayment } from './apply-payment.js';
 import {
@@ -94,7 +95,7 @@ type CompletionCharge =
  * `refused` means it was recorded as unverified (or could not be stored at
  * all) and the completion must not be applied.
  */
-async function judgeCompletionCharge(ev: CheckoutCompletedEvent, sub: Subscription | null, ctx: ApplyContext): Promise<CompletionCharge> {
+async function judgeCompletionCharge(ev: CheckoutCompletedEvent, sub: Subscription | null, guest: GuestAttachment | null, ctx: ApplyContext): Promise<CompletionCharge> {
   const charge = ev.payment;
   if (!charge) return { kind: 'none' };
   const identity = {
@@ -126,6 +127,11 @@ async function judgeCompletionCharge(ev: CheckoutCompletedEvent, sub: Subscripti
   }
   if (sub === null) {
     const currency = (charge.currency ?? (await reportingCurrencyOf(ev.applicationId))).toUpperCase();
+    if (guest?.kind === 'unapplied') {
+      ctx.note?.(`checkout.completed: payment "${charge.providerPaymentId}" was made without an account and bought nothing (${guest.reason}). It was recorded as unverified; refund it or grant the licence by hand.`);
+      await recordUnappliedCharge(identity, ctx, { amount, currency }, { reason: guest.reason, expected: null, named: null, endUserId: guest.endUserId });
+      return { kind: 'refused' };
+    }
     ctx.note?.(`checkout.completed: payment "${charge.providerPaymentId}" names a checkout Rekey holds no subscription for. It was recorded as unverified.`);
     await recordUnappliedCharge(identity, ctx, { amount, currency }, { reason: 'no_subscription', expected: null, named: null });
     return { kind: 'refused' };
@@ -185,6 +191,10 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
     ctx.note?.(`CHECKOUT_MODE_MISMATCH: not applied, the checkout for ${ev.checkoutSessionId} was started in the other payment mode`);
     return;
   }
+  // A checkout opened without an account becomes an ordinary one here, now
+  // that it is paid. Everything below treats it as any other.
+  const guest = await attachGuestCheckout(ev, ctx);
+  if (guest?.kind === 'ignored') return;
   const where = checkoutSessionWhere(ev.applicationId, ev.checkoutSessionId);
   const before = await prisma.subscription.findFirst({ where });
   // A re-delivered completion for an old session must not resurrect a
@@ -231,7 +241,7 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
     return;
   }
 
-  const charge = await judgeCompletionCharge(ev, before, ctx);
+  const charge = await judgeCompletionCharge(ev, before, guest, ctx);
   if (charge.kind === 'refused') return;
 
   // Which processor actually completed, as opposed to which one the most
@@ -330,6 +340,7 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
           providerPaymentId: ev.payment.providerPaymentId,
           providerSubscriptionId: ev.providerSubscriptionId,
           description: ev.payment.description,
+          ...(ev.payment.taxAmount !== undefined && { taxAmount: ev.payment.taxAmount }),
         },
         {
           amount: charge.amount,
@@ -411,6 +422,7 @@ export async function applyCheckoutCompleted(ev: CheckoutCompletedEvent, ctx: Ap
         purchaseRef: ev.checkoutSessionId,
         ...(paid !== undefined && { paymentId: paid }),
       });
+      if (guest?.kind === 'attached' && guest.attachedAt !== null) await emailHeldKeys(sub, guest.attachedAt, ctx);
       // Post-commit and non-throwing: a redemption or a trial slot must never
       // be able to roll back a payment. Both are idempotent per session.
       await redeemSessionCoupon({ subscription: sub, checkoutSessionId: ev.checkoutSessionId, paymentId: paid }, ctx);

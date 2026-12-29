@@ -4,6 +4,199 @@ Notable changes to Rekey, covering the self-hosted stack as well as the
 `@rekey.dev/*` SDK packages. The packages share one version and release together
 with the API, panel and portal.
 
+## 4.0.0-rc.1
+
+Selling installed software, end to end. This release fills the gaps between "a buyer paid" and "the app on their computer is unlocked", and makes the first hour with Rekey shorter. Upgrading needs the database migrations (eight, all additive) and nothing else; read [migrating-to-4.0.md](docs/migrating-to-4.0.md) first for what behaves differently.
+
+Licences:
+
+- **Many keys at once.** `POST /api/v1/tenant/applications/:id/licenses/batch` issues up to 500 keys for one customer in one call, with a label, and `POST …/licenses/batch/:batchId/revoke` ends the ones that still work. The panel's Issue dialog does the same and gives you the keys as a CSV. For resellers, bundles and press keys.
+- **A buyer is emailed their key.** When a purchase gives someone a licence, the new `license_ready` email carries the key and a link to their licences. You can reword it or switch it off under your product, Emails.
+- **A customer can see their key again.** The portal's Licences page has "Show licence key". Keys issued from 4.0 on are stored encrypted for this; older keys offer a replacement instead.
+- **Find a licence.** The panel's Licences page searches by customer email, by key (the start or the whole key) and by batch label, and each row says how many computers are using it. `GET …/licenses?search=` does the same.
+- **Check a licence file with no network** from Node: `verifyLicenseFile` in `@rekey.dev/node` checks the signature, the product, the computer and the lease, and says when the app is in its grace period.
+- **Webhooks for licences**: `license.issued`, `license.revoked`, `license.batch_issued` and `license.batch_revoked`.
+- Licence and customer routes accept a personal access token with the right scope, so a build script or a shop integration can issue keys without an operator signing in.
+- **Edit a webhook endpoint in the panel.** Change its address or its events under "Address and events" on the endpoint's page. The signing secret and delivery history stay; before, the only way was to delete it and add it again.
+- **Payments as CSV.** "Export CSV" on the Payments page downloads every payment, narrowed by the status and dates chosen, for owners and admins (`GET …/payments/export.csv`).
+- **"Did the email arrive?"** The product's email log searches by address, and each customer's page links straight to the emails sent to them.
+- **The portal shows older payments.** Billing history stopped at the latest twelve.
+- **Nightly backups on the single-server install.** `deploy/vm/backup.sh` saves the database and any bundled installer storage every night, keeps the newest 14, and can upload to an S3-compatible store. `.env` is left out on purpose, so keep your own copy: a backup cannot be read without its `ENCRYPTION_KEY`.
+- **Restore with one command.** `deploy/vm/restore.sh --confirm <archive>` loads the backup beside the current database and swaps it in only once it has loaded in full. It refuses an archive made with another `ENCRYPTION_KEY` or by newer code.
+- **Upgrades back up first.** Running `install.sh` again takes a backup and stops if it fails, prints the old and new version, waits for the API, and clears unused images and build cache.
+- **The installer picks the latest release.** `install.sh` and the AWS template used to install `main`; set `REKEY_VERSION` (`RekeyVersion` on AWS) to choose a version.
+- **Two new guides.** `docs/monitoring.md` covers what to watch and where failures show; `docs/secrets-leaked.md` covers what each secret protects and how to replace it.
+- **Licences in Electron and Node desktop apps.** `@rekey.dev/node/desktop` activates a key, saves the signed licence, checks it with no network, refreshes it, gives the seat back and supplies the headers for a licensed update check; see `docs/electron.md`. `machineFingerprint()` returns the same value as the Rust client, so an app that moves between Electron and Tauri keeps its customers' seats. Not yet run inside Electron itself; `profile: 'dual'` there is unverified, and `supportsDualProfile()` tells you at start-up.
+- **The Rust client names the computer and answers two more questions offline.** `activate_with_label()` sends a label with the key, so the seat no longer shows as "unlabelled" in the panel. `Licence::covers_build()` says whether a build falls inside the licence's update window, and `Licence::refresh_due()` when a day has passed and the file should be refreshed.
+- **`rekey doctor --production` checks a server before real customers arrive.** It fails when the API is not on a public https address, the database or Redis is down, licence signing keys are not served, a product cannot send email, or a payment provider is in test mode on a production product or has no webhook, and it reports outgoing webhooks on plain http. Backups are always listed as `skipped`, never passed, with a link to the guide. Without the flag `rekey doctor` is unchanged. An access token can now read a product's email settings and webhook list for this.
+- **Buying a plan you already have is refused, and a cancellation can be withdrawn.** A second checkout for a recurring plan the buyer still held started a second subscription at the provider: they paid twice, and a cancellation on the first still ended their access. Checkout now answers 409 `BILLING_ALREADY_SUBSCRIBED`. `POST /billing/subscription/resume` (`resumeSubscription()` in the Node and browser SDKs, **Keep my plan** in the portal) clears a cancellation that has not taken effect and sends the new `subscription.resumed` event. Stripe only; PayPal and Razorpay end the agreement at cancellation.
+- **A failed payment keeps access for 14 days, not for ever.** With dunning off, a `PAST_DUE` subscription granted everything for as long as the provider kept it open, which for some provider settings is indefinitely. It now stops granting after `billingConfig.pastDueGraceDays` (default 14; empty in Panel → Billing → Settings for no limit) and starts again the moment a payment arrives. **Upgrading:** subscriptions already past due are not cut off; the limit applies to payments that fail after the upgrade. Set it to no limit to keep the old behaviour.
+- **A lost dispute ends the purchase.** A buyer who charged back used to keep the licence a refunded buyer lost. When a dispute is lost for the whole payment of a one-time purchase, the licence is now revoked and the credits taken back, exactly as a full refund does. Stripe (`charge.dispute.closed`) and Razorpay (`payment.dispute.lost`) disputes are read for the first time; Dodo and Tebex already were. `payment.refunded` carries `refund.chargeback: true`. Press Reconfigure on a Stripe webhook to receive the event.
+- **Fixed: a password reset could stop a paid licence key.** A buyer who signed up, paid and never confirmed their address had their key replaced and their computers removed the first time they used a reset or sign-in link. An account with a successful payment now keeps its keys.
+- **Fixed: an old Stripe notice could put a paying customer back in arrears.** A `past_due` update Stripe sent before the customer paid, delivered again afterwards, is now ignored.
+- **Fixed: day-14 cancellation when the provider cannot be reached.** If the provider refused the cancel, Rekey cancelled its own copy anyway, leaving a customer who could still be charged and had no access. It now keeps the case open and tries again every six hours for three days.
+- **Fixed: "Continue with Microsoft" for people who already have an account.** Microsoft work accounts do not say their address is verified, so sign-in told the customer to link the provider from their account, and linking refused for the same reason. A signed-in customer can now link it.
+- **Fixed: deleting the only owner of a team.** `DELETE /users/me` now answers 409 `ACCOUNT_OWNS_ORGANIZATION` while the account is the only owner of a team that still has members, and an erased account no longer counts as an owner.
+- **Customers can be filtered by trial**, and "new subscriptions" on the Revenue page no longer counts checkouts nobody finished.
+- **Webhook retries run for five hours.** A delivery was given up after about 72 minutes because the last retry was never reached. It now gets six attempts over about five hours.
+- **Fixed: the panel's hand-made webhook instructions left out refunds.** A Stripe or PayPal webhook set up by hand from the panel's list never received refund or reversal events. The list now matches what Auto-configure subscribes.
+- **A year of updates.** A licence plan can include new versions for a set number of days (`licenseUpdateDays`, "Updates included" in the panel, `--license-update-days` in the CLI). The key keeps working afterwards on the versions it covers: the update feed and downloads stop at the last release dated inside the window, and the licence file carries `updatesUntil` for an offline check (`buildDate` in `verifyLicenseFile`). Buying the plan again moves the window on and keeps the key. See [licenses.md](docs/licenses.md#a-year-of-updates).
+- **Change a licence without replacing its key.** Extend it, bring an expired one back, or change its number of computers: the licence's computers view in the panel, `rekey licenses update`, or `PATCH /api/v1/tenant/applications/:id/licenses/:licenseId`. Sends `license.updated`.
+- **A subscription's licence ends with the subscription.** A key that a subscription plan handed out answers `expired` once the customer is no longer subscribed, and works again if they come back. Keys bought outright are kept. Keys from before 4.0 take the rule on at their next paid period; see [migrating-to-4.0.md](docs/migrating-to-4.0.md).
+- **Licence checks are faster.** A computer that already holds its place on a licence is confirmed without a lock or a transaction, and a check makes fewer database reads: 376 a second on the machine that did 234.
+- **A key issued by hand carries its plan's features.** A licence issued or imported with a licence plan's `planId` now has that plan's features in its licence file, with no purchase behind it.
+- **Email the key when you issue it.** "Email the key to the customer" in the panel's issue form, `emailKey: true` on `POST …/licenses`, `--email` on `rekey licenses issue`. The answer says whether it went, so you know when to pass the key on yourself.
+- A timed licence on a plan with no length no longer fails after the customer has paid: it runs to the end of the paid period and each period moves it on.
+- The panel and the portal say when a licence has stopped because its subscription ended, instead of "active".
+- The panel's issue form finds an existing customer by email, wherever they are in the list.
+- `@rekey.dev/node` has `licenses.refresh`, so a Node or Electron app can renew its licence file without calling the route by hand.
+- The local `docker-compose.yml` passes `WEBHOOK_ALLOW_PRIVATE_TARGETS` through, so webhooks can reach an app on the same machine while you try things out.
+- Issuing a licence refuses a `planId` from another product (`PLAN_NOT_FOUND`).
+- "Ends on" in the panel means the end of that day, not its first minute.
+- The customer page counts only computers on licences that still work.
+
+Sign-in and your data:
+
+- **Passkeys for your customers can be switched on.** Name the domain your app runs on in the panel under Sign-in methods, Verification & sessions, More options, or send `webauthn: { rpId, rpOrigins }` to `PATCH /api/v1/tenant/applications/:id/auth-config` (the `update_auth_config` MCP tool takes it too). A page that is not on that domain is refused when you save, where you can read why. `null` turns passkeys off again.
+- **Every customer as a CSV.** Customers has an Export CSV button for owners and admins, and `GET /api/v1/tenant/applications/:id/end-users/export.csv` returns the same file: id, email, whether the address is verified, role, joined date, banned, current plans and working licences. Each download is recorded as `app.customers_exported`.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability and what protects a deployment.
+- [scaling.md](docs/scaling.md) has measured licence-check throughput: 376 checks a second, each with a signed licence file, from one 4 vCPU machine that also runs its database.
+
+Desktop apps:
+
+- **Sell without sign-up.** A Buy button on your website can sell a one-time licence through Stripe to someone with no account (`POST /api/v1/billing/checkout/guest`, `createGuestCheckout()` in `@rekey.dev/node` and `@rekey.dev/react`). The key is emailed to the address they give Stripe, and nothing is attached to any account until the payment is confirmed. Off by default; turn it on under Billing setup → Defaults.
+- **Payments with nobody to give the licence to** (a banned buyer, no address from the provider) appear under Unapplied payments with the reason, for you to refund.
+- **Free trial without an account.** A licence plan can let each computer run your app free for 1 to 365 days, with no sign-up, card or key (`POST /api/v1/licenses/trial`, `startTrial()` in `@rekey.dev/node/desktop`, `start_trial()` in Rust). The trial works offline once started, uses no seat, and a computer gets one per product.
+- **See which app versions are in use.** The panel shows the app version and operating system beside each computer using a licence. The Rust and Node desktop clients send both.
+
+Running it:
+
+- **Replace `ENCRYPTION_KEY` without losing data.** Set the old key as `ENCRYPTION_KEY_PREVIOUS`, restart, run `pnpm --filter @rekey.dev/api run reencrypt`, then remove it. `docs/secrets-leaked.md` has the steps.
+- **Failing webhooks are reported.** The product Overview shows endpoints whose deliveries ran out of retries in the last 24 hours, and workspace owners get at most one email a day per endpoint.
+- **Email for the panel's own accounts over SMTP.** `SMTP_DEFAULT_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` and `_SECURE` send password resets, workspace invitations and alerts to sellers. A product's customer email never uses them.
+- **"Forgot password" says when no email can be sent**, and what to do instead.
+- **Reset links without email.** `rekey operators reset-link --email` (or `POST /api/v1/admin/operators/reset-link`) creates one with the super-admin key. Add `--address-confirmed` when the account is yours, so the API keys and webhook endpoints it created are kept.
+- **The Azure template installs the latest release** instead of `main`.
+- **Metrics for Prometheus.** Set `METRICS_TOKEN` and `GET /metrics` reports whether the database and Redis answer, billing events waiting and failing, failed webhook deliveries and emails, and payments waiting for a decision. It takes its own token, never `SUPER_ADMIN_KEY`.
+
+Billing and customers:
+
+- **Customers can switch plan.** On Stripe, a customer sees what they pay now and moves a running subscription to another plan, in the portal or with `POST /api/v1/billing/subscription/change` (`/change/preview` for the quote). Access follows the new plan at once, a licence key stays the same and takes the new plan's limits, and `subscription.plan_changed` is sent. A plan changed in the Stripe dashboard is followed too.
+- **Coupons can last longer than one payment.** A percentage coupon can come off every payment, or those of the first 1 to 36 months, on Stripe (`duration`, `durationMonths`, `rekey coupons create --lasts`).
+- **Stripe can work out the tax inside your price.** Turn on Stripe Tax per product; prices do not change, and each payment shows its tax in the panel, the API and the CSV.
+- **PayPal customers can change how they pay from the portal.** For Razorpay, Dodo Payments and Tebex the portal says where to do it.
+- **Customers are told about their billing.** Four emails go out by default: a trial ending in three days, a plan cancelled, a refund issued, and a yearly plan renewing in seven days. Each can be reworded or switched off under your product, Emails. If Stripe or your own code already sends one, switch one of the two off.
+- **You are told when a payment is disputed.** On Stripe, a dispute opening emails the workspace owners the amount, the customer, the bank's reason and the date to answer by, and sends the new `payment.disputed` webhook. Losing one sends a second email. The customer keeps access while a dispute is open. Add `charge.dispute.created` to a Stripe webhook endpoint you set up by hand.
+- **Receipts in billing history.** A Stripe payment now carries the link to Stripe's invoice page, so `receiptUrl` on `GET /billing/payments` and the portal's receipt link are filled in for payments made from now on.
+- **See who renews, who is leaving and who has not paid.** Each product has a Subscriptions page with views for live, renewing in 30 days, trial ending in 7 days, cancelling, past due and ended, a plan filter and a CSV export (`GET …/subscriptions`, `GET …/subscriptions/export.csv`).
+- **Correct a customer's mistyped email address.** "Change email" on the customer page changes it at once, signs the customer out everywhere, records your reason and sends the old address a notice when email can be sent. The new address counts as unverified unless you tick that you confirmed it.
+- **Send yourself a test from Email sending.** "Save and send me a test" mails your own address through the settings you just saved, and shows the provider's error if it is refused.
+
+For developers:
+
+- **Manage users from your backend.** With a secret key you can list and filter users (`GET /api/v1/users`) and change their role, metadata or verified flag (`PATCH`), through the API or `rekey.users` in `@rekey.dev/node`. Banning, unbanning, signing a user out everywhere and deleting or erasing them need the new `users:manage` scope, which the default `*` does not include and only a workspace owner signed in to the panel can put on a key. No key you already have gains it.
+- **Signed-in pages no longer go stale after 15 minutes.** `<RekeyProvider>` in `@rekey.dev/react` takes `refreshUrl` or `getToken`, replaces the access token before it expires, retries a call refused with an expired token once, and calls `onSignedOut` when the session is over.
+- **The browser client covers account settings.** `RekeyBrowserClient` can reset and change passwords, verify email addresses, list and end sessions, set up two-factor, register passkeys, and manage team members and invitations. `useRekey()` returns the provider's client and a current access token.
+- **One route file for sign-in.** `createRekeyAuthHandler()` in `@rekey.dev/nextjs` and `@rekey.dev/astro` answers provider sign-in, emailed links, refresh, sign-out and the current user from one catch-all route, and its `/refresh` is what `<RekeyProvider refreshUrl>` calls. `rekeyMiddleware({ authHandlerPath })` leaves those routes alone, so an emailed link opened beside a stale session still works.
+- **Protect your own MCP server with Rekey as its sign-in.** List the server under Developers → MCP → "Your own MCP servers", and `protectMcp()` from `@rekey.dev/node/mcp` checks tokens, serves the discovery document and sends the sign-in challenge.
+- **MCP tokens work on one server only.** A client names the server it wants in `resource` and gets a token for that server alone. Rekey's hosted account tools and your own servers no longer accept each other's tokens, and a `resource` you have not listed is refused with `invalid_target`.
+- **Your MCP server can check tokens itself.** Access tokens for your own MCP server are signed with the server's key pair and carry `iss`, `aud` and `client_id`; `protectMcp()` verifies them against the published keys without calling Rekey. Pass `verify: 'introspect'` to ask Rekey on every request, which is how a revoked token is refused before it expires.
+- **Sign in from a CLI or TV.** An app with no browser shows a short code that its user approves on another device (RFC 8628 device flow). Off by default; turn it on under OAuth clients.
+- **Consent names your MCP server.** Customers see its name, its host and the permissions you declared, not a line about reading their account.
+- **Sign in with an emailed code.** `POST /api/v1/auth/email-code/start` and `/verify` sign a customer in with a six-digit code that works once, for 10 minutes. It is on wherever magic links are. The hosted portal offers it, and the Node SDK adds `startEmailCode` and `verifyEmailCode`.
+- **Sign in with Apple.** Add your Services ID, Team ID, Key ID and private key under Sign-in providers; Rekey signs Apple's client secret for you. Apple posts its answer, so a callback route you wrote yourself must accept `POST`; the hosted portal and `createRekeyAuthHandler()` already do.
+- **Invited people can create their account when sign-up is closed.** Send the invitation's token as `invitationToken` with password sign-up: the account is created and joins the team in one step. The token from the email also verifies the address.
+- **A team's owner can delete it** (`DELETE /api/v1/users/me/organizations/:id`, `rekey.organizations.delete`, `deleteOrganization` in the browser client). It is refused while the team still holds a live plan, a working licence or unspent credits.
+- **Two-factor, passkeys and emailed codes in `<SignIn>`.** Pass `mfaAction` or `onSuccess` and the card asks for the authenticator or recovery code; the `passkey` and `emailCode` props add those ways in. `startEmailCode` and `verifyEmailCode` are in the browser client.
+- **`<UserProfile>` in `@rekey.dev/react`.** A signed-in customer changes their password and manages two-factor, passkeys and sessions.
+- **More contrast in `@rekey.dev/react`.** The default accent is `#0f766e` (was `#0d9488`), so white text on buttons meets WCAG AA, and alerts use the normal text colour. Set `colorPrimary` to keep the old one.
+- **Customers can download their data** from the portal's Profile page or `GET /api/v1/users/me/export`.
+- **`rekey doctor --production` checks sign-up.** It warns when anyone can sign up to a product and use the account without confirming their email address.
+- `verifyEmail` in `@rekey.dev/node` was typed as returning `{ verified: true }`; the API returns `{ ok: true }`, and the type now says so.
+
+Getting to a first sale:
+
+- **A setup checklist in the order people build in**, for each kind of product, with steps for email and for your first webhook.
+- New guide: [first-sale.md](docs/first-sale.md), from an empty product to a paid customer, including how to try everything before a payment provider is connected.
+- New guide: [moving-from-lemon-squeezy.md](docs/moving-from-lemon-squeezy.md). Customers keep their keys and your shipped app keeps its code.
+- **Send a test event** to a webhook endpoint from the panel, the API or the `send_test_webhook_event` MCP tool, and a server running with `NODE_ENV=development` can deliver webhooks to `localhost`, so no tunnel is needed while you build.
+- A free plan no longer says it cannot be bought, and a paid plan that only waits for a payment provider says "not on sale yet" with one notice that names the step, in place of a red error on every row.
+- With no email delivery set up, "Send password reset" on a customer hands an owner or admin the link to pass on, as inviting a team member already did.
+- The Issue licence dialog can create the customer in the same step.
+- A customer whose payment failed can update their card from the portal.
+- Adding a usage allowance to a plan creates the meter it counts against if there is none.
+
+Command line:
+
+- `rekey licenses list`, `issue` and `revoke`, including `--count` and `--csv` for many keys and `--batch` to revoke them together.
+- `rekey plans create --kind LICENSE` makes a licence plan, with `--license-kind SEATS --license-seats-allowed 2` or `--license-kind TIMED --license-duration-days 365`.
+
+Panel and portal:
+
+- Wide tables keep each row's buttons on screen. On Billing setup, Providers the Configure button was off the right edge of an ordinary laptop screen.
+- The plans table says what a licence plan gives where it used to say "None".
+- A customer's price for a one-time purchase reads "$79.00 once", not "$79.00 / month", and the tab that lists their keys is named "Subscriptions and licences".
+- The portal counts computers, not "seats", says what each plan gives under its name, and titles a one-time purchase "Your plan".
+- The webhooks list says "None delivered yet" for a new endpoint, not a failure rate.
+
+## 3.1.2
+
+**A browser must now prove the account before asking to change its email address.** `POST /api/v1/users/me/email` with a publishable key needs `password`, `code` (authenticator or backup code) or, for an account with neither, `emailCode`. A call without one answers `401 STEP_UP_REQUIRED` or `EMAIL_CODE_REQUIRED`. Secret-key callers and the hosted portal need no change.
+
+Closes two ways into an account that did not need its owner.
+
+- A stolen access token could move an account to another address and then reset its password, because asking for the change and confirming it took only the session. The request now takes the same proof as deleting the account. An account with no password and no two-factor gets a code at its current address: `POST /api/v1/auth/email-code { "purpose": "change_email" }`. The portal's **Change email address** form asks for it.
+- `POST /api/v1/auth/send-verification` no longer returns the raw `verificationToken` to a publishable key when the Application has no email delivery. A browser could confirm an address without opening its mailbox. A secret key still gets the token to forward.
+- Starting and ending an impersonation is in the security log: `end_user.impersonation_started` and `end_user.impersonation_ended`, with the operator, the customer and the reason.
+
+See [auth.md](docs/auth.md#change-email-address-authenticated).
+
+Eight more operator MCP tools, for the support work an agent is asked to do most: `list_end_user_sessions`, `revoke_end_user_sessions`, `unlock_end_user`, `list_license_activations`, `release_license_activation`, `list_webhook_endpoints`, `retry_webhook_delivery` and `list_email_logs`. Every other operator route now records, in one sentence, why it is a panel action and not a tool. See [mcp.md](docs/mcp.md).
+
+A product with no email delivery can still build a team: the person who invites is shown the link to pass on, in the panel for a workspace and in the portal for a customer's team, and the person invited joins with it. Sign-in settings now say what such a product's customers cannot do until email is set up (confirm their address, so no passkey or two-step sign-in) and how to confirm a customer by hand.
+
+Accessibility, checked against WCAG 2.2 AA on every panel and portal page in light and dark: small grey helper text, brand badges, warning banners and status colours now meet the 4.5:1 contrast minimum; links inside sentences are underlined; code blocks that scroll sideways can be reached and scrolled from the keyboard; the portal has a "Skip to main content" link.
+
+New guide: [licenses.md](docs/licenses.md), checking a licence key from an installed app in any language, with curl, Python and C# examples.
+
+More ways to deploy. One Ubuntu server now has an installer (`deploy/vm/install.sh`) that sets up Docker, generates the secrets and starts the production stack behind its own Traefik with Let's Encrypt, so `docker-compose.prod.yml` no longer needs Dokploy. A CloudFormation template (`deploy/aws/rekey.cfn.yaml`) and an Azure template (`deploy/azure/azuredeploy.json`) create the server and run that installer; both keep port 22 closed unless you open it. `.railway/railway.ts` describes the same three apps on Railway with its Postgres and Redis. Each of these starts invite-only. Guides: [docs/deploy-single-server.md](docs/deploy-single-server.md), [docs/deploy-railway.md](docs/deploy-railway.md); the README has a table of every option, with buttons for Render and Azure.
+
+Coolify and Dokploy. `docker-compose.coolify.yml` deploys the three apps on Coolify straight from the repository, with Coolify generating the addresses and secrets ([docs/deploy-coolify.md](docs/deploy-coolify.md)). `deploy/dokploy/` is a Dokploy template (compose file, `template.toml`, catalogue entry) that can be imported into a Compose service; `docker-compose.prod.yml` stays the hardened Dokploy route ([docs/deploy-dokploy.md](docs/deploy-dokploy.md)).
+
+In the panel, the plans page says once that no payment provider is connected, with a link to connect one, where it used to repeat a red error under every plan; a product's overview names sign-in methods in words (`Magic link`, not `magic_link`); and on a phone the product tabs scroll sideways in one row instead of wrapping over half the screen. In the portal, a licence's status uses the same coloured badge as a subscription's, and "Get a licence key" looks like the button it is.
+
+Also in this release, for customers who were stuck:
+
+- **Someone who buys a licence can now get its key.** A licence that a purchase provisions is stored hash-only and nobody was ever shown its key. `POST /api/v1/users/me/licenses/:licenseId/key` gives the holder a new key, shown once, and the portal's Licences page has **Get a licence key**. The previous key stops working and its computers activate again with the new one. SDK: `rekey.licenses.replaceMyKey(...)` and `client.replaceLicenseKey(...)`. See [devices.md](docs/devices.md).
+- **A customer who lost their authenticator can be let back in.** An owner or admin removes it with **Remove two-step sign-in** on the customer's Security tab, or `POST /api/v1/tenant/applications/:id/end-users/:euid/mfa/remove`, with a reason that goes in the security log. Until now only the customer could turn it off, with a code they no longer had.
+- The panel and [api-keys.md](docs/api-keys.md#origin-allowlist) said an empty **Allowed origins** list lets the publishable key work from anywhere. A browser on a website that is not listed gets no CORS headers, so its calls fail with a network error. Both now say so, and say that apps sending no `Origin` still work once the list is set.
+- Deleting a customer or an organization, and reading a customer's credit history in the panel, no longer scan the whole credit ledger (two new indexes; run migrations).
+
+## 3.1.1
+
+- The Tauri update endpoint gives download links on the deployment's public `https` address. Behind a proxy it gave `http` ones, and the redirect to `https` dropped the app's key, so the update failed. Installed apps need no change. The electron-updater feed uses relative links and was not affected.
+- **Check uploads**, under Where installers are stored, asks the bucket whether it accepts uploads from the panel and adds the missing CORS rule with the stored key. The rules already on the bucket are kept. The API does the same for managed storage when it starts.
+- An upload that gets no answer now says why: a missing rule, a lost connection, or storage that only whoever runs the deployment can change.
+- Editing a sign-in provider no longer needs its client secret. Leave it blank, or out of `PUT …/oauth-config/:provider`, to keep the stored one. It is still needed on first setup and when the client ID or issuer URL changes (`OAUTH_CLIENT_SECRET_REQUIRED`).
+
+## 3.1.0
+
+One Application can now serve a website and a desktop app side by side.
+
+- A sign-in provider accepts more than one redirect URI. List the others under **Additional redirect URIs** in the panel, or `additionalRedirectUris` on `PUT …/oauth-config/:provider`, and name one as `redirectUri` when a sign-in or an account link starts. `https`, or `http` on the user's own computer. The configured redirect URI stays the default, and a save that leaves the list out keeps it.
+- A sign-in that returns to the user's computer needs PKCE: `codeChallenge` on start, `codeVerifier` with the code. Rekey passes it to every provider, and it is optional for `https` addresses.
+- A website can sign users in without a device while device binding is Required. List its address under Settings, Sign-in methods, Devices, and set `REKEY_WEBSITE_URL` (Next.js, Astro) or `website` (Node) on its server. The session takes no device slot, and works only through that server with the secret key.
+- A code Google, GitHub, Microsoft, Discord, GitLab or Slack refuses to redeem answers `502 OAUTH_TOKEN_EXCHANGE_FAILED`, where it was a plain 500.
+- Device settings have their own section on the Sign-in methods page.
+
+See [auth.md](docs/auth.md#more-than-one-redirect-uri-a-website-and-a-desktop-app) and [devices.md](docs/devices.md#a-website-next-to-a-desktop-app).
+
+## 3.0.2
+
+- A release file linked by address publishes when its signature was made with the release signing key. Rekey does not read hosted files, so before this a signing key made linked files impossible to publish.
+- Saving your own release bucket now sets its CORS rule so the panel can upload to it, and the answer says whether that worked. The panel shows the exact rule to paste when the key may not change the bucket, and after an upload the bucket blocked.
+- The release pages say who receives an update according to **Who gets updates**, and a hosted file shows as signed with your key.
+
 ## 3.0.1
 
 Updates and downloads no longer require a licence key. Each Application chooses

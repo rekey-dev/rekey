@@ -134,6 +134,17 @@ export default async function PaymentsPage({
         >
           Apply
         </button>
+        <a
+          href={`/applications/${id}/payments/export?${new URLSearchParams({
+            ...(status && { status }),
+            ...(from && { from: `${from}T00:00:00.000Z` }),
+            ...(to && { to: `${to}T23:59:59.999Z` }),
+          }).toString()}`}
+          title="Owners and admins. Uses the status and dates chosen here; the email search is not applied."
+          className="rounded-md border border-[var(--color-border)] px-3 py-2 text-sm hover:bg-[var(--color-surface-muted)]"
+        >
+          Export CSV
+        </a>
         {filtered && (
           <a
             href={`/applications/${id}/payments`}
@@ -188,6 +199,9 @@ export default async function PaymentsPage({
                 </TD>
                 <TD align="right" mono>
                   {formatMoney(p.amount, p.currency)}
+                  {p.taxAmount !== null && p.taxAmount > 0 && (
+                    <span className="block text-xs text-[var(--color-muted-fg)]">{formatMoney(p.taxAmount, p.currency)} tax</span>
+                  )}
                 </TD>
                 <TD align="right" mono className="text-xs">
                   {p.refundedAmount > 0 ? formatMoney(p.refundedAmount, p.currency) : ''}

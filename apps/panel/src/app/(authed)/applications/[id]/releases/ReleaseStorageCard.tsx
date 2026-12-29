@@ -10,8 +10,10 @@ import { Field, fieldInputCls } from '@/components/Field';
 import { SubmitButton } from '@/components/SubmitButton';
 import { STORAGE_FORM_ERR, formatFileSize, type ReleaseStorage } from '@/lib/release-form';
 import { storageLimitGib, storageNotice, storageUsage, type ReleaseOverview } from '@/lib/release-overview';
-import { removeReleaseStorage, saveReleaseStorage, saveStorageLimit } from './actions';
+import { uploadCheckNotice, type UploadCheck } from '@/lib/release-upload-check';
+import { checkReleaseStorage, removeReleaseStorage, saveReleaseStorage, saveStorageLimit } from './actions';
 import { ReleaseStorageForm } from './ReleaseStorageForm';
+import { UploadCorsRule } from './UploadCorsRule';
 
 const secondaryButton =
   'rounded-md border border-[var(--color-border)] px-3 py-1.5 text-sm hover:bg-[var(--color-surface-muted)]';
@@ -24,18 +26,22 @@ export function ReleaseStorageCard({
   applicationId,
   storage,
   uploads,
+  uploadCheck,
   error,
   limit,
 }: {
   applicationId: string;
   storage: ReleaseStorage | null;
   uploads: ReleaseOverview['storage'];
+  /** What the last check of the storage found. */
+  uploadCheck: UploadCheck | null;
   error: { code: string | undefined; detail: string | undefined; fix: string | undefined };
   /** Present for a workspace owner or admin, who may set this product's limit. `error` is the last refused save. */
   limit?: { error: string | undefined; detail: string | undefined; fix: string | undefined };
 }): React.JSX.Element {
   const usage = storageUsage(uploads);
   const notice = storageNotice(uploads);
+  const checked = uploadCheck && uploadCheckNotice(uploadCheck);
   const managed = uploads.applicationLimitBytes !== null;
   return (
     <Card className="space-y-3">
@@ -63,6 +69,25 @@ export function ReleaseStorageCard({
           <Banner tone={notice.tone} className="mt-2">
             {notice.text}
           </Banner>
+        )}
+        {uploads.uploads !== null && (
+          <div className="mt-3 space-y-2">
+            {checked && <Banner tone={checked.tone}>{checked.text}</Banner>}
+            <ActionForm action={checkReleaseStorage.bind(null, applicationId)}>
+              <SubmitButton pendingLabel="Checking…" className={secondaryButton}>
+                Check uploads
+              </SubmitButton>
+            </ActionForm>
+            <p className="text-xs text-[var(--color-muted-fg)]">
+              Asks the storage whether it accepts uploads from this panel, and adds the missing rule when it can. The
+              saved key is used, so you do not enter it again.
+            </p>
+          </div>
+        )}
+        {uploads.uploads === 'OWN' && (
+          <div className="mt-2">
+            <UploadCorsRule open={uploadCheck?.uploadCors === 'refused'} />
+          </div>
         )}
       </div>
       {managed && (

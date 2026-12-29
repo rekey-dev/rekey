@@ -19,6 +19,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Prisma, Subscription } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { kickDeliveries } from '../webhooks/webhook.service.js';
+import { emailTrialEnding } from './customer-billing-emails.js';
 import { enqueueSubscriptionEvent } from './webhooks/billing-events.js';
 
 /** How far ahead of the trial end `subscription.trial_will_end` is sent. */
@@ -99,5 +100,6 @@ export async function announceTrialWillEnd(row: { id: string; trialEndsAt: Date 
   });
   if (deliveryIds === null) return false;
   kickDeliveries(deliveryIds);
+  void emailTrialEnding(row.id);
   return true;
 }

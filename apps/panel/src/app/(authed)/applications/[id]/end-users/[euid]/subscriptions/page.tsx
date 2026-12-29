@@ -355,7 +355,7 @@ export default async function EndUserSubscriptionsPage({
                       ) : (
                         <Link
                           href={`/applications/${id}/billing-log?view=all&subscriptionId=${encodeURIComponent(s.id)}`}
-                          className="text-xs text-[var(--color-primary)] hover:underline"
+                          className="text-xs text-[var(--color-primary)] underline underline-offset-2"
                         >
                           History<span className="sr-only"> of the {s.plan.name} subscription</span>
                         </Link>

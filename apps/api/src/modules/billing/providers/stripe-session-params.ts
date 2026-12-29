@@ -2,6 +2,7 @@ import type Stripe from 'stripe';
 import { planNotRegisteredError } from '../../plans/plan-registration.js';
 import { providerRegistration } from '../priced-plan.js';
 import { toProviderAmount } from './stripe-money.js';
+import { automaticTax } from './stripe-tax.js';
 import type { CheckoutSessionInput } from './types.js';
 
 type SessionParams = Stripe.Checkout.SessionCreateParams;
@@ -15,8 +16,18 @@ type Discounts = Stripe.Checkout.SessionCreateParams.Discount[] | undefined;
  */
 export type PurchaseParams = Omit<SessionParams, 'success_url' | 'cancel_url' | 'return_url' | 'ui_mode'>;
 
-function rekeyMetadata(input: CheckoutSessionInput): Record<string, string> {
-  return { applicationId: input.application.id, endUserId: input.endUser.id, planId: input.plan.id };
+/** A one-time purchase, for an end user or for a buyer nobody has identified. */
+export type PaymentPurchaseInput = Pick<CheckoutSessionInput, 'application' | 'plan' | 'discount' | 'tax'> &
+  Partial<Pick<CheckoutSessionInput, 'endUser'>>;
+
+/** `rekeyCouponId` names a coupon that comes off renewals: each invoice repeats the subscription's metadata. */
+function rekeyMetadata(input: PaymentPurchaseInput): Record<string, string> {
+  return {
+    applicationId: input.application.id,
+    ...(input.endUser !== undefined && { endUserId: input.endUser.id }),
+    planId: input.plan.id,
+    ...(input.discount?.renewals !== undefined && { rekeyCouponId: input.discount.couponId }),
+  };
 }
 
 /**
@@ -64,6 +75,7 @@ export function subscriptionPurchase(input: CheckoutSessionInput, priceId: strin
     line_items: [{ price: priceId, quantity: 1 }],
     customer_email: input.endUser.email,
     ...(discounts && { discounts }),
+    ...automaticTax(input),
     metadata: rekeyMetadata(input),
     subscription_data: {
       // Stripe runs the clock and charges when it ends, reporting `trialing`
@@ -76,12 +88,14 @@ export function subscriptionPurchase(input: CheckoutSessionInput, priceId: strin
 
 /**
  * A one-time purchase: inline `price_data` at the plan's price, so the buyer
- * sees a subtotal and a discount line rather than a reduced unit price.
+ * sees a subtotal and a discount line rather than a reduced unit price. With
+ * no end user, Stripe's page asks for the email address and reports it in
+ * `customer_details.email`.
  *
  * @example
  * await stripe.checkout.sessions.create({ ...paymentPurchase(input, discounts), success_url, cancel_url });
  */
-export function paymentPurchase(input: CheckoutSessionInput, discounts: Discounts): PurchaseParams {
+export function paymentPurchase(input: PaymentPurchaseInput, discounts: Discounts): PurchaseParams {
   return {
     mode: 'payment',
     line_items: [
@@ -91,11 +105,13 @@ export function paymentPurchase(input: CheckoutSessionInput, discounts: Discount
           currency: input.plan.currency.toLowerCase(),
           unit_amount: toProviderAmount(input.plan.currency, input.plan.amount),
           product_data: { name: input.plan.name },
+          ...(input.tax !== undefined && { tax_behavior: input.tax }),
         },
       },
     ],
-    customer_email: input.endUser.email,
+    ...(input.endUser !== undefined && { customer_email: input.endUser.email }),
     ...(discounts && { discounts }),
+    ...automaticTax(input),
     metadata: rekeyMetadata(input),
     payment_intent_data: { metadata: rekeyMetadata(input) },
   };

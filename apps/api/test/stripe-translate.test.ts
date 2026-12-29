@@ -376,6 +376,77 @@ describe('stripe translate across the acacia to basil-or-later transition', () =
     });
   });
 
+  describe('charge.dispute.closed', () => {
+    const closed = (object: Record<string, unknown>): unknown => ({
+      id: `evt_${String(object.id)}`,
+      type: 'charge.dispute.closed',
+      data: { object: { amount: 4900, currency: 'usd', charge: 'ch_d', payment_intent: 'pi_d', ...object } },
+    });
+
+    it('a lost dispute is a final chargeback against the payment, under the dispute id', async () => {
+      lookup.list.mockResolvedValue({ data: [] });
+      const events = await translate(closed({ id: 'dp_lost', status: 'lost' }), withCreds());
+      expect(events).toMatchObject([
+        {
+          type: 'payment.refunded',
+          applicationId: APP_ID,
+          providerPaymentId: 'pi_d',
+          providerRefundId: 'dispute:dp_lost',
+          amount: 4900,
+          chargeback: true,
+          disputeLost: true,
+        },
+        { type: 'payment.disputed', providerPaymentId: 'pi_d', providerDisputeId: 'dp_lost', outcome: 'lost', amount: 4900 },
+      ]);
+    });
+
+    it('an opened dispute names the payment, the reason and the date to answer by', async () => {
+      lookup.list.mockResolvedValue({ data: [] });
+      const events = await translate(
+        {
+          id: 'evt_dp_open',
+          type: 'charge.dispute.created',
+          data: {
+            object: {
+              id: 'dp_open',
+              amount: 4900,
+              currency: 'usd',
+              charge: 'ch_d',
+              payment_intent: 'pi_d',
+              reason: 'fraudulent',
+              status: 'needs_response',
+              evidence_details: { due_by: 1767225600 },
+            },
+          },
+        },
+        withCreds(),
+      );
+      expect(events).toMatchObject([
+        {
+          type: 'payment.disputed',
+          applicationId: APP_ID,
+          providerPaymentId: 'pi_d',
+          providerDisputeId: 'dp_open',
+          outcome: 'opened',
+          amount: 4900,
+          reason: 'fraudulent',
+          respondBy: new Date('2026-01-01T00:00:00.000Z'),
+        },
+      ]);
+    });
+
+    it("a renewal's lost dispute is recorded against its invoice", async () => {
+      lookup.list.mockResolvedValue({ data: [{ invoice: 'in_d1', status: 'paid' }] });
+      const events = await translate(closed({ id: 'dp_renewal', status: 'lost' }), withCreds());
+      expect(events?.[0]).toMatchObject({ providerPaymentId: 'in_d1' });
+    });
+
+    it('a won or withdrawn dispute records nothing', async () => {
+      expect(await translate(closed({ id: 'dp_won', status: 'won' }), withCreds())).toEqual([]);
+      expect(await translate(closed({ id: 'dp_inquiry', status: 'warning_closed' }), withCreds())).toEqual([]);
+    });
+  });
+
   describe('charge.refunded: which payment the refund belongs to', () => {
     it('acacia renewal: the charge names its invoice, no Stripe call', async () => {
       const events = await translate(

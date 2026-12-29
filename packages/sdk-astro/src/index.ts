@@ -40,6 +40,9 @@
 
 import { Rekey, RekeyError } from '@rekey.dev/node';
 
+export { createRekeyAuthHandler, type RekeyAuthHandlerOptions } from './auth-handler.js';
+export { MFA_CHALLENGE_COOKIE } from '@rekey.dev/node/auth-handler';
+
 /** Matches `@rekey.dev/nextjs` so a session survives a framework move. */
 export const ACCESS_COOKIE = 'rekey_access';
 export const REFRESH_COOKIE = 'rekey_refresh';
@@ -163,7 +166,7 @@ export interface Session {
 export type SignOutResult = { revoked: true } | { revoked: false; error: unknown };
 
 /** The subset of `AstroCookies` this package uses, so Astro is not a hard dep. */
-interface CookieJar {
+export interface CookieJar {
   get(name: string): { value: string } | undefined;
   set(name: string, value: string, opts: Record<string, unknown>): void;
   delete(name: string, opts?: Record<string, unknown>): void;
@@ -181,6 +184,13 @@ export interface RekeyAstroConfig {
    * `REKEY_SECRET` to a host its operator never chose. See the throw below.
    */
   apiUrl?: string;
+  /**
+   * This website's address, such as `https://example.com`. Defaults to
+   * `REKEY_WEBSITE_URL`. Set it when the Application requires a device binding
+   * and lists this website as one that signs in without a device
+   * (docs/devices.md).
+   */
+  website?: string;
   /**
    * Force the `Secure` flag instead of deciding per request. Only set this to
    * `false` when serving plain HTTP on a hostname that is not localhost, a
@@ -290,11 +300,12 @@ export function rekey(config: RekeyAstroConfig = {}): Rekey {
   // cached client meant the first caller won and every later config was
   // discarded in silence, in an app serving two Applications, that is one
   // tenant's requests going out with the other's credential.
-  const key = `${secretKey}\u0000${apiUrl}`;
+  const website = config.website ?? readEnv('REKEY_WEBSITE_URL');
+  const key = `${secretKey}\u0000${apiUrl}\u0000${website ?? ''}`;
   if (cached?.key === key) return cached.client;
 
   try {
-    const client = new Rekey({ secretKey, apiUrl });
+    const client = new Rekey({ secretKey, apiUrl, ...(website && { website }) });
     cached = { key, client };
     return client;
   } catch (err) {
@@ -613,7 +624,28 @@ async function resolveSession(
     return null;
   }
 
-  let fresh: { accessToken: string; refreshToken: string };
+  const fresh = await rotateSession(cookies, request, config, refresh);
+  if (!fresh) return null;
+  return {
+    user: await client.auth.getCurrentUser(fresh.accessToken),
+    accessToken: fresh.accessToken,
+  };
+}
+
+/**
+ * Spend `refresh` and store the new pair. Null when the session is over; any
+ * other failure throws, with the cookies cleared if the token may be spent.
+ *
+ * @internal Exported for `./auth-handler.ts` only.
+ */
+export async function rotateSession(
+  cookies: CookieJar,
+  request: Request,
+  config: RekeyAstroConfig,
+  refresh: string,
+): Promise<{ accessToken: string; refreshToken: string; accessTokenExpiresAt?: string } | null> {
+  const client = rekey(config);
+  let fresh: { accessToken: string; refreshToken: string; accessTokenExpiresAt?: string };
   try {
     // Two calls rather than `{ device: undefined }`: the API bodies are
     // strict, and a present-but-undefined key is not an absent one once it has
@@ -646,10 +678,7 @@ async function resolveSession(
     throw err;
   }
   setSession(cookies, request, fresh, config);
-  return {
-    user: await client.auth.getCurrentUser(fresh.accessToken),
-    accessToken: fresh.accessToken,
-  };
+  return fresh;
 }
 
 /**

@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getMfaChallenge, getPortalUser, getSignInEmail, getSignInLink } from '@/lib/session';
 import { getPortalConfig, supportLink } from '@/lib/config';
 import { signInAction, mfaVerifyAction, requestSignInLinkAction, signInWithLinkAction } from '@/lib/actions';
+import { requestSignInCodeAction, signInWithCodeAction } from '@/lib/email-code-actions';
 import { afterSignInPath, signInReturnPage } from '@/lib/sign-in-return';
 import { Banner } from '@/components/banner';
 import { SubmitButton } from '@/components/submit-button';
@@ -14,10 +15,12 @@ import { providerDisplayName, socialSignInErrorCopy } from '@/lib/social-sign-in
 import {
   MFA_EXPIRED_COPY,
   PASSWORD_OFF_COPY,
+  SIGN_IN_CODE_MISSING_COPY,
   SIGN_IN_LINK_MISSING_COPY,
   VERIFICATION_SENT_COPY,
   mfaErrorCopy,
   parseRetryAfter,
+  signInCodeSentCopy,
   signInErrorCopy,
   signInLinkRequestErrorCopy,
   signInLinkSentCopy,
@@ -72,7 +75,8 @@ export default async function LoginPage({
   const error = typeof sp.error === 'string' ? sp.error : undefined;
   const reason = typeof sp.reason === 'string' ? sp.reason : undefined;
   const mfaStep = sp.step === 'mfa';
-  const lastEmail = error ? await getSignInEmail() : undefined;
+  const codeStep = sp.step === 'code';
+  const lastEmail = error || codeStep ? await getSignInEmail() : undefined;
   const retryAfterSeconds = parseRetryAfter(sp.retry);
   const linkError = typeof sp.link_error === 'string' ? sp.link_error : undefined;
   const { password, magicLink, signup } = config.auth;
@@ -105,6 +109,47 @@ export default async function LoginPage({
           </label>
           <SubmitButton pendingLabel="Verifying…" className="w-full">
             Verify
+          </SubmitButton>
+        </form>
+        <p className="text-sm text-[var(--color-muted-fg)]">
+          <Link href={`/${slug}/login`} className="portal-link">
+            Back to sign in
+          </Link>
+        </p>
+      </div>
+    );
+  }
+
+  if (codeStep && magicLink && lastEmail) {
+    return (
+      <div className="portal-auth">
+        <h1 className="portal-title">Enter your code</h1>
+        <p className="text-sm text-[var(--color-muted-fg)]">{signInCodeSentCopy(lastEmail, signup)}</p>
+        {sp.code === 'sent' && <Banner tone="success">New code requested. Only the most recent code works.</Banner>}
+        {error && <Banner tone="error">{signInErrorCopy(error, retryAfterSeconds)}</Banner>}
+        <form action={signInWithCodeAction.bind(null, slug)} className="space-y-3">
+          <label className="block space-y-1.5">
+            <span className="portal-label">Code</span>
+            <input
+              name="code"
+              type="text"
+              required
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              placeholder="123456"
+              className={inputCls}
+            />
+          </label>
+          <SubmitButton pendingLabel="Signing in…" className="w-full">
+            Sign in
+          </SubmitButton>
+        </form>
+        <form action={requestSignInCodeAction.bind(null, slug)}>
+          <input type="hidden" name="email" value={lastEmail} />
+          <input type="hidden" name="again" value="1" />
+          <SubmitButton pendingLabel="Sending…" variant="secondary" className="w-full">
+            Send a new code
           </SubmitButton>
         </form>
         <p className="text-sm text-[var(--color-muted-fg)]">
@@ -170,6 +215,7 @@ export default async function LoginPage({
         <Banner tone="success">Password updated. Sign in with your new password.</Banner>
       )}
       {sp.step === 'link' && <Banner tone="error">{SIGN_IN_LINK_MISSING_COPY}</Banner>}
+      {codeStep && magicLink && <Banner tone="error">{SIGN_IN_CODE_MISSING_COPY}</Banner>}
       {sp.link === 'sent' && <Banner tone="success">{signInLinkSentCopy(signup)}</Banner>}
       {sp.resend === 'sent' && <Banner tone="success">{VERIFICATION_SENT_COPY}</Banner>}
       {linkError && <Banner tone="error">{signInLinkRequestErrorCopy(linkError, retryAfterSeconds)}</Banner>}
@@ -220,6 +266,14 @@ export default async function LoginPage({
           <EmailField autoFocus={!password} defaultValue={lastEmail} />
           <SubmitButton pendingLabel="Sending…" variant={password ? 'secondary' : 'primary'} className="w-full">
             Email me a sign-in link
+          </SubmitButton>
+          <SubmitButton
+            pendingLabel="Sending…"
+            variant="secondary"
+            className="w-full"
+            formAction={requestSignInCodeAction.bind(null, slug)}
+          >
+            Email me a code instead
           </SubmitButton>
         </form>
       )}

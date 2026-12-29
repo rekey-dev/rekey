@@ -117,7 +117,7 @@ export default async function LemonSqueezyImportPage({
             title="2. What the import would do"
             description={`Preview from ${formatDateTime(run.createdAt)}${run.storeId ? `, store ${run.storeId}` : ''}. ${run.counts.total ?? 0} keys read.`}
             action={
-              <Link href={`/applications/${id}/lemon-squeezy-import`} className="text-sm text-[var(--color-primary)] hover:underline">
+              <Link href={`/applications/${id}/lemon-squeezy-import`} className="text-sm text-[var(--color-primary)] underline underline-offset-2">
                 New preview
               </Link>
             }
@@ -235,7 +235,7 @@ export default async function LemonSqueezyImportPage({
                   </Badge>
                   <Link
                     href={`/applications/${id}/lemon-squeezy-import?run=${r.id}`}
-                    className="text-sm font-medium text-[var(--color-primary)] hover:underline"
+                    className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
                   >
                     Open
                   </Link>

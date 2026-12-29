@@ -243,6 +243,17 @@ describe('minting a key with an elevated scope', () => {
       expect((await patMint(w, reader, ['contacts:read'])).statusCode).toBe(201);
     });
 
+    it("users:manage is minted only from the owner's own session", async () => {
+      const w = await world();
+      expect((await mint(w, w.ownerToken, ['users:manage'])).statusCode).toBe(201);
+      const member = await mint(w, w.memberToken, ['users:manage']);
+      expect(member.statusCode).toBe(403);
+      expect(member.json().error.code).toBe('API_KEY_SCOPE_NEEDS_OWNER');
+      const byToken = await patMint(w, await mintPat(w, ['keys:mint', 'applications:write']), ['users:manage']);
+      expect(byToken.statusCode).toBe(403);
+      expect(byToken.json().error.code).toBe('API_KEY_SCOPE_NEEDS_OWNER');
+    });
+
     it('a PAT that also carries applications:write (billing:write) can', async () => {
       const w = await world();
       const pat = await mintPat(w, ['keys:mint', 'applications:write']);

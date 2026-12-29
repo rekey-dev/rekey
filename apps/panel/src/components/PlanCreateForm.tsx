@@ -368,7 +368,15 @@ export function PlanCreateForm({
                 <input type="number" name="licenseSeatsAllowed" min={1} placeholder="5" className={`${inputCls} font-mono`} />
               </Field>
             )}
+            {licenseKind !== 'TIMED' && (
+              <Field label="Updates included (days)" hint="365 = a year of new versions. Empty = every version. The key keeps working either way.">
+                <input type="number" name="licenseUpdateDays" min={1} placeholder="Every version" className={`${inputCls} font-mono`} />
+              </Field>
+            )}
           </div>
+          <Field label="Free trial without an account (days)" hint="Your software can start it once on each computer, with no card and no sign-up. Empty = no such trial.">
+            <input type="number" name="licenseTrialDays" min={1} max={365} step={1} placeholder="None" className={`${inputCls} font-mono`} />
+          </Field>
         </div>
       )}
 

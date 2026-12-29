@@ -199,7 +199,7 @@ export default async function EmailTemplatesPage({
                   )}
                   <Link
                     href={`/applications/${id}/email/${encodeURIComponent(e.key)}`}
-                    className="text-sm font-medium text-[var(--color-primary)] hover:underline"
+                    className="text-sm font-medium text-[var(--color-primary)] underline underline-offset-2"
                   >
                     Edit →
                   </Link>

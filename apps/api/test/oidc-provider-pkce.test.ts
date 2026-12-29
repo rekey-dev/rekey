@@ -19,6 +19,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { challengeFor } from '../src/modules/oauth/providers/_oauth2-base.js';
 import { OidcProvider, __resetForTests } from '../src/modules/oauth/providers/oidc.js';
 
 const ISSUER = 'https://issuer.test';
@@ -64,7 +65,7 @@ describe('OidcProvider PKCE', () => {
     const url = await new OidcProvider().buildAuthUrlAsync({
       config,
       state: 'state-1',
-      codeVerifier: verifier,
+      codeChallenge: challengeFor(verifier),
     });
 
     const q = new URL(url).searchParams;
@@ -85,7 +86,7 @@ describe('OidcProvider PKCE', () => {
     const url = await new OidcProvider().buildAuthUrlAsync({
       config,
       state: 'state-2',
-      codeVerifier: 'b'.repeat(43),
+      codeChallenge: challengeFor('b'.repeat(43)),
     });
 
     const q = new URL(url).searchParams;
@@ -93,7 +94,7 @@ describe('OidcProvider PKCE', () => {
     expect(q.get('code_challenge_method')).toBeNull();
   });
 
-  it('omits PKCE when the caller supplied no verifier', async () => {
+  it('omits PKCE when the caller supplied no challenge', async () => {
     stubDiscovery(doc({ code_challenge_methods_supported: ['S256'] }));
     const url = await new OidcProvider().buildAuthUrlAsync({ config, state: 'state-4' });
     expect(new URL(url).searchParams.get('code_challenge')).toBeNull();

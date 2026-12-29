@@ -29,6 +29,34 @@ function makeClient(fetchImpl: typeof fetch): RekeyBrowserClient {
 const TOKEN = 'jwt.user.token';
 const SUBSCRIPTION = { id: 'sub_1', planSlug: 'free', status: 'ACTIVE' };
 
+describe('switching plan', () => {
+  it('previews and changes with the user token, naming only what was given', async () => {
+    const fetchSpy = vi.fn().mockImplementation(async () => jsonResponse(200, { success: true, data: SUBSCRIPTION }));
+    const client = makeClient(fetchSpy);
+    await client.previewSubscriptionPlanChange(TOKEN, { planSlug: 'team' });
+    await client.changeSubscriptionPlan(TOKEN, { planSlug: 'team', subscriptionId: 'sub_1' });
+    const sent = (fetchSpy.mock.calls as [string, RequestInit][]).map(([url, init]) => [new URL(url).pathname, JSON.parse(init.body as string)]);
+    expect(sent).toEqual([
+      ['/api/v1/billing/subscription/change/preview', { planSlug: 'team' }],
+      ['/api/v1/billing/subscription/change', { planSlug: 'team', subscriptionId: 'sub_1' }],
+    ]);
+  });
+});
+
+describe('buying without an account', () => {
+  it('sends the publishable key and no user token', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(200, { success: true, data: { url: 'https://pay.example/1' } }));
+    const input = { planSlug: 'pro', successUrl: 'https://a.test/ok', cancelUrl: 'https://a.test/no' };
+    expect((await makeClient(fetchSpy).createGuestCheckout(input)).url).toBe('https://pay.example/1');
+    const [url, init] = fetchSpy.mock.calls[0]! as [string, RequestInit];
+    expect(url).toBe('https://api.example.com/api/v1/billing/checkout/guest');
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer rp_pub_demo');
+    expect(headers).not.toHaveProperty('X-Rekey-User-Token');
+    expect(JSON.parse(init.body as string)).toEqual(input);
+  });
+});
+
 describe('subscribe', () => {
   it('sends the publishable key AND the user token, never a secret', async () => {
     const fetchSpy = vi.fn().mockResolvedValue(jsonResponse(201, { success: true, data: SUBSCRIPTION }));

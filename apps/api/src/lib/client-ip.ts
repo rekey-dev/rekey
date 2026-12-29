@@ -307,9 +307,9 @@ export function createClientIpResolver(policy: ClientIpPolicy): (raw: IncomingMe
           : null;
     (raw as unknown as Record<symbol, unknown>)[VISITOR_COUNTRY] = visitorCountry;
     (raw as unknown as Record<symbol, unknown>)[INTERNAL_CALLER] = internalCaller;
-    // Forwarded host and scheme are believed only from our proxy. Nothing
-    // reads them today; this keeps it that way for any caller that could forge
-    // them.
+    // Forwarded host and scheme are believed only from our proxy, so
+    // no other caller can choose the host or scheme of a link built from the
+    // request (`linkOrigin`).
     if (!viaOurProxy) {
       delete raw.headers['x-forwarded-host'];
       delete raw.headers['x-forwarded-proto'];

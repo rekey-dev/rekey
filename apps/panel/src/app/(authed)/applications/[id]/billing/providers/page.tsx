@@ -131,7 +131,7 @@ export default async function BillingProvidersPage({
               <TH>Currencies</TH>
               <TH align="right">Priority</TH>
               <TH>Webhook</TH>
-              <TH align="right">
+              <TH align="right" pinned>
                 <span className="sr-only">Actions</span>
               </TH>
             </TR>
@@ -253,7 +253,7 @@ function ProviderRow({
           <ActionForm action={registerWebhook.bind(null, applicationId, d.name)} className="inline">
             <SubmitButton
               pendingLabel="Configuring…"
-              className={`${linkButtonCls} text-[var(--color-primary)] hover:underline`}
+              className={`${linkButtonCls} text-[var(--color-primary)] underline underline-offset-2`}
               title="Create the webhook through the provider's API and store its secret"
             >
               Auto-configure
@@ -261,7 +261,7 @@ function ProviderRow({
           </ActionForm>
         )}
       </TD>
-      <TD align="right">
+      <TD align="right" pinned>
         <div className="flex items-center justify-end gap-3">
           <ProviderEditModal
             descriptor={d}

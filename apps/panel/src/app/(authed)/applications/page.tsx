@@ -280,7 +280,7 @@ export default async function ApplicationsPage({
             {hiddenMatches && (
               <a
                 href={appListHref(filters, { showDisabled: true })}
-                className="inline-block rounded-md px-3 py-1.5 text-sm text-[var(--color-primary)] hover:underline"
+                className="inline-block rounded-md px-3 py-1.5 text-sm text-[var(--color-primary)] underline underline-offset-2"
               >
                 Show products that are off
               </a>

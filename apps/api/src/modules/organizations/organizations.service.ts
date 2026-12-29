@@ -50,7 +50,7 @@ import type {
   OrganizationMembership,
   Prisma,
 } from '@prisma/client';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { assertMetadataWithinLimit } from '../../lib/metadata-limit.js';
@@ -60,6 +60,7 @@ import { withSavepoint } from '../../lib/savepoint.js';
 import { recordSecurityEvent } from '../../lib/security-events.js';
 import { enqueueEvent, kickDeliveries } from '../webhooks/webhook.service.js';
 import { assertAllowedTokenUrl } from '../../lib/app-url.js';
+import { hashInviteToken } from './invitation-token.js';
 import { mailInvitation } from './organization-invitation-email.js';
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
@@ -91,10 +92,6 @@ function canManage(caller: OrganizationBaseRole, target: OrganizationBaseRole): 
   if (caller === 'OWNER') return true;
   if (caller === 'ADMIN') return target !== 'OWNER';
   return false;
-}
-
-export function hashInviteToken(raw: string): string {
-  return createHash('sha256').update(raw).digest('hex');
 }
 
 export interface OrganizationDto {
@@ -239,7 +236,8 @@ async function deleteMembership(args: {
   await withOrganizationMembershipLock(args.organizationId, async (tx) => {
     if (args.baseRole === 'OWNER') {
       const owners = await tx.organizationMembership.count({
-        where: { organizationId: args.organizationId, role: { in: ownerNames } },
+        // An erased account cannot act, so it does not count as an owner.
+        where: { organizationId: args.organizationId, role: { in: ownerNames }, endUser: { erasedAt: null } },
       });
       if (owners <= 1) {
         throw new RekeyError({
@@ -260,6 +258,151 @@ async function deleteMembership(args: {
     });
   });
   return { removed: true };
+}
+
+/**
+ * Redeem an invitation inside the caller's transaction, so sign-up can create
+ * the account and join it to the organization together. The caller reads
+ * `usableRoles` beforehand (it goes through the global client, which inside
+ * the transaction would hold a second pool connection) and kicks
+ * `deliveryIds` after the commit. The row is locked, so a concurrent revoke or
+ * accept is either seen here or waits for this one.
+ *
+ * @example
+ *   const { membership } = await redeemInvitation(tx, { application, actorEndUserId, rawToken, usableRoles });
+ */
+export async function redeemInvitation(
+  tx: Prisma.TransactionClient,
+  args: {
+    application: { id: string };
+    actorEndUserId: string;
+    rawToken: string;
+    usableRoles: ReadonlySet<string>;
+  },
+): Promise<{ membership: OrganizationMembership; deliveryIds: string[] }> {
+  const tokenHash = hashInviteToken(args.rawToken);
+  await tx.$queryRaw`SELECT id FROM organization_invitations WHERE token_hash = ${tokenHash} FOR UPDATE`;
+  const inv = await tx.organizationInvitation.findUnique({
+    where: { tokenHash },
+    include: { organization: true },
+  });
+  if (!inv || inv.revokedAt || inv.acceptedAt) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'ORGANIZATION_INVITATION_NOT_USABLE',
+      message: 'Invitation is missing, revoked, or already accepted.',
+      fix: 'Ask an OWNER / ADMIN for a fresh invite.',
+    });
+  }
+  if (inv.expiresAt <= new Date()) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'ORGANIZATION_INVITATION_EXPIRED',
+      message: 'Invitation has expired.',
+      fix: 'Ask an OWNER / ADMIN for a fresh invite.',
+    });
+  }
+  if (inv.organization.applicationId !== args.application.id) {
+    throw new RekeyError({
+      statusCode: 401,
+      code: 'ORGANIZATION_INVITATION_WRONG_APPLICATION',
+      message: 'This invitation belongs to a different application.',
+      fix: 'Use the secret key for the Application this invitation was created under.',
+    });
+  }
+  // Bind the invitation to the address it was issued to. Checked AFTER the
+  // Application scope so a token from another App still reports the
+  // cross-Application error rather than leaking whose address it names.
+  const accepting = await tx.endUser.findUniqueOrThrow({
+    where: { id: args.actorEndUserId },
+    select: { email: true },
+  });
+  if (accepting.email.toLowerCase() !== inv.email.toLowerCase()) {
+    throw new RekeyError({
+      statusCode: 403,
+      code: 'ORGANIZATION_INVITATION_EMAIL_MISMATCH',
+      message: 'This invitation was issued to a different email address.',
+      fix: 'Sign in as the invited address, then accept, or ask an OWNER / ADMIN to re-invite the address you are signed in as.',
+    });
+  }
+  // Idempotent member-already-joined check (concurrent accept retry).
+  const existing = await tx.organizationMembership.findUnique({
+    where: {
+      organizationId_endUserId: {
+        organizationId: inv.organizationId,
+        endUserId: args.actorEndUserId,
+      },
+    },
+  });
+  // The role may have been disabled between issuing and redeeming. Joining
+  // at a role that immediately refuses is worse than saying so.
+  if (!args.usableRoles.has(inv.role)) {
+    throw new RekeyError({
+      statusCode: 400,
+      code: 'ORGANIZATION_ROLE_DISABLED',
+      message: `The role this invitation grants ("${inv.role}") is currently disabled.`,
+      fix: 'Ask an OWNER or ADMIN to re-invite you at a role that is enabled.',
+    });
+  }
+  let membership: OrganizationMembership;
+  if (existing) {
+    membership = existing;
+  } else {
+    try {
+      // Inside a savepoint so the P2002 below leaves the transaction usable
+      // for the read that recovers from it.
+      membership = await withSavepoint(tx, () =>
+        tx.organizationMembership.create({
+          data: {
+            organizationId: inv.organizationId,
+            endUserId: args.actorEndUserId,
+            role: inv.role,
+          },
+        }),
+      );
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') {
+        membership = await tx.organizationMembership.findUniqueOrThrow({
+          where: {
+            organizationId_endUserId: {
+              organizationId: inv.organizationId,
+              endUserId: args.actorEndUserId,
+            },
+          },
+        });
+      } else {
+        throw e;
+      }
+    }
+  }
+  // Conditional, so of concurrent accepts of one invitation exactly one
+  // records it and announces it; the others return the same membership.
+  const acceptedAt = new Date();
+  const { count } = await tx.organizationInvitation.updateMany({
+    where: { id: inv.id, acceptedAt: null },
+    data: { acceptedAt, acceptedById: args.actorEndUserId },
+  });
+  if (count === 0) return { membership, deliveryIds: [] as string[] };
+  const ids = await enqueueEvent(tx, {
+    applicationId: args.application.id,
+    type: 'organization.invitation.accepted',
+    data: {
+      invitation: {
+        id: inv.id,
+        organizationId: inv.organizationId,
+        email: inv.email,
+        role: inv.role,
+        acceptedAt: acceptedAt.toISOString(),
+      },
+      membership: {
+        id: membership.id,
+        organizationId: membership.organizationId,
+        endUserId: membership.endUserId,
+        role: membership.role,
+      },
+    },
+  });
+  return { membership, deliveryIds: ids };
 }
 
 export const organizationsService = {
@@ -568,133 +711,12 @@ export const organizationsService = {
     actorEndUserId: string;
     rawToken: string;
   }): Promise<MembershipDto> {
-    const tokenHash = hashInviteToken(args.rawToken);
     // Before the transaction: the catalog is read through the global client,
     // which inside the callback would hold a second pool connection.
     const usableRoles = await organizationRolesService.usableNames(args.application.id);
-    const { membership: accepted, deliveryIds } = await prisma.$transaction(async (tx) => {
-      const inv = await tx.organizationInvitation.findUnique({
-        where: { tokenHash },
-        include: { organization: true },
-      });
-      if (!inv || inv.revokedAt || inv.acceptedAt) {
-        throw new RekeyError({
-          statusCode: 400,
-          code: 'ORGANIZATION_INVITATION_NOT_USABLE',
-          message: 'Invitation is missing, revoked, or already accepted.',
-          fix: 'Ask an OWNER / ADMIN for a fresh invite.',
-        });
-      }
-      if (inv.expiresAt <= new Date()) {
-        throw new RekeyError({
-          statusCode: 400,
-          code: 'ORGANIZATION_INVITATION_EXPIRED',
-          message: 'Invitation has expired.',
-          fix: 'Ask an OWNER / ADMIN for a fresh invite.',
-        });
-      }
-      if (inv.organization.applicationId !== args.application.id) {
-        throw new RekeyError({
-          statusCode: 401,
-          code: 'ORGANIZATION_INVITATION_WRONG_APPLICATION',
-          message: 'This invitation belongs to a different application.',
-          fix: 'Use the secret key for the Application this invitation was created under.',
-        });
-      }
-      // Bind the invitation to the address it was issued to. Checked AFTER the
-      // Application scope so a token from another App still reports the
-      // cross-Application error rather than leaking whose address it names.
-      const accepting = await tx.endUser.findUniqueOrThrow({
-        where: { id: args.actorEndUserId },
-        select: { email: true },
-      });
-      if (accepting.email.toLowerCase() !== inv.email.toLowerCase()) {
-        throw new RekeyError({
-          statusCode: 403,
-          code: 'ORGANIZATION_INVITATION_EMAIL_MISMATCH',
-          message: 'This invitation was issued to a different email address.',
-          fix: 'Sign in as the invited address, then accept, or ask an OWNER / ADMIN to re-invite the address you are signed in as.',
-        });
-      }
-      // Idempotent member-already-joined check (concurrent accept retry).
-      const existing = await tx.organizationMembership.findUnique({
-        where: {
-          organizationId_endUserId: {
-            organizationId: inv.organizationId,
-            endUserId: args.actorEndUserId,
-          },
-        },
-      });
-      // The role may have been disabled between issuing and redeeming. Joining
-      // at a role that immediately refuses is worse than saying so.
-      if (!usableRoles.has(inv.role)) {
-        throw new RekeyError({
-          statusCode: 400,
-          code: 'ORGANIZATION_ROLE_DISABLED',
-          message: `The role this invitation grants ("${inv.role}") is currently disabled.`,
-          fix: 'Ask an OWNER or ADMIN to re-invite you at a role that is enabled.',
-        });
-      }
-      let membership: OrganizationMembership;
-      if (existing) {
-        membership = existing;
-      } else {
-        try {
-          // Inside a savepoint so the P2002 below leaves the transaction usable
-          // for the read that recovers from it.
-          membership = await withSavepoint(tx, () =>
-            tx.organizationMembership.create({
-              data: {
-                organizationId: inv.organizationId,
-                endUserId: args.actorEndUserId,
-                role: inv.role,
-              },
-            }),
-          );
-        } catch (e) {
-          if ((e as { code?: string }).code === 'P2002') {
-            membership = await tx.organizationMembership.findUniqueOrThrow({
-              where: {
-                organizationId_endUserId: {
-                  organizationId: inv.organizationId,
-                  endUserId: args.actorEndUserId,
-                },
-              },
-            });
-          } else {
-            throw e;
-          }
-        }
-      }
-      // Conditional, so of concurrent accepts of one invitation exactly one
-      // records it and announces it; the others return the same membership.
-      const acceptedAt = new Date();
-      const { count } = await tx.organizationInvitation.updateMany({
-        where: { id: inv.id, acceptedAt: null },
-        data: { acceptedAt, acceptedById: args.actorEndUserId },
-      });
-      if (count === 0) return { membership, deliveryIds: [] as string[] };
-      const ids = await enqueueEvent(tx, {
-        applicationId: args.application.id,
-        type: 'organization.invitation.accepted',
-        data: {
-          invitation: {
-            id: inv.id,
-            organizationId: inv.organizationId,
-            email: inv.email,
-            role: inv.role,
-            acceptedAt: acceptedAt.toISOString(),
-          },
-          membership: {
-            id: membership.id,
-            organizationId: membership.organizationId,
-            endUserId: membership.endUserId,
-            role: membership.role,
-          },
-        },
-      });
-      return { membership, deliveryIds: ids };
-    });
+    const { membership: accepted, deliveryIds } = await prisma.$transaction((tx) =>
+      redeemInvitation(tx, { ...args, usableRoles }),
+    );
     kickDeliveries(deliveryIds);
     return shapeMembership(
       accepted,
@@ -780,7 +802,8 @@ export const organizationsService = {
     const updated = await withOrganizationMembershipLock(args.organizationId, async (tx) => {
       if (demotesAnOwner) {
         const owners = await tx.organizationMembership.count({
-          where: { organizationId: args.organizationId, role: { in: ownerNames } },
+          // An erased account cannot act, so it does not count as an owner.
+        where: { organizationId: args.organizationId, role: { in: ownerNames }, endUser: { erasedAt: null } },
         });
         if (owners <= 1) {
           throw new RekeyError({
@@ -875,6 +898,61 @@ export const organizationsService = {
       endUserId: args.actorEndUserId,
       baseRole: base,
     });
+  },
+
+  /**
+   * An OWNER deletes their own team. Refused while the team still holds
+   * something paid for (a live plan, a working licence, unspent credits),
+   * because deleting the team deletes those with it.
+   *
+   * @example
+   * await organizationsService.deleteByOwner({ application, actorEndUserId: user.id, organizationId: org.id });
+   */
+  async deleteByOwner(args: {
+    application: { id: string };
+    actorEndUserId: string;
+    organizationId: string;
+  }): Promise<{ deleted: boolean }> {
+    const membership = await this.requireMembership(args);
+    const base = await organizationRolesService.baseRoleOrLeast(args.application.id, membership.role);
+    if (base !== 'OWNER') {
+      throw new RekeyError({
+        statusCode: 403,
+        code: 'ORGANIZATION_ROLE_INSUFFICIENT',
+        message: 'Only an owner can delete a team.',
+        fix: 'Ask an owner of the team to delete it.',
+      });
+    }
+    // Under a lock on the team's row, so a purchase landing between the count
+    // and the delete waits and then fails instead of being cascade-deleted.
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${args.organizationId} FOR UPDATE`;
+      const [plans, licences, credits] = await Promise.all([
+        tx.subscription.count({
+          where: {
+            beneficiaryOrgId: args.organizationId,
+            OR: [
+              { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
+              // A checkout the team may still be paying.
+              { status: 'PENDING', createdAt: { gt: new Date(Date.now() - 60 * 60 * 1000) } },
+            ],
+          },
+        }),
+        tx.license.count({ where: { organizationId: args.organizationId, status: 'ACTIVE' } }),
+        tx.creditBalance.count({ where: { organizationId: args.organizationId, balance: { gt: 0 } } }),
+      ]);
+      if (plans + licences + credits > 0) {
+        throw new RekeyError({
+          statusCode: 409,
+          code: 'ORGANIZATION_HAS_PAID_ITEMS',
+          message: `This team still holds ${plans} live plan(s), ${licences} working licence(s) and ${credits} credit balance(s). Deleting it would delete them.`,
+          fix: 'Cancel the plans and wait for them to end, or ask the seller to move or revoke what the team holds, then delete it. A checkout opened for the team in the last hour counts as a plan.',
+          details: { plans, licences, creditBalances: credits },
+        });
+      }
+      await tx.organization.delete({ where: { id: args.organizationId } });
+    });
+    return { deleted: true };
   },
 
   /**

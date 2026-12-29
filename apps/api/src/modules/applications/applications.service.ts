@@ -109,6 +109,8 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
   // control an operator hardens with once their relying parties exist, not a
   // default that would brick both surfaces the day they enable them.
   dynamicClientRegistration: true,
+  // RFC 8628 sign-in from a CLI or TV: a second way in, so an explicit choice.
+  deviceAuthorizationEnabled: false,
   // HS256 (per-app derived key) by default; RS256/JWKS is per-app opt-in.
   tokenAlg: 'HS256',
   // Devices are recorded when a client identifies itself and never demanded;
@@ -116,6 +118,7 @@ const DEFAULT_AUTH_CONFIG: AuthConfig = {
   deviceBinding: 'optional',
   deviceRelease: 'self_service',
   deviceOverLimit: 'keep',
+  websiteOrigins: [],
   accountDeletion: 'self_service',
 };
 
@@ -125,6 +128,9 @@ function defaultBillingConfig(provider: BillingProvider): BillingConfig {
   return {
     enabled: false,
     dunningEnabled: false,
+    pastDueGraceDays: 14,
+    stripeTax: 'off',
+    guestCheckout: false,
     provider,
     billingSubject: 'user',
     externalExpiryGraceDays: null,
@@ -443,7 +449,10 @@ export const applicationsService = {
       deviceBinding?: 'optional' | 'required' | undefined;
       deviceRelease?: 'self_service' | 'server_only' | undefined;
       deviceOverLimit?: 'keep' | 'release_oldest' | 'release_newest' | undefined;
+      websiteOrigins?: string[] | undefined;
       accountDeletion?: 'self_service' | 'server_only' | 'off' | undefined;
+      /** Passkey sign-in for end-users. `null` turns it off. */
+      webauthn?: { rpId: string; rpOrigins: string[]; rpName?: string | undefined } | null | undefined;
     };
     /**
      * The operator making the change, or null when no operator is. `appUrl`
@@ -551,7 +560,9 @@ export const applicationsService = {
         cleaned.hostedAuthorizeUrl === null || cleaned.hostedAuthorizeUrl === '';
       if (clearHostedAuthorize) delete cleaned.hostedAuthorizeUrl;
       const clearSignupRestrictions = cleaned.signupRestrictions === null;
+      const clearPasskeys = cleaned.webauthn === null;
       const merged: Record<string, unknown> = { ...current, ...cleaned };
+      if (clearPasskeys) delete merged.webauthn;
       if (clearSignupRestrictions) delete merged.signupRestrictions;
       if (clearAppUrl) delete merged.appUrl;
       if (clearHostedAuthorize) delete merged.hostedAuthorizeUrl;
@@ -589,6 +600,9 @@ export const applicationsService = {
       defaultPlanSlug?: string | null | undefined;
       // null is a value here (never expire), stored as given.
       externalExpiryGraceDays?: number | null | undefined;
+      pastDueGraceDays?: number | null | undefined;
+      stripeTax?: BillingConfig['stripeTax'] | undefined;
+      guestCheckout?: boolean | undefined;
     };
     /** The operator making the change, named in the billing log. Left out for a change no operator made. */
     operatorId?: string | undefined;

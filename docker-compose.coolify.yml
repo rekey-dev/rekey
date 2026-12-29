@@ -1,0 +1,139 @@
+# documentation: https://github.com/rekey-dev/rekey/blob/main/docs/deploy-coolify.md
+# slogan: Sell, license and update your software from one server you run.
+# category: backend
+# tags: licensing,billing,auth,payments,license-keys,self-hosted
+# port: 3031
+
+# Rekey on Coolify: the API, the operator panel and the customer portal built
+# from this repository, with Postgres and Valkey. Coolify fills in every
+# SERVICE_* value: the three addresses and the secrets.
+#
+# New resource -> Public repository -> Build pack "Docker Compose" ->
+# Docker Compose Location: /docker-compose.coolify.yml
+#
+# See docs/deploy-coolify.md.
+
+services:
+  api:
+    build:
+      context: .
+      target: api-runtime
+    environment:
+      - SERVICE_URL_API_3030
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://rekey:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/rekey?schema=public
+      - REDIS_URL=redis://:${SERVICE_PASSWORD_VALKEY}@valkey:6379
+      - JWT_SECRET=${SERVICE_PASSWORD_64_JWT}
+      - SUPER_ADMIN_KEY=${SERVICE_PASSWORD_64_ADMINKEY}
+      - INTERNAL_CALLER_SECRET=${SERVICE_PASSWORD_64_CALLER}
+      # 64 hex characters. Copy it somewhere safe after the first deploy:
+      # provider credentials and signing keys cannot be read back without it.
+      - ENCRYPTION_KEY=${SERVICE_HEX_64_ENCRYPTION}
+      # Set only while ENCRYPTION_KEY is being replaced: docs/secrets-leaked.md.
+      - ENCRYPTION_KEY_PREVIOUS=${ENCRYPTION_KEY_PREVIOUS:-}
+      - API_URL=${SERVICE_URL_API}
+      - PUBLIC_WEBHOOK_BASE_URL=${SERVICE_URL_API}
+      - PANEL_URL=${SERVICE_URL_PANEL}
+      - PUBLIC_PORTAL_URL=${SERVICE_URL_PORTAL}
+      - CORS_ALLOWED_ORIGINS=${SERVICE_URL_PANEL},${SERVICE_URL_PORTAL}
+      # No open sign-up page: the first account is made with the admin key.
+      - OPERATOR_SIGNUP_MODE=${OPERATOR_SIGNUP_MODE:-invite}
+      - WORKSPACE_CREATION=${WORKSPACE_CREATION:-disabled}
+      - OPERATOR_MCP_ENABLED=${OPERATOR_MCP_ENABLED:-true}
+      - RESEND_DEFAULT_API_KEY=${RESEND_DEFAULT_API_KEY:-}
+      - RESEND_DEFAULT_FROM=${RESEND_DEFAULT_FROM:-}
+      # Password resets, team invitations and alerts for the people who run
+      # Rekey. Never used for a product's mail to its customers.
+      - SMTP_DEFAULT_HOST=${SMTP_DEFAULT_HOST:-}
+      - SMTP_DEFAULT_PORT=${SMTP_DEFAULT_PORT:-}
+      - SMTP_DEFAULT_SECURE=${SMTP_DEFAULT_SECURE:-}
+      - SMTP_DEFAULT_USER=${SMTP_DEFAULT_USER:-}
+      - SMTP_DEFAULT_PASSWORD=${SMTP_DEFAULT_PASSWORD:-}
+      - SMTP_DEFAULT_FROM=${SMTP_DEFAULT_FROM:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3030/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  panel:
+    build:
+      context: .
+      target: panel-runtime
+      args:
+        NEXT_PUBLIC_API_URL: ${SERVICE_URL_API}
+        NEXT_PUBLIC_APP_URL: ${SERVICE_URL_PANEL}
+    environment:
+      - SERVICE_URL_PANEL_3031
+      - NODE_ENV=production
+      - REKEY_URL=http://api:3030
+      - INTERNAL_CALLER_SECRET=${SERVICE_PASSWORD_64_CALLER}
+      - PANEL_URL=${SERVICE_URL_PANEL}
+      - NEXT_PUBLIC_API_URL=${SERVICE_URL_API}
+      - NEXT_PUBLIC_APP_URL=${SERVICE_URL_PANEL}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3031/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  portal:
+    build:
+      context: .
+      target: portal-runtime
+    environment:
+      - SERVICE_URL_PORTAL_3050
+      - NODE_ENV=production
+      - REKEY_URL=http://api:3030
+      - INTERNAL_CALLER_SECRET=${SERVICE_PASSWORD_64_CALLER}
+      - PORTAL_BASE_URL=${SERVICE_URL_PORTAL}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3050/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=rekey
+      - POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}
+      - POSTGRES_DB=rekey
+    volumes:
+      - rekey-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rekey -d rekey"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    command: ["valkey-server", "--appendonly", "yes", "--requirepass", "${SERVICE_PASSWORD_VALKEY}"]
+    environment:
+      - REDISCLI_AUTH=${SERVICE_PASSWORD_VALKEY}
+    volumes:
+      - rekey-valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  rekey-postgres:
+  rekey-valkey:

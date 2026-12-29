@@ -3,6 +3,7 @@
  * subscription to PAST_DUE with it, and count the failure on its dunning case.
  */
 
+import { pastDueAccessEnd } from '../past-due-access.js';
 import type { Subscription } from '@prisma/client';
 import { prisma } from '../../../lib/prisma.js';
 import { dunningService } from '../dunning.service.js';
@@ -142,7 +143,13 @@ export async function applyPaymentFailed(ev: PaymentFailedEvent, ctx: ApplyConte
         select: LOGGED_PAYMENT,
       });
       if (wentPastDue && locked) {
-        await tx.subscription.update({ where: { id: locked.id }, data: { status: 'PAST_DUE' } });
+        await tx.subscription.update({
+          where: { id: locked.id },
+          data: {
+            status: 'PAST_DUE',
+            ...(locked.status !== 'PAST_DUE' && { pastDueAccessEndsAt: await pastDueAccessEnd(tx, locked.applicationId, new Date()) }),
+          },
+        });
         if (ev.providerObservedAt !== undefined) await recordObservation(tx, locked.id, ev.providerObservedAt);
       }
       await logPaymentFailed(tx, payment, origin);

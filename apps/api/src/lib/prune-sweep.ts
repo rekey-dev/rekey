@@ -25,6 +25,7 @@ import { resolveStalePendingSends } from '../modules/email/custom/custom-send.se
 import { pruneExpiredSubmissions, pruneExpiredTombstones } from '../modules/contacts/submission-retention.js';
 import { recheckPortalDomains } from '../modules/applications/portal-domain.js';
 import { expireLapsedLeases } from '../modules/billing/billing.service.js';
+import { expireGuestCheckouts } from '../modules/billing/checkout/guest-checkout-expiry.js';
 import { withLease, type LeaseOutcome, type LeaseRedis } from './sweep-lease.js';
 
 export const PRUNE_SWEEP_LEASE_KEY = 'lease:prune-sweep';
@@ -81,6 +82,8 @@ async function sweepOnce(options: PruneSweepOptions): Promise<void> {
   // Also not a prune: marks subscriptions EXPIRED once the lease an external
   // billing system's last activation set has run out (billing.service.ts).
   await step(log, 'lapsed subscription leases', () => expireLapsedLeases());
+  // Closes guest checkouts nobody paid in time, and deletes those long abandoned.
+  await step(log, 'unpaid guest checkouts', () => expireGuestCheckouts());
   // Inbound billing-webhook receipts; a provider retries for days, not months.
   const webhookDays = options.webhookEventRetentionDays;
   if (webhookDays !== null) {

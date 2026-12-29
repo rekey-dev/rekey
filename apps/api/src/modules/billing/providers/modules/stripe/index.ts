@@ -24,19 +24,25 @@ import { invoiceIdForPaymentIntent } from '../../stripe-invoice-payments.js';
 import { STRIPE_SUPPORTED_CURRENCIES, stripeWebhookAmount } from '../../stripe-money.js';
 import {
   applicationIdIn,
+  billsOnlyProrations,
   chargePaymentRef,
   invoicePriceId,
   invoiceSubscriptionId,
   listedRefunds,
   periodEndOf,
+  invoiceDiscount,
+  invoiceTax,
+  sessionTax,
   invoicePeriodEnd,
   scopedApplicationId,
+  subscriptionPriceId,
 } from './payload-shapes.js';
 import type {
   AppRef,
   CheckoutCompletedEvent,
   DomainBillingEvent,
   LocalSubscriptionStatus,
+  PaymentDisputedEvent,
   ProviderModule,
   RawWebhookReq,
   SubscriptionStatusEvent,
@@ -204,6 +210,7 @@ function oneTimeCharge(
       amount: stripeWebhookAmount(session.currency, session.amount_total),
       currency: session.currency ?? null,
       description: null,
+      ...sessionTax(session),
     },
   };
 }
@@ -260,6 +267,7 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
               ? session.subscription
               : session.subscription?.id ?? null,
           ...(oneTimeCharge(session) ?? {}),
+          ...(typeof session.customer_details?.email === 'string' && { payerEmail: session.customer_details.email }),
           raw: payload,
         },
       ];
@@ -297,11 +305,16 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
           applicationId,
           providerSubscriptionId: sub.id,
           status,
+          ...subscriptionPriceId(sub),
           // Absolute mirror, null clears, matching the pre-module handler.
           currentPeriodEnd: periodEndOf(sub),
           trialEndsAt: sub.trial_end ? new Date(sub.trial_end * 1000) : null,
           cancelAt: sub.cancel_at ? new Date(sub.cancel_at * 1000) : null,
           canceledAt: sub.canceled_at ? new Date(sub.canceled_at * 1000) : null,
+          // Only the failing direction is ordered: a redelivered `past_due`
+          // from before the customer paid must not undo the recovery, while a
+          // cancellation that arrives a moment out of order still applies.
+          ...(status === 'PAST_DUE' && sentAt(event)),
           raw: payload,
         },
       ];
@@ -354,16 +367,24 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
         {
           type: 'payment.succeeded',
           providerEventId: event.id,
+          ...sentAt(event),
           applicationId,
           providerPaymentId: invoice.id,
           providerSubscriptionId: invoiceSubscriptionId(invoice),
           amount: stripeWebhookAmount(invoice.currency, invoice.amount_paid),
           currency: invoice.currency ?? null,
           description: invoice.description ?? null,
+          ...(typeof invoice.hosted_invoice_url === 'string' && { receiptUrl: invoice.hosted_invoice_url }),
+          ...invoiceDiscount(invoice),
+          ...invoiceTax(invoice),
           // The FIRST invoice (billing_reason: subscription_create) pays for
           // the period checkout already provisioned, the applier anchors it
           // 'initial' to prevent a double grant.
           firstPeriod,
+          ...(invoice.billing_reason === 'subscription_update' && {
+            subscriptionChanged: true as const,
+            ...(billsOnlyProrations(invoice) && { prorationOnly: true as const }),
+          }),
           // Nothing orders this before checkout.session.completed, which is
           // what links the subscription. Filing it as unapplied in that gap
           // would email the operator about a payment that is about to apply.
@@ -390,6 +411,7 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
         {
           type: 'payment.failed',
           providerEventId: event.id,
+          ...sentAt(event),
           applicationId,
           providerPaymentId: invoice.id,
           providerSubscriptionId: invoiceSubscriptionId(invoice),
@@ -427,6 +449,41 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
         },
       ];
     }
+    case 'charge.dispute.created': {
+      const dispute = event.data.object as Stripe.Dispute;
+      const applicationId = ctx.applicationId;
+      if (!applicationId) return [];
+      return [await stripeDisputeEvent(event, dispute, applicationId, 'opened', ctx.credentials?.apiKey, payload)];
+    }
+    case 'charge.dispute.closed': {
+      const dispute = event.data.object as Stripe.Dispute;
+      // Won, withdrawn and inquiry-closed disputes leave the money with the seller.
+      if (dispute.status !== 'lost') return [];
+      // A dispute carries none of our metadata; the route's Application is the one whose secret verified it.
+      const applicationId = ctx.applicationId;
+      if (!applicationId) {
+        ctx.log.warn({ disputeId: dispute.id }, 'charge.dispute.closed without a route application, cannot route');
+        return [];
+      }
+      const disputed = await stripeDisputeEvent(event, dispute, applicationId, 'lost', ctx.credentials?.apiKey, payload);
+      return [
+        {
+          type: 'payment.refunded',
+          providerEventId: event.id,
+          applicationId,
+          providerPaymentId: disputed.providerPaymentId,
+          providerSubscriptionId: null,
+          amount: stripeWebhookAmount(dispute.currency, dispute.amount),
+          providerRefundId: `dispute:${dispute.id}`,
+          chargeback: true,
+          disputeLost: true,
+          currency: dispute.currency ?? null,
+          description: null,
+          raw: payload,
+        },
+        disputed,
+      ];
+    }
     default:
       return null;
   }
@@ -445,6 +502,11 @@ async function translate(payload: unknown, ctx: TranslateCtx): Promise<DomainBil
  * recording the refund against the payment intent instead would match no
  * renewal and lose it.
  */
+/** When Stripe created the event, for ordering a failure against a later payment. */
+function sentAt(event: Stripe.Event): { providerObservedAt?: Date } {
+  return typeof event.created === 'number' ? { providerObservedAt: new Date(event.created * 1000) } : {};
+}
+
 async function chargePaymentId(charge: Stripe.Charge, ctx: TranslateCtx): Promise<string> {
   const ref = chargePaymentRef(charge);
   if ('recorded' in ref) return ref.recorded;
@@ -484,9 +546,9 @@ export const stripeModule: ProviderModule = {
     trials: true,
     // Both hosted flows take `discounts: [{ coupon }]` on the Checkout
     // Session, so an ad-hoc Coupon minted per checkout covers each. On a
-    // subscription the coupon is created `duration: 'once'`, which is what a
-    // single recorded redemption actually buys, see stripe-real.ts.
-    discounts: { oneTime: true, recurring: true },
+    // subscription the coupon is created `duration: 'once'` unless the
+    // operator's coupon lasts longer, see stripe-discount.ts.
+    discounts: { oneTime: true, recurring: true, multiplePayments: true },
     // Stripe documents no deadline on refunds, the API will take an old
     // charge, and what actually stops one is the card network or the buyer's
     // bank rather than Stripe. `null` says that honestly instead of inventing
@@ -496,6 +558,9 @@ export const stripeModule: ProviderModule = {
     // Element on the Rekey page. Needs the optional `publishableKey`, which
     // readiness check 6 asks for.
     embeddedCheckout: { recurring: true, oneTime: true },
+    // A Checkout Session created without `customer_email` asks the payer for
+    // one, and the completed session reports it in `customer_details.email`.
+    guestCheckout: true,
   },
   browser: CHECKOUT_BROWSER_ORIGINS.stripe!,
   // Stripe checkout takes a `price` id and nothing else, so a plan with no
@@ -544,3 +609,30 @@ export const stripeModule: ProviderModule = {
 };
 
 export default stripeModule;
+
+async function stripeDisputeEvent(
+  event: Stripe.Event,
+  dispute: Stripe.Dispute,
+  applicationId: string,
+  outcome: 'opened' | 'lost',
+  apiKey: string | undefined,
+  raw: unknown,
+): Promise<PaymentDisputedEvent> {
+  const intent = typeof dispute.payment_intent === 'string' ? dispute.payment_intent : dispute.payment_intent?.id ?? null;
+  const chargeId = typeof dispute.charge === 'string' ? dispute.charge : dispute.charge.id;
+  const invoiceId = intent && apiKey ? await invoiceIdForPaymentIntent(createStripeClient(apiKey), intent) : null;
+  const dueBy = dispute.evidence_details?.due_by;
+  return {
+    type: 'payment.disputed',
+    providerEventId: event.id,
+    applicationId,
+    providerPaymentId: invoiceId ?? intent ?? chargeId,
+    providerDisputeId: dispute.id,
+    outcome,
+    amount: stripeWebhookAmount(dispute.currency, dispute.amount) ?? null,
+    currency: dispute.currency ?? null,
+    reason: dispute.reason ?? null,
+    respondBy: outcome === 'opened' && typeof dueBy === 'number' ? new Date(dueBy * 1000) : null,
+    raw,
+  };
+}

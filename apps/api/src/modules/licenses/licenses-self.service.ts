@@ -1,13 +1,14 @@
 /**
- * A signed-in end-user's view of their licences' machines: which ones hold a
- * seat, and freeing one from their account when they no longer have the key.
+ * A signed-in end-user's view of their licences: which machines hold a seat,
+ * freeing one from their account when they no longer have the key, and
+ * getting a new key.
  */
 
 import type { License } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { organizationsService } from '../organizations/organizations.service.js';
-import type { DeactivateResult } from './licenses.service.js';
+import { licensesService, type DeactivateResult, type RotateKeyResult } from './licenses.service.js';
 import { inactiveReason, releaseSeat } from './license-seat-release.js';
 
 /**
@@ -18,6 +19,8 @@ import { inactiveReason, releaseSeat } from './license-seat-release.js';
 export interface EndUserLicenseActivation {
   id: string;
   label: string | null;
+  appVersion: string | null;
+  os: string | null;
   fingerprintHint: string;
   status: 'ACTIVE' | 'RELEASED';
   firstSeenAt: Date;
@@ -81,6 +84,8 @@ export const licensesSelfService = {
       items: rows.map((r) => ({
         id: r.id,
         label: r.label,
+        appVersion: r.appVersion,
+        os: r.os,
         fingerprintHint: fingerprintHint(r.machineFingerprint),
         status: r.releasedAt === null ? 'ACTIVE' : 'RELEASED',
         firstSeenAt: r.firstSeenAt,
@@ -120,5 +125,62 @@ export const licensesSelfService = {
     const inactive = inactiveReason(license);
     if (inactive) return { ok: false, reason: inactive };
     return { ok: true, released: await releaseSeat(license, { id: activation.id }, 'end_user') };
+  },
+
+  /**
+   * A new key for one of the caller's licences, shown once. A personal
+   * licence is its holder's; one pooled to an organization needs that
+   * organization's OWNER or ADMIN tier, like freeing a seat on it.
+   */
+  /**
+   * Read the caller's licence key back, with the same say over a pooled
+   * licence as replacing it. Refuses with `LICENSE_KEY_NOT_STORED` when no
+   * copy was kept, which the caller answers by replacing the key.
+   */
+  async currentKeyForEndUser(args: {
+    applicationId: string;
+    endUserId: string;
+    licenseId: string;
+  }): Promise<{ license: License; rawKey: string }> {
+    const license = await licensesSelfService.visibleToEndUser(args);
+    if (license.organizationId !== null) {
+      await organizationsService.requireRole(
+        { application: { id: args.applicationId }, actorEndUserId: args.endUserId, organizationId: license.organizationId },
+        ['OWNER', 'ADMIN'],
+      );
+    }
+    if (license.status === 'REVOKED' || license.revokedAt !== null) {
+      throw new RekeyError({
+        statusCode: 409,
+        code: 'LICENSE_REVOKED',
+        message: 'This licence was revoked, so its key no longer works.',
+        fix: "Buy the plan again, or ask the application's support for a new licence.",
+      });
+    }
+    const rawKey = await licensesService.currentKey(license);
+    if (rawKey === null) {
+      throw new RekeyError({
+        statusCode: 409,
+        code: 'LICENSE_KEY_NOT_STORED',
+        message: 'No copy of this licence key was kept, so it cannot be shown again.',
+        fix: 'Get a new key with POST /api/v1/users/me/licenses/:licenseId/key. The old key stops working and each computer activates again.',
+      });
+    }
+    return { license, rawKey };
+  },
+
+  async replaceKeyForEndUser(args: {
+    applicationId: string;
+    endUserId: string;
+    licenseId: string;
+  }): Promise<RotateKeyResult> {
+    const license = await licensesSelfService.visibleToEndUser(args);
+    if (license.organizationId !== null) {
+      await organizationsService.requireRole(
+        { application: { id: args.applicationId }, actorEndUserId: args.endUserId, organizationId: license.organizationId },
+        ['OWNER', 'ADMIN'],
+      );
+    }
+    return licensesService.replaceKeyForHolder(license);
   },
 };

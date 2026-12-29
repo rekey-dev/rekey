@@ -2,6 +2,7 @@ import { env } from '../../config/env.js';
 import { prisma } from '../../lib/prisma.js';
 import { RekeyError } from '../../lib/error.js';
 import { panelBaseUrl } from '../../lib/panel-url.js';
+import { systemMailConfigured } from '../../lib/email-transport.js';
 
 /**
  * Whether this deployment gives an operator any way to prove a mailbox: mail
@@ -23,7 +24,7 @@ export const operatorConfirmation = {
       env.NODE_ENV === 'test' ||
       (env.NODE_ENV === 'development' && process.env.REKEY_DEV_ECHO_AUTH_TOKENS === 'true');
     return {
-      mail: (panel && Boolean(env.RESEND_DEFAULT_API_KEY && env.RESEND_DEFAULT_FROM)) || echoedTokens,
+      mail: (panel && systemMailConfigured()) || echoedTokens,
       provider:
         panel &&
         (Boolean(env.PANEL_OAUTH_GOOGLE_CLIENT_ID && env.PANEL_OAUTH_GOOGLE_CLIENT_SECRET) ||

@@ -104,6 +104,7 @@ export function EmailCredentialsForm({
         label={hasCustomCredentials ? 'Update credentials' : 'Save credentials'}
         pendingLabel="Saving credentials…"
         hint="Saved credentials are never shown again."
+        secondary={{ label: 'Save and send me a test', name: 'intent', value: 'test' }}
       />
     </ActionForm>
   );

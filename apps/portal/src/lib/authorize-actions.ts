@@ -7,15 +7,8 @@
 
 import { redirect } from 'next/navigation';
 import { getPortalConfig } from './config';
-import {
-  clearMfaChallenge,
-  clearSession,
-  clearSignInReturn,
-  getAccessToken,
-  getRefreshToken,
-  portalClientFor,
-  rememberSignInReturn,
-} from './session';
+import { clearSignInReturn, getAccessToken, rememberSignInReturn } from './session';
+import { signOutToReturn } from './sign-out-to-return';
 import {
   authorizeCall,
   clearAuthorizeDone,
@@ -73,12 +66,8 @@ export async function cancelAuthorizationAction(slug: string, requestId: string,
 /** Signs out and comes back to the same request once someone signs in. */
 export async function switchAccountAction(slug: string, requestId: string): Promise<void> {
   const id = authorizeRequestId(requestId);
-  const [client, refresh] = await Promise.all([portalClientFor(slug), getRefreshToken()]);
-  if (client && refresh) await client.signOut(refresh).catch(() => undefined);
-  await clearSession(slug);
-  await clearMfaChallenge(slug);
+  await signOutToReturn(slug, id ? `authorize:${id}` : null);
   if (!id) redirect(`/${slug}/login`);
-  await rememberSignInReturn(slug, `authorize:${id}`);
   redirect(authorizeSignInPath(slug, id));
 }
 

@@ -33,7 +33,7 @@ export function CopyLinkButton(): React.JSX.Element {
     >
       {copied ? (
         <>
-          <Icon name="check" size={14} className="text-green-600 dark:text-green-400" />
+          <Icon name="check" size={14} className="text-green-700 dark:text-green-400" />
           Copied
         </>
       ) : (

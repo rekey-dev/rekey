@@ -1,8 +1,10 @@
 # Rekey
 
-Self-hostable, multi-tenant auth and billing for the apps you run. User auth and provider-agnostic billing share one tenant model, behind one API, in one `docker compose --profile full up`.
+Sell, license and update your software from one server you run. Sign-in, payments, licence keys that work offline, and update feeds for installed apps share one customer record, behind one API, in one `docker compose --profile full up`. Built for desktop apps, plugins and digital products; it runs a SaaS just as well.
 
-> **Status:** 3.0.0 is the latest release: offline licence files, releases and update checks for installed software, app data, referral programs, Dodo Payments and Tebex. Upgrading from 2.5: [docs/migrating-to-3.0.md](docs/migrating-to-3.0.md). [MIT licensed](LICENSE).
+> **Status:** 4.0 is the current release line; [CHANGELOG.md](CHANGELOG.md) has each version. 4.0 added licence keys in batches, a key email for buyers, licence search and a shorter path to a first sale; upgrading from 3.1: [docs/migrating-to-4.0.md](docs/migrating-to-4.0.md). 3.0 added offline licence files, releases and update checks for installed software, app data, referral programs, Dodo Payments and Tebex. Upgrading from 2.5: [docs/migrating-to-3.0.md](docs/migrating-to-3.0.md). [MIT licensed](LICENSE).
+
+> **In production:** [EXMTweaks](https://exmtweaks.com), a paid Windows app, runs its sign-in, paid tiers and offline licence files on Rekey. [How it is set up](https://rekey.dev/case-studies/windows-desktop-utility).
 
 ## For AI agents
 
@@ -71,6 +73,18 @@ See [docs/quickstart.md](docs/quickstart.md), the self-host quickstart, for the 
 bootstrap → call from your app → sign up an end-user), and
 [DEPLOY.md](DEPLOY.md) to run it in production (Traefik + TLS).
 
+## Deploy
+
+| Where | How | Guide |
+|---|---|---|
+| Render | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/rekey-dev/rekey) | [docs/deploy-render.md](docs/deploy-render.md) |
+| Railway | `railway config apply` from [`.railway/railway.ts`](.railway/railway.ts) | [docs/deploy-railway.md](docs/deploy-railway.md) |
+| Azure | [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Frekey-dev%2Frekey%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json) | [docs/deploy-single-server.md](docs/deploy-single-server.md#azure) |
+| AWS | CloudFormation template [`deploy/aws/rekey.cfn.yaml`](deploy/aws/rekey.cfn.yaml) | [docs/deploy-single-server.md](docs/deploy-single-server.md#aws) |
+| Any Ubuntu server | [`deploy/vm/install.sh`](deploy/vm/install.sh) | [docs/deploy-single-server.md](docs/deploy-single-server.md#any-ubuntu-server) |
+| Coolify | Docker Compose from the repository: [`docker-compose.coolify.yml`](docker-compose.coolify.yml) | [docs/deploy-coolify.md](docs/deploy-coolify.md) |
+| Dokploy | Template import from [`deploy/dokploy/`](deploy/dokploy/), or `docker-compose.prod.yml` | [docs/deploy-dokploy.md](docs/deploy-dokploy.md), [DEPLOY.md](DEPLOY.md) |
+
 ## Structure
 
 Apps (each runs on a fixed dev port):
@@ -104,6 +118,10 @@ Docs (`docs/`):
 | Doc | What |
 |---|---|
 | [deploy-render.md](docs/deploy-render.md) | Deploying on Render from the Blueprint in `render.yaml`: Render Postgres, Key Value and three web services |
+| [deploy-railway.md](docs/deploy-railway.md) | Deploying on Railway from `.railway/railway.ts`, and publishing it as a Railway template |
+| [deploy-coolify.md](docs/deploy-coolify.md) | Deploying on Coolify from `docker-compose.coolify.yml`, with generated addresses and secrets |
+| [deploy-dokploy.md](docs/deploy-dokploy.md) | Deploying on Dokploy by template import, and when to use the hardened compose file instead |
+| [deploy-single-server.md](docs/deploy-single-server.md) | One Ubuntu server on AWS (CloudFormation), Azure (template) or anywhere (script): install, upgrade, backups |
 | [quickstart.md](docs/quickstart.md) | Self-host quickstart: fresh clone → running API → first Application → first end-user. The Cloud quickstart is [rekey.dev/docs/quickstart](https://rekey.dev/docs/quickstart) |
 | [api-url.md](docs/api-url.md) | Which URL to point the SDK at — Rekey Cloud vs self-hosted |
 | [concepts.md](docs/concepts.md) | Tenant / Application / EndUser data model |
@@ -111,10 +129,16 @@ Docs (`docs/`):
 | [api-key-rotation.md](docs/api-key-rotation.md) | Leaked-key drill + rotation cadence |
 | [auth.md](docs/auth.md) | End-user auth: tokens, MFA, passkeys, OAuth |
 | [react-components.md](docs/react-components.md) | The drop-in React component library |
+| [first-sale.md](docs/first-sale.md) | From a new product to a paid customer: a plan, a test customer, your app reading what they have, then real money |
+| [moving-from-lemon-squeezy.md](docs/moving-from-lemon-squeezy.md) | Bring keys and customers over without shipping a new build |
 | [billing.md](docs/billing.md) · [billing-providers.md](docs/billing-providers.md) · [coupons.md](docs/coupons.md) | Plans, checkout, providers, discounts |
 | [webhooks.md](docs/webhooks.md) | Outbound events, signature verification, retries |
 | [email-templates.md](docs/email-templates.md) | Custom transactional email: register, publish, preview, send by key from your backend |
+| [licenses.md](docs/licenses.md) | Checking a licence key from an installed app in any language, offline licence files, seats |
 | [devices.md](docs/devices.md) | Device-bound sessions, the `max_devices` entitlement, licence seats |
+| [monitoring.md](docs/monitoring.md) | What to point an uptime monitor at, and where failed webhooks, emails and payments show |
+| [secrets-leaked.md](docs/secrets-leaked.md) | What each secret protects and how to replace it |
+| [electron.md](docs/electron.md) | Licences in an Electron app: activate, check offline, refresh, licensed updates |
 | [releases.md](docs/releases.md) | Installers, update checks, staged rollouts and download storage for installed software |
 | [referrals.md](docs/referrals.md) | Referral programs: partner links and codes, commission, payouts |
 | [lists.md](docs/lists.md) | Waitlists, newsletters and contact forms |
@@ -122,15 +146,15 @@ Docs (`docs/`):
 | [portal.md](docs/portal.md) | Hosted customer self-service billing portal |
 | [support-portal.md](docs/support-portal.md) · [support-mode.md](docs/support-mode.md) | A separate app for your support team, two support levels with the actions you choose, and support mode |
 | [errors.md](docs/errors.md) | Error envelope + the complete code reference |
-| [migrating-to-3.0.md](docs/migrating-to-3.0.md) · [migrating-to-2.4.md](docs/migrating-to-2.4.md) · [migrating-to-2.2.md](docs/migrating-to-2.2.md) | Upgrading a deployment and its integrations to 3.0 from 2.5, to 2.4 from 2.3, and to 2.2 from 2.1 |
+| [migrating-to-4.0.md](docs/migrating-to-4.0.md) · [migrating-to-3.0.md](docs/migrating-to-3.0.md) · [migrating-to-2.4.md](docs/migrating-to-2.4.md) · [migrating-to-2.2.md](docs/migrating-to-2.2.md) | Upgrading a deployment and its integrations to 3.0 from 2.5, to 2.4 from 2.3, and to 2.2 from 2.1 |
 | [jwks.md](docs/jwks.md) · [oidc-provider.md](docs/oidc-provider.md) · [tenant-auth.md](docs/tenant-auth.md) · [mcp.md](docs/mcp.md) · [data-erasure.md](docs/data-erasure.md) | Everything else |
 
 ## Billing providers
 
 Stripe, PayPal, Razorpay, Dodo Payments and Tebex ship in the box, all behind
 one `BillingProvider` interface with routing per currency and country,
-configurable per Application. Dodo and Tebex are in early beta: please
-[report any issue](https://github.com/rekey-dev/rekey/issues) you come across. Need a different processor? Providers
+configurable per Application. Dodo and Tebex are the newest two:
+[tell us](https://github.com/rekey-dev/rekey/issues) how they run for you. Need a different processor? Providers
 are self-describing modules — one directory describes checkout, webhook
 verification, and event mapping, and the registry wires up the rest. See
 [docs/billing-providers.md](docs/billing-providers.md) for the how-to.

@@ -61,7 +61,9 @@ export type ReuseReason =
   /** A device fingerprint the successor is not bound to. */
   | 'device_mismatch'
   /** A portal session's token, replayed by a request without INTERNAL_CALLER_SECRET. */
-  | 'portal_without_caller_secret';
+  | 'portal_without_caller_secret'
+  /** A website session's token, presented by something other than a listed website's server. */
+  | 'website_without_proof';
 
 /**
  * Decide whether a replay of the rotated `presented` token falls inside the

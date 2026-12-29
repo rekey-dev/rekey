@@ -121,6 +121,8 @@ const COUPON = {
   ],
   currencies: [],
   coveredCurrencies: ['INR', 'USD'],
+  duration: 'once',
+  durationMonths: null,
   planSlugs: [],
   active: true,
   startsAt: null,

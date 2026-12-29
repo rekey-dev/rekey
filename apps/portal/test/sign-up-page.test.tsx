@@ -13,7 +13,11 @@ const state = {
   branding: {} as PortalBranding,
   signInEmail: undefined as string | undefined,
   providers: [] as Array<{ id: string; name: string }>,
+  invitation: null as { organizationName: string; invitedEmail: string } | 'unavailable' | null,
 };
+
+vi.mock('@/lib/invitation-link', () => ({ getInvitationLink: async () => (state.invitation ? 'tok' : null) }));
+vi.mock('@/lib/organizations', () => ({ previewInvitation: async () => state.invitation }));
 
 vi.mock('@/lib/session', () => ({
   getPortalUser: async () => null,
@@ -69,6 +73,35 @@ beforeEach(() => {
   state.branding = {};
   state.signInEmail = undefined;
   state.providers = [];
+  state.invitation = null;
+});
+
+describe('arriving with a team invitation while sign-up is closed', () => {
+  beforeEach(() => {
+    state.auth = { password: true, magicLink: true, signup: false };
+    state.invitation = { organizationName: 'Platform', invitedEmail: 'p***@example.com' };
+  });
+
+  it('offers the password form and says which address to use', async () => {
+    const html = await render();
+    expect(html).toContain('Platform');
+    expect(html).toContain('p***@example.com');
+    expect(input(html, 'password')).not.toBe('');
+  });
+
+  it('says to use the invited address when the one typed was refused', async () => {
+    expect(await render({ error: 'SIGNUP_DISABLED' })).toContain(
+      'Use the address your invitation was sent to, p***@example.com.',
+    );
+  });
+
+  it('goes to sign-in when the invitation is no longer valid, or passwords are off', async () => {
+    state.invitation = 'unavailable';
+    await expect(render()).rejects.toThrow('REDIRECT /acme/login');
+    state.invitation = { organizationName: 'Platform', invitedEmail: 'p***@example.com' };
+    state.auth = { password: false, magicLink: true, signup: false };
+    await expect(render()).rejects.toThrow('REDIRECT /acme/login');
+  });
 });
 
 describe('where sign-up is offered', () => {

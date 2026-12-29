@@ -36,9 +36,11 @@ import { SignInSummary } from './overview-summary';
 import { Modal } from '@/components/Modal';
 import { Field } from '@/components/Field';
 import { ActionForm } from '@/components/ActionForm';
+import { RevealActionForm } from '@/components/RevealActionForm';
 import { SubmitButton } from '@/components/SubmitButton';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import {
+  changeEmail,
   releaseAllDevices,
   revokeAllSessions,
   sendPasswordReset,
@@ -223,7 +225,9 @@ export default async function EndUserOverviewPage({
         applicationId={id}
         euid={euid}
         erased={erased}
+        email={detail.endUser.email}
         emailVerified={detail.endUser.emailVerified}
+        canChangeEmail={canWrite && detail.endUser.bannedAt === null}
         done={done}
         error={supportError}
         seatsInUse={seatsInUse}
@@ -286,6 +290,18 @@ export default async function EndUserOverviewPage({
           tone={lockedNow ? 'warn' : undefined}
         />
       </div>
+
+      {!erased && (
+        <p className="text-sm text-[var(--color-muted-fg)]">
+          Did an email arrive?{' '}
+          <a
+            href={`/applications/${id}/email/logs?to=${encodeURIComponent(detail.endUser.email)}`}
+            className="font-medium text-[var(--color-fg)] underline"
+          >
+            See every email sent to this address
+          </a>
+        </p>
+      )}
 
       <EngagementTiles insights={insights} base={base} />
 
@@ -369,7 +385,9 @@ function SupportBar({
   applicationId,
   euid,
   erased,
+  email,
   emailVerified,
+  canChangeEmail,
   done,
   error,
   seatsInUse,
@@ -377,7 +395,9 @@ function SupportBar({
   applicationId: string;
   euid: string;
   erased: boolean;
+  email: string;
   emailVerified: boolean;
+  canChangeEmail: boolean;
   done?: string | undefined;
   error?: string | undefined;
   /** Computers using one of the customer's licences. Null when they could not be read. */
@@ -433,14 +453,11 @@ function SupportBar({
 
         <Modal
           title="Send a password-reset email"
-          description="Starts the same reset the customer's own forgot-password link starts. The token goes to them, never to you."
+          description="Starts the same reset the customer's own forgot-password link starts. The link goes to them by email. If this product cannot send email, you get the link to pass on yourself."
           trigger="Send password reset"
           triggerClassName={supportBtnCls}
         >
-          <ActionForm
-            action={sendPasswordReset.bind(null, applicationId, euid)}
-            className="space-y-3"
-          >
+          <RevealActionForm action={sendPasswordReset.bind(null, applicationId, euid)} className="space-y-3">
             <Banner tone="warning">
               They did not ask for this. At their inbox it is indistinguishable from someone who got
               into your panel, so the reason below is recorded under your name.
@@ -456,8 +473,59 @@ function SupportBar({
               />
             </Field>
             <SubmitButton pendingLabel="Sending…">Send reset email</SubmitButton>
-          </ActionForm>
+          </RevealActionForm>
         </Modal>
+
+        {canChangeEmail && (
+          <Modal
+            title="Change this customer's email address?"
+            description={`For a customer who mistyped their address. It is ${email} now.`}
+            trigger="Change email"
+            triggerClassName={supportBtnCls}
+          >
+            <ActionForm action={changeEmail.bind(null, applicationId, euid)} className="space-y-3">
+              <Banner tone="warning">
+                Be sure who is asking. Whoever reads the new address can reset the password and take over the
+                account. The change is immediate, signs the customer out everywhere, and sends a notice to the
+                old address when email can be sent.
+              </Banner>
+              <Field label="New email address" required>
+                <input
+                  type="email"
+                  name="email"
+                  required
+                  maxLength={254}
+                  autoComplete="off"
+                  className={supportInputCls}
+                />
+              </Field>
+              <Field label="Reason" required hint="Recorded in the activity trail.">
+                <input
+                  type="text"
+                  name="reason"
+                  required
+                  maxLength={280}
+                  placeholder="typo at checkout, order number checked"
+                  className={supportInputCls}
+                />
+              </Field>
+              <label className="flex items-start gap-2 text-sm text-[var(--color-fg)]">
+                <input
+                  type="checkbox"
+                  name="confirmedWithCustomer"
+                  className="mt-0.5 h-4 w-4 rounded border-[var(--color-border)]"
+                />
+                <span>
+                  I have confirmed this address with the customer
+                  <span className="block text-xs text-[var(--color-muted-fg)]">
+                    Marks it verified. Leave it unticked and the customer confirms it from an email.
+                  </span>
+                </span>
+              </label>
+              <SubmitButton pendingLabel="Changing…">Change email address</SubmitButton>
+            </ActionForm>
+          </Modal>
+        )}
 
         <ActionForm action={releaseAllDevices.bind(null, applicationId, euid, 'overview')}>
           <ConfirmButton
